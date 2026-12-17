@@ -1,0 +1,90 @@
+# Panasonic MEWTOCOL-COM against the built-in server, with no network port.
+# Run: sekimori-cli run examples/mewtocol-builtin.yaml
+name: Panasonic MEWTOCOL - normal and abnormal cases
+protocol: mewtocol
+target: { type: builtin }
+unit: 1
+timeout_ms: 300
+
+server:
+  unit: 1
+  data:
+    DT: { 100: [100, 200, 300] }
+    R: { 0: [1, 0, 1] }
+
+steps:
+  - name: read data registers (RD)
+    request: { read: DT100, count: 3 }
+    expect: { status: ok, values: [100, 200, 300], max_ms: 100 }
+
+  - name: the frame on the wire (low byte first, BCC)
+    request: { read: DT100 }
+    expect: { response: "25 30 31 24 52 44 36 34 30 30 31 34 0D" }
+
+  - name: write then read back (WD)
+    request: { write: DT200, values: [0x1234, -1] }
+  - request: { read: DT200, count: 2 }
+    expect: { values: [0x1234, 65535] }
+
+  - name: one contact (RCS, WCS)
+    request: { write: R10F, value: 1 }
+  - request: { read: R10F }
+    expect: { values: [1] }
+
+  - name: several contacts (RCP, WCP)
+    request: { write: { Y0: 1, T5: 1 } }
+  - request: { read: [R0, R1, R2, Y0, T5] }
+    expect: { values: [1, 0, 1, 1, 1] }
+
+  - name: contact words (RCC, WCC)
+    request: { write: WL10, values: [0x00FF] }
+  - request: { read: WR10, count: 1 }
+    expect: { values: [0x8000] }
+  - request: { read: L107 }
+    expect: { values: [1] }
+
+  - name: PLC status (RT)
+    request: { command: status }
+    expect: { values: [20, 15, 32, 1, 0, 0, 0] }
+
+  - name: a raw frame with "**" instead of the BCC
+    request: { raw: "%01#RCSR0000**" }
+    expect: { status: ok }
+
+  - name: past the end of DT is error 61
+    request: { raw: "%01#RDD9999900000**" }
+    expect: { status: exception, exception: 0x61 }
+
+  - name: an unknown command is error 42
+    request: { raw: "%01#XX**" }
+    expect: { status: exception, exception: 0x42 }
+
+  - name: the server answers with an error on purpose
+    request: { write: DT0, value: 1 }
+    faults: [ { action: exception, exception_code: 0x63, function: WD } ]
+    expect: { status: exception, exception: 0x63 }
+
+  - name: no answer is a timeout
+    request: { read: DT100 }
+    faults: [ { action: no_response, area: DT, address: 100 } ]
+    expect: { status: timeout }
+
+  - name: an answer from another station is an error
+    request: { read: DT100 }
+    faults: [ { action: wrong_unit } ]
+    expect: { status: error }
+
+  - name: a wrong BCC is an error
+    request: { read: DT100 }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }
+
+  - name: an answer for another command is an error
+    request: { read: DT100 }
+    faults: [ { action: wrong_function } ]
+    expect: { status: error }
+
+  - name: an answer cut short never ends
+    request: { read: DT100 }
+    faults: [ { action: truncate } ]
+    expect: { status: timeout }

@@ -12,7 +12,8 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 ## Status
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
-(explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), fault injection, scenarios with verdicts, a command line
+(explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
+(TCP / UDP / serial), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -319,6 +320,39 @@ text lines: the request ends in CR, the answer in CR LF.
   for E4, write protected). Other unreadable answers are an `error`.
 - Faults: only `exception` (answers `E` and the last digit of `exception_code`); `no_response`,
   `delay`, `truncate`, `garbage` and `disconnect` work as for every protocol.
+
+### Panasonic MEWTOCOL
+
+`protocol: mewtocol` is Panasonic's MEWTOCOL-COM (the FP series' command frames) over TCP (port
+9094 by default), UDP or a serial line. A command is `%`, the station (2 digits), `#`, the text,
+the BCC (the XOR of every character before it, 2 hex digits; a command may send `**`) and CR:
+`%01#RDD0040000401` BCC CR answers `%01$RD64000000` BCC CR. An error answer is `%01!42` BCC CR.
+
+- Commands: `RCS` / `RCP` / `RCC` (read one contact, up to 8 contacts, contact words), `WCS` /
+  `WCP` / `WCC` (write them), `RD` / `WD` (data areas, 5-digit addresses) and `RT` (the PLC's
+  status: model code, version, program capacity, mode = RUN, error flags 0). Words are 4 hex digits,
+  the low byte first (100 is `6400`). The answer is one frame however long (multi-frame `&` answers
+  are not done); not done either: the index registers, timer / counter values (RS, WS, RK, WK),
+  monitoring (MC, MD, MG) and system registers.
+- Devices, one area each: contacts `X`, `Y`, `R`, `L` (word in decimal and bit in hex: `R10F` is
+  word 10, bit 15; up to word 999), `T`, `C` (0..9999), and data `DT`, `LD`, `FL` (0..99999).
+  `WX`, `WY`, `WR`, `WL` name a word of contacts (`WR10` is R100..R10F).
+- Station: the client's `unit` (default 1); the server answers its `unit` (unset: any), `EE`
+  (any station) and `FF` (every station, done without an answer). The `RT` answer's model code is
+  the server key `model_code` (default `20`, FP2). The RT layout (with a link byte before the error
+  flags) is from the manual's field list, not checked against a real PLC.
+- Errors the server gives: 40 (BCC), 41 (format: wrong length), 42 (unknown command), 61 (data:
+  no such code, past the end, end before start, not a hex word).
+- Requests: `{ read: DT100, count: 3 }` (RD), `{ read: R10F }` (RCS), `{ read: [R0, X1F, T5] }`
+  (RCP), `{ read: WR10, count: 2 }` (RCC), `{ write: DT100, values: [1, -1] }` (WD), `{ write: R10F,
+  value: 1 }` (WCS), `{ write: { R0: 1, Y5: 0 } }` (WCP), `{ write: WR10, values: [0x00FF] }` (WCC),
+  `{ command: status }` (RT: model, version, capacity, mode, link, error flags, self-diagnosis), or
+  `{ raw: "%01#RCSR0000**" }` (the whole frame without CR). The fault rules' `function:` names are
+  the commands.
+- The client ends a request as `exception` on an error answer (`expect: { exception: 0x61 }`); a wrong
+  BCC, another station, another command's answer or a multi-frame answer is an `error`.
+- Faults: `exception` answers `!` and the low byte of `exception_code` in hex, `wrong_unit` the next
+  station, `wrong_function` another command's code (RD becomes WD), `bad_checksum` a wrong BCC.
 
 ### Values that change by themselves
 

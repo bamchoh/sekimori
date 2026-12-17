@@ -1,0 +1,20 @@
+# A Panasonic MEWTOCOL-COM server for outside clients (HMIs, drivers): TCP port 9094.
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-mewtocol.yaml
+protocol: mewtocol
+listen: { type: tcp, host: 0.0.0.0, port: 9094 }
+unit: 1
+model_code: "20"
+
+data:
+  DT: { 0: [0, 100, 200, 300] }
+  R: { 0: [1, 0, 1, 0] }
+
+faults:
+  # writing DT100..DT109 is refused with error 63 (mode error)
+  - { action: exception, exception_code: 0x63, function: WD, area: DT, address: 100..109 }
+
+simulate:
+  # DT0 counts up once a second
+  - { action: increment, area: DT, address: 0, every_ms: 1000 }
+  # R0 blinks
+  - { action: toggle, area: R, address: 0, every_ms: 500 }
