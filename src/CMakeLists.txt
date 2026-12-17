@@ -21,6 +21,7 @@ add_library(sekimori_core STATIC
   core/slmp/slmp.cpp
   core/slmp/protocol.cpp
   core/enip/cip.cpp
+  core/enip/logix.cpp
   core/enip/protocol.cpp
   core/scenario/config.cpp
   core/scenario/scenario.cpp

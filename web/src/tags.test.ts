@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatTagType, newTagName, parseTagType, tagRows, tagsFromRows } from "./tags";
+import { formatTagType, newTagName, parseTagType, tagRows, tagsFromRows, tagTypeChoices } from "./tags";
 
 describe("tags", () => {
   it("reads and writes types", () => {
@@ -17,5 +17,13 @@ describe("tags", () => {
   });
   it("names a new tag", () => {
     expect(newTagName(tagRows({ Tag1: "INT" }))).toBe("Tag2");
+  });
+  it("keeps the case of a structure and offers the file's structures", () => {
+    expect(parseTagType("Motor[2]")).toEqual({ type: "Motor", size: 2 });
+    expect(parseTagType("string")).toEqual({ type: "STRING" });
+    const types = { Motor: { Speed: "REAL" } };
+    expect(tagTypeChoices("Motor", types)).toContain("Motor");
+    expect(tagTypeChoices("STRING", types)).toContain("STRING");
+    expect(tagTypeChoices("Valve", types)[0]).toBe("Valve");
   });
 });

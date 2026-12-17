@@ -40,7 +40,7 @@ export function ServerFileForm(props: { value: ServerConfig; onChange: (s: Serve
       {protocol.server_keys.includes("tags") && (
         <section className="card">
           <h3>{t("form.tags")}</h3>
-          <TagsEditor tags={s.tags} onChange={(tags) => set({ tags })} />
+          <TagsEditor tags={s.tags} types={s.types} onChange={(tags) => set({ tags })} />
         </section>
       )}
       <section className="card">
