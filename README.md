@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), KOYO DirectNET (serial / TCP / UDP), SAIA S-Bus (Ether-S-Bus on UDP / TCP; the serial data mode), DL/T 645-2007 (serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), KOYO DirectNET (serial / TCP / UDP), SAIA S-Bus (Ether-S-Bus on UDP / TCP; the serial data mode), DL/T 645-2007 (serial / TCP / UDP), BACnet/IP (UDP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet, FATEK, DirectNET and DL/T 645: serial, or TCP/UDP through a serial gateway; S-Bus: UDP, TCP or serial; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet, FATEK, DirectNET and DL/T 645: serial, or TCP/UDP through a serial gateway; S-Bus: UDP, TCP or serial; BACnet/IP: UDP; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -799,6 +799,56 @@ address: "000000000001"
 password: "02123456"
 preamble: 4
 items: { "04000401": XXXXXXXXXXXX }   # server
+```
+
+### BACnet/IP
+
+`protocol: bacnet-ip` is BACnet/IP (ASHRAE 135 Annex J) on UDP port 47808. The server is a device
+(`device_instance:`, default 1234; `device_name:`; `vendor_id:`, default 0) with a Device object
+and the analog, binary and multi-state objects listed in `objects:`, each
+`{ type: AV, instance: 1, name: Setpoint, units: degrees-celsius, value: 22 }` (type AI, AO, AV,
+BI, BO, BV, MSI, MSO, MSV; instance 0..65535; multi-state objects take `states:`, a count or a
+list of state texts; `commandable:` (outputs are) and `relinquish_default:`). Without `objects:`
+it has AI0..3, AO0..1, AV0..3, BI0..3, BO0..1, BV0..3, MSI0, MSO0 and MSV0..1. The present values
+are the areas, named by the type (AI, AO, ... REAL for analog, BOOL for binary, UINT for
+multi-state) with the instance as the address. A message is BVLC (`81h function length`, an
+Original-Unicast or -Broadcast NPDU, or a Forwarded NPDU) + NPDU + APDU, with BACnet's tagged
+values. The server answers Who-Is (with or without a range) with an I-Am to the sender,
+ReadProperty, ReadPropertyMultiple (also `all`) and WriteProperty: present value (inputs only when
+out of service; commandable objects through the 16-level priority array, Null relinquishes),
+out-of-service, object-name, description and relinquish-default. Properties: object identifier,
+name and type, present value, status flags, event state, out of service, units, polarity, number
+of states, state text, priority array, relinquish default, description and property list; the
+Device object has the usual ones (object list, services and object types supported, max APDU 1476,
+no segmentation, protocol revision 14, local date and time, ...). Errors are BACnet's (object:
+unknown-object 31; property: unknown-property 32, write-access-denied 40, value-out-of-range 37,
+invalid-data-type 9, invalid-array-index 42); other services are rejected
+(unrecognized-service), segmented requests and answers too big for the client's max APDU are
+aborted (segmentation-not-supported). A request through a router (SNET) is answered back through
+it; one for another network (DNET) is not answered. BBMD and foreign device functions get a
+BVLC-Result NAK. Requests: `{ command: who_is }` (also `low:` and `high:`; the values are the
+I-Am's device instance, max APDU, segmentation and vendor), `{ read: AI0 }` (present-value),
+`{ read: "AV1.object-name" }`, `{ read: "DEV1234.object-list[0]" }` (`property:` and `index:` also
+work), `{ read: [AI0, AV1, "MSV0.state-text"] }` (ReadPropertyMultiple), `{ write: AV1, value:
+22.5, priority: 8 }` (the type from the object: REAL, enumerated, unsigned), `{ write: AO0,
+value: null, priority: 8 }`, `{ write: "AV1.description", value: text }` (`type:` null, boolean,
+unsigned, signed, real, double, enumerated or string) and `{ raw: "0C 0C 00 00 00 00 19 55" }`
+(confirmed service and request; the answer's data as values). Values read come back as numbers,
+text, `null`, object identifiers (`AI0`) and bit strings (`"0001"`). An Error, Reject or Abort is
+`exception` with the error code or reason. Fault rules' `function:` is the service
+(`read_property`, `read_property_multiple`, `write_property`, `who_is`), `area:` the object type,
+`address:` the instance; `exception` answers with an Error (class object for 31, property for
+property codes, services otherwise), `wrong_transaction_id` changes the invoke ID,
+`wrong_function` the service. Checked with bacpypes3 (`tools/interop_bacpypes3.py`), not with
+other devices. Not served: COV, alarms and events, trend logs, schedules, segmentation, being a
+BBMD or a router.
+
+```yaml
+protocol: bacnet-ip
+device_instance: 1001
+objects:
+  - { type: AV, instance: 1, name: Setpoint, units: degrees-celsius, value: 22 }
+  - { type: MSV, instance: 0, name: Mode, states: [Off, Auto, On] }
 ```
 
 ### Values that change by themselves
