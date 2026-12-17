@@ -1,5 +1,7 @@
 #include "server_host.hpp"
 
+#include "../i18n.hpp"
+
 namespace sekimori::scenario {
 
 void apply_initial_data(modbus::DataStore& store, const std::vector<InitialData>& data) {
@@ -54,7 +56,7 @@ std::string ServerHost::start(const ServerConfig& config) {
     auto ch = transport::serial_open(*io_, ep.serial, error);
     if (ch) server_->attach(ch);
   } else {
-    error = "the server cannot listen on \"" + ep.type + "\" (tcp, udp or serial)";
+    error = tr("the server cannot listen on \"{0}\" (tcp, udp or serial)", ep.type);
   }
   if (!error.empty()) {
     tcp_.reset();
@@ -65,7 +67,7 @@ std::string ServerHost::start(const ServerConfig& config) {
   }
   LogEntry e;
   e.source = "server";
-  e.text = std::string(modbus::mode_name(config.mode)) + " server listening on " + listen_text_locked();
+  e.text = tr("{0} server listening on {1}", modbus::mode_name(config.mode), listen_text_locked());
   log_.add(e);
   thread_ = std::thread([io = io_.get()] {
     auto guard = asio::make_work_guard(*io);
@@ -116,7 +118,7 @@ void ServerHost::set_faults(std::vector<FaultRule> faults) {
   if (!server_) return;
   LogEntry e;
   e.source = "server";
-  e.text = "fault rules replaced (" + std::to_string(faults.size()) + ")";
+  e.text = tr("fault rules replaced ({0})", faults.size());
   server_->faults().set_rules(std::move(faults));
   log_.add(e);
 }

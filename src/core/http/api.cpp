@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "../i18n.hpp"
 #include "../scenario/scenario.hpp"
 
 namespace sekimori::http {
@@ -55,7 +56,18 @@ json fault_json(const FaultRule& r) {
 }  // namespace
 
 Api::Api(ApiOptions options, LogBuffer& log, scenario::ServerHost& server)
-    : options_(std::move(options)), log_(log), server_(server) {}
+    : options_(std::move(options)), log_(log), server_(server) {
+  log_.set_listener([this](std::uint64_t seq, const LogEntry& e) {
+    json j = scenario::to_json(e);
+    j["seq"] = seq;
+    events_.publish(json{{"type", "log"}, {"entry", j}}.dump());
+  });
+}
+
+Api::~Api() {
+  log_.set_listener(nullptr);
+  events_.close_all();
+}
 
 fs::path Api::resolve(const std::string& relative) const {
   fs::path rel = from_utf8(relative).lexically_normal();
@@ -67,6 +79,19 @@ fs::path Api::resolve(const std::string& relative) const {
 }
 
 Response Api::handle(const Request& req) {
+  // The language of this request; also the default for messages made on other threads
+  // (the built-in server's log), so they follow the UI.
+  std::optional<i18n::Lang> lang;
+  if (auto q = req.query.find("lang"); q != req.query.end()) lang = i18n::parse(q->second);
+  if (!lang) {
+    if (auto h = req.headers.find("accept-language"); h != req.headers.end()) lang = i18n::parse(h->second);
+  }
+  if (lang && req.path.rfind("/api/", 0) == 0) i18n::set_default(*lang);
+  i18n::Scope scope(lang.value_or(i18n::default_lang()));
+  return route(req);
+}
+
+Response Api::route(const Request& req) {
   const std::string& p = req.path;
   if (req.method == "GET" && (p == "/" || p == "/index.html")) {
     Response r;
@@ -78,7 +103,8 @@ Response Api::handle(const Request& req) {
     return json_response({{"name", "sekimori"},
                           {"version", options_.version},
                           {"workspace", path_text(options_.workspace)},
-                          {"server", server_.running()}});
+                          {"server", server_.running()},
+                          {"lang", i18n::code(i18n::current())}});
   }
   if (p == "/api/files" && req.method == "GET") return files_list();
   if (p.rfind("/api/files/", 0) == 0) {
@@ -86,7 +112,7 @@ Response Api::handle(const Request& req) {
     if (req.method == "GET") return file_get(rel);
     if (req.method == "PUT") return file_put(rel, req.body);
     if (req.method == "DELETE") return file_delete(rel);
-    return error(405, "use GET, PUT or DELETE");
+    return error(405, tr("use {0}", "GET, PUT, DELETE"));
   }
   if (p == "/api/validate" && req.method == "POST") {
     try {
@@ -96,16 +122,12 @@ Response Api::handle(const Request& req) {
       return json_response({{"ok", false}, {"error", e.what()}});
     }
   }
-  if (p == "/api/run" && req.method == "POST") {
-    scenario::Scenario sc;
-    try {
-      sc = scenario::parse_scenario(req.body);
-    } catch (const scenario::ConfigError& e) {
-      return error(400, e.what());
-    }
-    auto result = scenario::run_scenario(sc, [this](const LogEntry& e) { log_.add(e); });
-    return json_response(scenario::to_json(result));
+  if (p == "/api/run" && req.method == "POST") return run(req.body);
+  if (p == "/api/run/cancel" && req.method == "POST") {
+    if (runs_ > 0) cancel_ = true;
+    return json_response({{"running", runs_.load()}});
   }
+  if (p == "/api/events" && req.method == "GET") return events_socket();
   if (p == "/api/server") {
     if (req.method == "GET") return server_state();
     if (req.method == "POST") {
@@ -122,10 +144,10 @@ Response Api::handle(const Request& req) {
       server_.stop();
       return server_state();
     }
-    return error(405, "use GET, POST or DELETE");
+    return error(405, tr("use {0}", "GET, POST, DELETE"));
   }
   if (p == "/api/server/faults" && req.method == "PUT") {
-    if (!server_.running()) return error(409, "the server is not running");
+    if (!server_.running()) return error(409, tr("the server is not running"));
     try {
       server_.set_faults(scenario::parse_faults_text(req.body));
       return server_state();
@@ -139,7 +161,7 @@ Response Api::handle(const Request& req) {
       try {
         since = std::stoull(it->second);
       } catch (const std::exception&) {
-        return error(400, "since must be a number");
+        return error(400, tr("{0} must be a number", "since"));
       }
     }
     json entries = json::array();
@@ -152,7 +174,48 @@ Response Api::handle(const Request& req) {
     }
     return json_response({{"last", last}, {"entries", entries}});
   }
-  return error(404, "no such endpoint: " + req.method + " " + p);
+  return error(404, tr("no such endpoint: {0} {1}", req.method, p));
+}
+
+Response Api::run(const std::string& yaml) {
+  scenario::Scenario sc;
+  try {
+    sc = scenario::parse_scenario(yaml);
+  } catch (const scenario::ConfigError& e) {
+    return error(400, e.what());
+  }
+  if (runs_++ == 0) cancel_ = false;
+  static std::atomic<std::uint64_t> next_id{1};
+  std::uint64_t id = next_id++;
+  events_.publish(json{{"type", "run_started"}, {"run", id}, {"name", sc.name}, {"steps", sc.steps.size()}}.dump());
+  scenario::RunOptions opt;
+  opt.log = [this](const LogEntry& e) { log_.add(e); };
+  opt.on_step = [this, id](const scenario::StepResult& s) {
+    events_.publish(json{{"type", "step"}, {"run", id}, {"step", scenario::to_json(s)}}.dump());
+  };
+  opt.cancel = &cancel_;
+  auto result = scenario::run_scenario(sc, opt);
+  --runs_;
+  json j = scenario::to_json(result);
+  j["run"] = id;
+  events_.publish(json{{"type", "run_finished"}, {"run", id}, {"passed", result.passed}, {"error", result.error}}.dump());
+  return json_response(j);
+}
+
+Response Api::events_socket() {
+  Response r;
+  r.websocket = [this](WebSocket& ws) {
+    auto sub = events_.subscribe();
+    ws.send_text(json{{"type", "hello"}}.dump());
+    while (true) {
+      auto e = sub->next(std::chrono::seconds(15));
+      if (sub->closed()) break;
+      bool ok = e ? ws.send_text(*e) : ws.ping();  // ping finds connections the browser left
+      if (!ok) break;
+    }
+    events_.unsubscribe(sub);
+  };
+  return r;
 }
 
 Response Api::files_list() {
@@ -172,9 +235,9 @@ Response Api::files_list() {
 
 Response Api::file_get(const std::string& rel) {
   auto path = resolve(rel);
-  if (path.empty()) return error(400, "the path must be inside the workspace");
+  if (path.empty()) return error(400, tr("the path must be inside the workspace"));
   std::ifstream in(path, std::ios::binary);
-  if (!in) return error(404, "no such file: " + rel);
+  if (!in) return error(404, tr("no such file: {0}", rel));
   std::ostringstream ss;
   ss << in.rdbuf();
   Response r;
@@ -185,32 +248,32 @@ Response Api::file_get(const std::string& rel) {
 
 Response Api::file_put(const std::string& rel, const std::string& body) {
   auto path = resolve(rel);
-  if (path.empty()) return error(400, "the path must be inside the workspace");
+  if (path.empty()) return error(400, tr("the path must be inside the workspace"));
   std::error_code ec;
   fs::create_directories(path.parent_path(), ec);
-  if (ec) return error(400, "cannot create folder: " + ec.message());
+  if (ec) return error(400, tr("cannot create folder: {0}", ec.message()));
   // Write a temporary file, then rename, so a failed save does not leave half a file.
   fs::path tmp = path;
   tmp += ".saving";
   {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    if (!out) return error(400, "cannot write " + rel);
+    if (!out) return error(400, tr("cannot write {0}", rel));
     out << body;
-    if (!out.flush()) return error(400, "cannot write " + rel);
+    if (!out.flush()) return error(400, tr("cannot write {0}", rel));
   }
   fs::rename(tmp, path, ec);
   if (ec) {
     fs::remove(tmp, ec);
-    return error(400, "cannot save " + rel);
+    return error(400, tr("cannot save {0}", rel));
   }
   return json_response({{"saved", rel}, {"size", body.size()}});
 }
 
 Response Api::file_delete(const std::string& rel) {
   auto path = resolve(rel);
-  if (path.empty()) return error(400, "the path must be inside the workspace");
+  if (path.empty()) return error(400, tr("the path must be inside the workspace"));
   std::error_code ec;
-  if (!fs::remove(path, ec)) return error(404, "no such file: " + rel);
+  if (!fs::remove(path, ec)) return error(404, tr("no such file: {0}", rel));
   return json_response({{"deleted", rel}});
 }
 

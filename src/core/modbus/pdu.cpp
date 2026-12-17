@@ -1,3 +1,4 @@
+#include "../i18n.hpp"
 #include "pdu.hpp"
 
 #include <algorithm>
@@ -64,23 +65,23 @@ std::string function_name(std::uint8_t function) {
 
 std::string exception_name(std::uint8_t code) {
   switch (code) {
-    case 0x01: return "illegal function";
-    case 0x02: return "illegal data address";
-    case 0x03: return "illegal data value";
-    case 0x04: return "server device failure";
-    case 0x05: return "acknowledge";
-    case 0x06: return "server device busy";
-    case 0x08: return "memory parity error";
-    case 0x0A: return "gateway path unavailable";
-    case 0x0B: return "gateway target device failed to respond";
+    case 0x01: return tr("illegal function");
+    case 0x02: return tr("illegal data address");
+    case 0x03: return tr("illegal data value");
+    case 0x04: return tr("server device failure");
+    case 0x05: return tr("acknowledge");
+    case 0x06: return tr("server device busy");
+    case 0x08: return tr("memory parity error");
+    case 0x0A: return tr("gateway path unavailable");
+    case 0x0B: return tr("gateway target device failed to respond");
   }
-  return "exception " + std::to_string(code);
+  return tr("exception {0}", code);
 }
 
 std::optional<Bytes> encode_request(const Request& r, std::string& error) {
   if (r.raw_pdu) {
     if (r.raw_pdu->empty()) {
-      error = "raw PDU is empty";
+      error = tr("raw PDU is empty");
       return std::nullopt;
     }
     return *r.raw_pdu;
@@ -96,21 +97,21 @@ std::optional<Bytes> encode_request(const Request& r, std::string& error) {
       return pdu;
     case fc::write_single_coil:
       if (r.bits.size() != 1) {
-        error = "write_single_coil needs one value";
+        error = tr("{0} needs one value", "write_single_coil");
         return std::nullopt;
       }
       put16(pdu, r.bits[0] ? 0xFF00 : 0x0000);
       return pdu;
     case fc::write_single_register:
       if (r.words.size() != 1) {
-        error = "write_single_register needs one value";
+        error = tr("{0} needs one value", "write_single_register");
         return std::nullopt;
       }
       put16(pdu, r.words[0]);
       return pdu;
     case fc::write_multiple_coils: {
       if (r.bits.empty() || r.bits.size() > 1968) {
-        error = "write_multiple_coils needs 1 to 1968 values";
+        error = tr("{0} needs {1} to {2} values", "write_multiple_coils", 1, 1968);
         return std::nullopt;
       }
       put16(pdu, static_cast<std::uint16_t>(r.bits.size()));
@@ -121,7 +122,7 @@ std::optional<Bytes> encode_request(const Request& r, std::string& error) {
     }
     case fc::write_multiple_registers:
       if (r.words.empty() || r.words.size() > 123) {
-        error = "write_multiple_registers needs 1 to 123 values";
+        error = tr("{0} needs {1} to {2} values", "write_multiple_registers", 1, 123);
         return std::nullopt;
       }
       put16(pdu, static_cast<std::uint16_t>(r.words.size()));
@@ -129,20 +130,20 @@ std::optional<Bytes> encode_request(const Request& r, std::string& error) {
       for (auto w : r.words) put16(pdu, w);
       return pdu;
   }
-  error = function_name(r.function) + " cannot be built from fields; give it as raw";
+  error = tr("{0} cannot be built from fields; give it as raw", function_name(r.function));
   return std::nullopt;
 }
 
 std::optional<ResponseData> decode_response(const Request& r, const Bytes& pdu, std::string& error) {
   if (pdu.empty()) {
-    error = "empty response PDU";
+    error = tr("empty response PDU");
     return std::nullopt;
   }
   std::uint8_t function = r.raw_pdu ? (*r.raw_pdu)[0] : r.function;
   ResponseData out;
   if (pdu[0] == (function | 0x80)) {
     if (pdu.size() != 2) {
-      error = "exception response must be 2 bytes, got " + std::to_string(pdu.size());
+      error = tr("exception response must be 2 bytes, got {0}", pdu.size());
       return std::nullopt;
     }
     out.is_exception = true;
@@ -150,14 +151,14 @@ std::optional<ResponseData> decode_response(const Request& r, const Bytes& pdu, 
     return out;
   }
   if (pdu[0] != function) {
-    error = "response function code " + std::to_string(pdu[0]) + " does not match request " + std::to_string(function);
+    error = tr("response function code {0} does not match request {1}", pdu[0], function);
     return std::nullopt;
   }
   if (r.raw_pdu) return out;  // no field-level checks for raw requests
 
   auto expect_size = [&](std::size_t n) {
     if (pdu.size() == n) return true;
-    error = "response length " + std::to_string(pdu.size()) + " bytes, expected " + std::to_string(n);
+    error = tr("response length {0} bytes, expected {1}", pdu.size(), n);
     return false;
   };
   switch (r.function) {
@@ -166,7 +167,7 @@ std::optional<ResponseData> decode_response(const Request& r, const Bytes& pdu, 
       std::size_t bytes = (r.count + 7u) / 8u;
       if (!expect_size(2 + bytes)) return std::nullopt;
       if (pdu[1] != bytes) {
-        error = "byte count " + std::to_string(pdu[1]) + ", expected " + std::to_string(bytes);
+        error = tr("byte count {0}, expected {1}", pdu[1], bytes);
         return std::nullopt;
       }
       for (std::size_t i = 0; i < r.count; ++i) out.bits.push_back((pdu[2 + i / 8] >> (i % 8)) & 1);
@@ -177,7 +178,7 @@ std::optional<ResponseData> decode_response(const Request& r, const Bytes& pdu, 
       std::size_t bytes = r.count * 2u;
       if (!expect_size(2 + bytes)) return std::nullopt;
       if (pdu[1] != bytes) {
-        error = "byte count " + std::to_string(pdu[1]) + ", expected " + std::to_string(bytes);
+        error = tr("byte count {0}, expected {1}", pdu[1], bytes);
         return std::nullopt;
       }
       for (std::size_t i = 0; i < r.count; ++i) out.words.push_back(be16(pdu, 2 + i * 2));
@@ -191,7 +192,7 @@ std::optional<ResponseData> decode_response(const Request& r, const Bytes& pdu, 
       std::string req_error;
       auto req = encode_request(r, req_error);
       if (!req || !std::equal(pdu.begin(), pdu.end(), req->begin())) {
-        error = "write response does not echo the request";
+        error = tr("write response does not echo the request");
         return std::nullopt;
       }
       return out;

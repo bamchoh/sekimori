@@ -12,6 +12,8 @@
 
 #include <asio.hpp>
 
+#include "websocket.hpp"
+
 namespace sekimori::http {
 
 struct Request {
@@ -27,6 +29,8 @@ struct Response {
   std::string content_type = "application/json; charset=utf-8";
   std::string body;
   std::map<std::string, std::string> headers;
+  // Set to accept a WebSocket upgrade: runs on the connection's thread until it returns.
+  std::function<void(WebSocket&)> websocket;
 };
 
 using Handler = std::function<Response(const Request&)>;

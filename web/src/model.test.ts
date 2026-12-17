@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { clean, fromList, fromYaml, isServerFile, toList, toScalar, toYaml, NEW_SCENARIO, NEW_SERVER } from "./model";
+
+describe("values", () => {
+  it("reads numbers and keeps other text for the server to check", () => {
+    expect(toScalar(" 12 ")).toBe(12);
+    expect(toScalar("-3")).toBe(-3);
+    expect(toScalar("0x1F")).toBe("0x1F");
+    expect(toScalar("")).toBeUndefined();
+    expect(toList("1, 2 0x10")).toEqual([1, 2, "0x10"]);
+    expect(toList(" ")).toBeUndefined();
+    expect(fromList([1, "0x10"])).toBe("1, 0x10");
+  });
+});
+
+describe("YAML", () => {
+  it("drops empty values", () => {
+    expect(clean({ a: "", b: undefined, c: [], d: {}, steps: [], target: {} })).toEqual({ steps: [], target: {} });
+  });
+
+  it("round trips a scenario", () => {
+    const text = toYaml(NEW_SCENARIO);
+    const back = fromYaml(text);
+    expect(back.steps).toEqual(NEW_SCENARIO.steps);
+    expect(back.server?.data?.holding_registers?.[0]).toEqual([1, 2, 3]);
+    expect(text).toContain("target: { type: builtin }");
+    expect(text).toContain("request: { function: read_holding_registers, address: 0, count: 3 }");
+    expect(text).toContain("holding_registers: { 0: [ 1, 2, 3 ] }");
+  });
+
+  it("puts each fault on one line", () => {
+    const text = toYaml({ steps: [{ faults: [{ action: "delay", delay_ms: 100 }] }] });
+    expect(text).toContain("- { action: delay, delay_ms: 100 }");
+  });
+
+  it("reports errors", () => {
+    expect(() => fromYaml("a: [")).toThrow();
+    expect(() => fromYaml("- 1")).toThrow();
+    expect(() => fromYaml("steps: 3")).toThrow();
+  });
+});
+
+describe("isServerFile", () => {
+  it("tells server files from scenarios", () => {
+    expect(isServerFile(fromYaml("listen: { type: tcp, port: 1502 }\nfaults: []"))).toBe(true);
+    expect(isServerFile(fromYaml("target: { type: builtin }\nsteps: []"))).toBe(false);
+    expect(isServerFile(NEW_SERVER)).toBe(true);
+    expect(isServerFile(NEW_SCENARIO)).toBe(false);
+  });
+});

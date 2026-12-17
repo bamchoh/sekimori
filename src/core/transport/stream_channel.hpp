@@ -7,6 +7,7 @@
 
 #include <asio.hpp>
 
+#include "../i18n.hpp"
 #include "channel.hpp"
 
 namespace sekimori::transport {
@@ -37,7 +38,7 @@ class StreamChannel : public Channel, public std::enable_shared_from_this<Stream
     auto self = this->shared_from_this();
     asio::post(stream_.get_executor(), [self] {
       if (self->queue_.empty()) {
-        self->finish("closed by this side");
+        self->finish(tr("closed by this side"));
       } else {
         self->closing_ = true;
       }
@@ -46,7 +47,7 @@ class StreamChannel : public Channel, public std::enable_shared_from_this<Stream
 
   void abort() override {
     auto self = this->shared_from_this();
-    asio::post(stream_.get_executor(), [self] { self->finish("closed by this side"); });
+    asio::post(stream_.get_executor(), [self] { self->finish(tr("closed by this side")); });
   }
 
   bool is_open() const override { return open_; }
@@ -58,7 +59,7 @@ class StreamChannel : public Channel, public std::enable_shared_from_this<Stream
     auto self = this->shared_from_this();
     stream_.async_read_some(asio::buffer(buffer_), [self](std::error_code ec, std::size_t n) {
       if (ec) {
-        self->finish(ec == asio::error::eof ? "closed by the other side" : ec.message());
+        self->finish(ec == asio::error::eof ? tr("closed by the other side") : ec.message());
         return;
       }
       if (self->events_.on_data) self->events_.on_data(Bytes(self->buffer_.begin(), self->buffer_.begin() + n));
@@ -78,7 +79,7 @@ class StreamChannel : public Channel, public std::enable_shared_from_this<Stream
       if (!self->queue_.empty()) {
         self->write_next();
       } else if (self->closing_) {
-        self->finish("closed by this side");
+        self->finish(tr("closed by this side"));
       }
     });
   }

@@ -1,3 +1,4 @@
+#include "../i18n.hpp"
 #include "serial.hpp"
 
 #include "stream_channel.hpp"
@@ -19,7 +20,7 @@ ChannelPtr serial_open(asio::io_context& io, const SerialSettings& s, std::strin
 #endif
   port.open(device, ec);
   if (ec) {
-    error = "cannot open serial port " + s.port + ": " + ec.message();
+    error = tr("cannot open serial port {0}: {1}", s.port, ec.message());
     return nullptr;
   }
   using sp = asio::serial_port_base;
@@ -32,7 +33,7 @@ ChannelPtr serial_open(asio::io_context& io, const SerialSettings& s, std::strin
   if (!ec) port.set_option(sp::stop_bits(s.stop_bits == 2 ? sp::stop_bits::two : sp::stop_bits::one), ec);
   if (!ec) port.set_option(sp::flow_control(sp::flow_control::none), ec);
   if (ec) {
-    error = "cannot configure serial port " + s.port + ": " + ec.message();
+    error = tr("cannot configure serial port {0}: {1}", s.port, ec.message());
     return nullptr;
   }
   return std::make_shared<StreamChannel<asio::serial_port>>(std::move(port), "serial " + s.port);

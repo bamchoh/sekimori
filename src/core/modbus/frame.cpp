@@ -1,3 +1,4 @@
+#include "../i18n.hpp"
 #include "frame.hpp"
 
 namespace sekimori::modbus {
@@ -42,14 +43,14 @@ std::optional<Adu> parse_adu(Mode mode, const Bytes& f, std::string& error) {
   Adu adu;
   if (mode == Mode::Tcp) {
     if (f.size() < 8) {
-      error = "MBAP frame too short (" + std::to_string(f.size()) + " bytes)";
+      error = tr("MBAP frame too short ({0} bytes)", f.size());
       return std::nullopt;
     }
     adu.transaction_id = static_cast<std::uint16_t>(f[0] << 8 | f[1]);
     adu.protocol_id = static_cast<std::uint16_t>(f[2] << 8 | f[3]);
     std::size_t len = static_cast<std::size_t>(f[4] << 8 | f[5]);
     if (len + 6 != f.size()) {
-      error = "MBAP length " + std::to_string(len) + " does not match frame size " + std::to_string(f.size());
+      error = tr("MBAP length {0} does not match frame size {1}", len, f.size());
       return std::nullopt;
     }
     adu.unit = f[6];
@@ -57,12 +58,12 @@ std::optional<Adu> parse_adu(Mode mode, const Bytes& f, std::string& error) {
     return adu;
   }
   if (f.size() < 4) {
-    error = "RTU frame too short (" + std::to_string(f.size()) + " bytes)";
+    error = tr("RTU frame too short ({0} bytes)", f.size());
     return std::nullopt;
   }
   std::uint16_t crc = crc16(f.data(), f.size() - 2);
   if ((crc & 0xFF) != f[f.size() - 2] || (crc >> 8) != f[f.size() - 1]) {
-    error = "CRC mismatch";
+    error = tr("CRC mismatch");
     return std::nullopt;
   }
   adu.unit = f[0];
@@ -90,7 +91,7 @@ void Framer::flush_idle(Output& out) {
       return;
     }
   }
-  out.errors.push_back("incomplete frame discarded after the line went quiet: " + to_hex(buffer_));
+  out.errors.push_back(tr("incomplete frame discarded after the line went quiet: {0}", to_hex(buffer_)));
   buffer_.clear();
 }
 
@@ -115,7 +116,7 @@ void Framer::cut(Output& out) {
       std::size_t len = static_cast<std::size_t>(buffer_[4] << 8 | buffer_[5]);
       if (len < 2 || len > 254) {
         // The length cannot be trusted, so nothing after it can be cut either.
-        out.errors.push_back("bad MBAP length " + std::to_string(len) + ", discarded " + to_hex(buffer_));
+        out.errors.push_back(tr("bad MBAP length {0}, discarded {1}", len, to_hex(buffer_)));
         buffer_.clear();
         return;
       }
@@ -131,7 +132,7 @@ void Framer::cut(Output& out) {
     std::string error;
     if (!parse_adu(Mode::Rtu, frame, error)) {
       // Lost sync: everything buffered is suspect.
-      out.errors.push_back(error + ", discarded " + to_hex(buffer_));
+      out.errors.push_back(tr("{0}, discarded {1}", error, to_hex(buffer_)));
       buffer_.clear();
       return;
     }

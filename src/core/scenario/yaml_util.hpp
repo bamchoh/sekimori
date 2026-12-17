@@ -5,18 +5,33 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include "../i18n.hpp"
 #include "config.hpp"
 
 namespace sekimori::scenario::yaml_util {
 
-[[noreturn]] inline void fail(const YAML::Node& node, const std::string& message) {
+[[noreturn]] inline void fail_text(const YAML::Node& node, const std::string& message) {
   auto mark = node.Mark();
-  if (mark.line >= 0) throw ConfigError("line " + std::to_string(mark.line + 1) + ": " + message);
+  if (mark.line >= 0) throw ConfigError(tr("line {0}: {1}", mark.line + 1, message));
   throw ConfigError(message);
 }
 
+// message is an English template for tr().
+template <class... Args>
+[[noreturn]] void fail(const YAML::Node& node, std::string_view message, const Args&... args) {
+  fail_text(node, tr(message, args...));
+}
+
+[[noreturn]] inline void fail_line(int line, const std::string& message) {
+  throw ConfigError(tr("line {0}: {1}", line, message));
+}
+
+[[noreturn]] inline void fail_yaml(const YAML::Exception& e) {
+  throw ConfigError(tr("line {0}: {1}", e.mark.line + 1, e.msg));
+}
+
 inline long long to_integer(const YAML::Node& node, const std::string& what) {
-  if (!node.IsScalar()) fail(node, what + " must be a number");
+  if (!node.IsScalar()) fail(node, "{0} must be a number", what);
   const std::string& s = node.Scalar();
   try {
     // Decimal, or hex with 0x. (Not octal: "010" is ten.)
@@ -27,18 +42,18 @@ inline long long to_integer(const YAML::Node& node, const std::string& what) {
     if (used != s.size()) throw std::invalid_argument(s);
     return v;
   } catch (const std::exception&) {
-    fail(node, what + " must be a number, got \"" + s + "\"");
+    fail(node, "{0} must be a number, got \"{1}\"", what, s);
   }
 }
 
 inline long long integer_in(const YAML::Node& node, const std::string& what, long long lo, long long hi) {
   long long v = to_integer(node, what);
-  if (v < lo || v > hi) fail(node, what + " must be " + std::to_string(lo) + ".." + std::to_string(hi));
+  if (v < lo || v > hi) fail(node, "{0} must be {1}..{2}", what, lo, hi);
   return v;
 }
 
 inline std::string text(const YAML::Node& node, const std::string& what) {
-  if (!node.IsScalar()) fail(node, what + " must be text");
+  if (!node.IsScalar()) fail(node, "{0} must be text", what);
   return node.Scalar();
 }
 
@@ -60,7 +75,7 @@ inline void check_keys(const YAML::Node& node, std::initializer_list<const char*
     if (!ok) {
       std::string list;
       for (const char* a : allowed) list += std::string(list.empty() ? "" : ", ") + a;
-      fail(kv.first, "unknown key \"" + key + "\" (known: " + list + ")");
+      fail(kv.first, "unknown key \"{0}\" (known: {1})", key, list);
     }
   }
 }
@@ -69,7 +84,7 @@ inline YAML::Node load_yaml(const std::string& yaml) {
   try {
     return YAML::Load(yaml);
   } catch (const YAML::Exception& e) {
-    throw ConfigError("line " + std::to_string(e.mark.line + 1) + ": " + e.msg);
+    fail_yaml(e);
   }
 }
 

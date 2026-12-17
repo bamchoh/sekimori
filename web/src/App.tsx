@@ -1,0 +1,428 @@
+// The whole page: files on the left, the scenario editor in the middle,
+// results and the built-in server on the right, the log at the bottom.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, connectEvents, setApiLang, type Event, type FileInfo, type LogEntry, type ServerState, type Status } from "./api";
+import { initialLang, LangContext, translate, type Key, type Lang } from "./i18n";
+import { fromYaml, hasComments, isServerFile, NEW_SCENARIO, NEW_SERVER, toYaml, type Scenario, type ServerConfig } from "./model";
+import { ScenarioForm } from "./components/ScenarioForm";
+import { ResultView, type RunView } from "./components/ResultView";
+import { LogView } from "./components/LogView";
+import { ServerPanel } from "./components/ServerPanel";
+import { ServerFileForm } from "./components/ServerFileForm";
+
+const LOG_LIMIT = 3000;
+
+interface Message {
+  text: string;
+  error?: boolean;
+}
+
+export default function App() {
+  const [lang, setLang] = useState<Lang>(initialLang);
+  setApiLang(lang);
+  const t = useCallback((key: Key, ...args: (string | number)[]) => translate(lang, key, ...args), [lang]);
+  const ctx = useMemo(() => ({ lang, t }), [lang, t]);
+
+  const [status, setStatus] = useState<Status | null>(null);
+  const [reachable, setReachable] = useState(true);
+  const [live, setLive] = useState(false);
+  const [files, setFiles] = useState<FileInfo[]>([]);
+  const [filesError, setFilesError] = useState("");
+
+  const initialText = useMemo(() => toYaml(NEW_SCENARIO), []);
+  const [path, setPath] = useState("");
+  const [text, setText] = useState(initialText);
+  const [savedText, setSavedText] = useState(initialText);
+  const [mode, setMode] = useState<"form" | "yaml">("form");
+  const [scenario, setScenario] = useState<Scenario>(NEW_SCENARIO);
+  const [serverFile, setServerFile] = useState<ServerConfig | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
+
+  const [run, setRun] = useState<RunView | null>(null);
+  const runId = useRef<number | null>(null);
+  const [server, setServer] = useState<ServerState | null>(null);
+  const [log, setLog] = useState<LogEntry[]>([]);
+  const lastSeq = useRef(0);
+
+  const dirty = text !== savedText;
+  const say = (text: string, error?: boolean) => setMessage({ text, error });
+
+  const changeLang = (l: Lang) => {
+    localStorage.setItem("sekimori.lang", l);
+    setApiLang(l);
+    setLang(l);
+    document.documentElement.lang = l;
+    setMessage(null);
+  };
+
+  const loadFiles = useCallback(async () => {
+    try {
+      setFiles((await api.files()).files);
+      setFilesError("");
+    } catch (e) {
+      setFilesError((e as Error).message);
+    }
+  }, []);
+
+  const addLog = useCallback((entries: LogEntry[]) => {
+    const fresh = entries.filter((e) => e.seq > lastSeq.current);
+    if (!fresh.length) return;
+    lastSeq.current = fresh[fresh.length - 1].seq;
+    setLog((old) => {
+      const next = old.concat(fresh);
+      return next.length > LOG_LIMIT ? next.slice(next.length - LOG_LIMIT) : next;
+    });
+  }, []);
+
+  // Status, files, server state and the log once at start.
+  useEffect(() => {
+    api
+      .status()
+      .then((s) => {
+        setStatus(s);
+        setReachable(true);
+      })
+      .catch(() => setReachable(false));
+    loadFiles();
+    api.server().then(setServer).catch(() => {});
+    api.log(0).then((r) => addLog(r.entries)).catch(() => {});
+  }, [loadFiles, addLog]);
+
+  // Live events. When the socket is down, poll instead.
+  useEffect(() => {
+    const onEvent = (e: Event) => {
+      if (e.type === "log") addLog([e.entry]);
+      else if (e.type === "run_started") {
+        if (runId.current === null) runId.current = e.run;
+        if (runId.current === e.run) setRun((r) => (r ? { ...r, name: e.name, total: e.steps } : r));
+      } else if (e.type === "step" && e.run === runId.current) {
+        setRun((r) => (r ? { ...r, steps: [...r.steps, e.step] } : r));
+      } else if (e.type === "hello") {
+        api.log(lastSeq.current).then((r) => addLog(r.entries)).catch(() => {});
+      }
+    };
+    return connectEvents(onEvent, setLive);
+  }, [addLog]);
+
+  useEffect(() => {
+    const timer = setInterval(
+      () => {
+        api.server().then(setServer).catch(() => {});
+        api
+          .status()
+          .then(() => setReachable(true))
+          .catch(() => setReachable(false));
+        if (!live) api.log(lastSeq.current).then((r) => addLog(r.entries)).catch(() => {});
+      },
+      live ? 3000 : 1000,
+    );
+    return () => clearInterval(timer);
+  }, [live, addLog]);
+
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (dirty) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  // Loads new content into the editor (the form follows when it can read it).
+  const load = (content: string, newPath: string, saved: boolean) => {
+    setText(content);
+    setSavedText(saved ? content : "\u0000");
+    setPath(newPath);
+    setRun(null);
+    try {
+      readForm(content);
+    } catch {
+      setMode("yaml");
+    }
+  };
+
+  // Puts YAML into the form state; throws when it cannot be read.
+  const readForm = (content: string) => {
+    const v = fromYaml(content);
+    if (isServerFile(v)) setServerFile(v as ServerConfig);
+    else {
+      setServerFile(null);
+      setScenario(v);
+    }
+  };
+
+  const confirmDiscard = () => !dirty || window.confirm(t("editor.discard"));
+
+  const openFile = async (p: string) => {
+    if (!confirmDiscard()) return;
+    try {
+      load(await api.read(p), p, true);
+      say(t("msg.opened", p));
+    } catch (e) {
+      say(t("msg.cannotOpen", p, (e as Error).message), true);
+    }
+  };
+
+  const newFile = (server: boolean) => {
+    if (!confirmDiscard()) return;
+    const content = toYaml(server ? NEW_SERVER : NEW_SCENARIO);
+    load(content, "", false);
+    setSavedText(content);
+    setMode("form");
+    say(t(server ? "msg.newServer" : "msg.newScenario"));
+  };
+
+  const fileInput = useRef<HTMLInputElement>(null);
+  const openLocal = async (file: File | undefined) => {
+    if (!file || !confirmDiscard()) return;
+    load(await file.text(), file.name, false);
+    say(t("msg.openedLocal", file.name));
+  };
+
+  const save = async () => {
+    const p = path.trim();
+    if (!p) {
+      say(t("msg.needPath"), true);
+      return;
+    }
+    try {
+      await api.save(p, text);
+      setSavedText(text);
+      setPath(p);
+      say(t("msg.saved", p));
+      loadFiles();
+    } catch (e) {
+      say(t("msg.cannotSave", (e as Error).message), true);
+    }
+  };
+
+  const download = () => {
+    const name = path.trim().split("/").pop() || "scenario.yaml";
+    const url = URL.createObjectURL(new Blob([text], { type: "text/yaml" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const remove = async (p: string) => {
+    if (!window.confirm(t("files.deleteConfirm", p))) return;
+    try {
+      await api.remove(p);
+      loadFiles();
+    } catch (e) {
+      say((e as Error).message, true);
+    }
+  };
+
+  const validate = async () => {
+    try {
+      const r = await api.validate(text);
+      if (r.ok) say(t("msg.valid", r.name ?? "", r.steps ?? 0));
+      else say(r.error ?? "", true);
+    } catch (e) {
+      say((e as Error).message, true);
+    }
+  };
+
+  const runScenario = async () => {
+    runId.current = null;
+    setRun({ name: scenario.name ?? "", running: true, total: scenario.steps?.length ?? 0, steps: [] });
+    say(t("msg.running"));
+    try {
+      const r = await api.run(text);
+      runId.current = r.run;
+      setRun({ name: r.name, running: false, total: r.summary.steps, passed: r.passed, error: r.error, elapsed_ms: r.elapsed_ms, steps: r.steps });
+      say(r.passed ? t("msg.passed") : r.error || t("msg.failed"), !r.passed);
+    } catch (e) {
+      setRun((old) => (old ? { ...old, running: false, passed: false, error: (e as Error).message } : old));
+      say((e as Error).message, true);
+    }
+  };
+
+  const cancel = () => api.cancel().catch(() => {});
+
+  const startServer = async () => {
+    try {
+      const s = await api.startServer(text);
+      setServer(s);
+      say(t("msg.serverStarted", `${s.protocol} ${s.listen}`));
+    } catch (e) {
+      say(t("msg.cannotStartServer", (e as Error).message), true);
+    }
+  };
+
+  const switchMode = (m: "form" | "yaml") => {
+    if (m === mode) return;
+    if (m === "form") {
+      try {
+        readForm(text);
+      } catch (e) {
+        say(t("editor.cannotForm", (e as Error).message), true);
+        return;
+      }
+      if (hasComments(text)) say(t("editor.commentsLost"));
+    }
+    setMode(m);
+  };
+
+  const editForm = (s: Scenario) => {
+    setScenario(s);
+    setText(toYaml(s));
+  };
+  const editServerFile = (s: ServerConfig) => {
+    setServerFile(s);
+    setText(toYaml(s));
+  };
+
+  const running = run?.running ?? false;
+
+  return (
+    <LangContext.Provider value={ctx}>
+      <div className="app">
+        <header>
+          <h1>
+            sekimori <span className="muted">{status?.version}</span>
+          </h1>
+          {status && (
+            <span className="muted workspace" title={status.workspace}>
+              {t("app.workspace")}: {status.workspace}
+            </span>
+          )}
+          {!reachable && <span className="badge err">{t("app.disconnected")}</span>}
+          <span className={"badge" + (live ? " on" : "")} title={live ? t("app.live") : t("app.offline")}>
+            ● {live ? t("app.live") : t("app.offline")}
+          </span>
+          <div className="lang" role="group" aria-label="Language">
+            <button type="button" className={lang === "ja" ? "selected" : ""} onClick={() => changeLang("ja")}>
+              日本語
+            </button>
+            <button type="button" className={lang === "en" ? "selected" : ""} onClick={() => changeLang("en")}>
+              English
+            </button>
+          </div>
+        </header>
+
+        <aside className="files">
+          <div className="panel-head">
+            <h2>{t("files.title")}</h2>
+            <button type="button" className="icon" title={t("files.refresh")} aria-label={t("files.refresh")} onClick={loadFiles}>
+              ⟳
+            </button>
+          </div>
+          <div className="file-actions">
+            <button type="button" onClick={() => newFile(false)}>
+              {t("files.new")}
+            </button>
+            <button type="button" onClick={() => newFile(true)}>
+              {t("files.newServer")}
+            </button>
+            <button type="button" title={t("files.openLocalTitle")} onClick={() => fileInput.current?.click()}>
+              {t("files.openLocal")}
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".yaml,.yml,text/yaml,text/plain"
+              hidden
+              onChange={(e) => {
+                openLocal(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+          </div>
+          {filesError && <p className="error-text">{t("files.cannotList", filesError)}</p>}
+          {files.length === 0 && !filesError && <p className="muted pad">{t("files.empty")}</p>}
+          <ul>
+            {files.map((f) => (
+              <li key={f.path} className={f.path === path ? "current" : ""}>
+                <button type="button" className="file" onClick={() => openFile(f.path)} title={f.path}>
+                  {f.path}
+                </button>
+                <button type="button" className="icon" title={t("files.delete")} aria-label={t("files.delete") + " " + f.path} onClick={() => remove(f.path)}>
+                  ✕
+                </button>
+              </li>
+            ))}
+          </ul>
+        </aside>
+
+        <main className="editor">
+          <div className="toolbar">
+            <input
+              className="path mono"
+              value={path}
+              placeholder={t("editor.pathPlaceholder")}
+              onChange={(e) => setPath(e.target.value)}
+              aria-label={t("editor.pathPlaceholder")}
+            />
+            {dirty && (
+              <span className="dirty" title={t("editor.unsaved")}>
+                ●
+              </span>
+            )}
+            <button type="button" onClick={save}>
+              {t("editor.save")}
+            </button>
+            <button type="button" title={t("editor.downloadTitle")} onClick={download}>
+              {t("editor.download")}
+            </button>
+            <span className="sep" />
+            <button type="button" onClick={validate}>
+              {t("editor.validate")}
+            </button>
+            {running ? (
+              <button type="button" className="danger" onClick={cancel}>
+                {t("editor.cancel")}
+              </button>
+            ) : (
+              <button type="button" className="primary" onClick={runScenario}>
+                ▶ {t("editor.run")}
+              </button>
+            )}
+            <button type="button" title={t("editor.startServerTitle")} onClick={startServer}>
+              {t("editor.startServer")}
+            </button>
+          </div>
+          <div className="tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={mode === "form"} className={mode === "form" ? "selected" : ""} onClick={() => switchMode("form")}>
+              {t("editor.form")}
+            </button>
+            <button type="button" role="tab" aria-selected={mode === "yaml"} className={mode === "yaml" ? "selected" : ""} onClick={() => switchMode("yaml")}>
+              {t("editor.yaml")}
+            </button>
+            {message && <span className={"message" + (message.error ? " error-text" : "")}>{message.text}</span>}
+          </div>
+          <div className="editor-body">
+            {mode === "form" && serverFile ? (
+              <ServerFileForm value={serverFile} onChange={editServerFile} />
+            ) : mode === "form" ? (
+              <ScenarioForm value={scenario} onChange={editForm} results={run?.steps} />
+            ) : (
+              <textarea className="yaml mono" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} aria-label="YAML" />
+            )}
+          </div>
+        </main>
+
+        <section className="side">
+          <div className="result-panel">
+            <div className="panel-head">
+              <h2>{t("result.title")}</h2>
+            </div>
+            <ResultView run={run} />
+          </div>
+          <ServerPanel state={server} onState={setServer} onMessage={say} />
+        </section>
+
+        <section className="bottom">
+          <LogView
+            entries={log}
+            onClear={() => {
+              setLog([]);
+            }}
+          />
+        </section>
+      </div>
+    </LangContext.Provider>
+  );
+}

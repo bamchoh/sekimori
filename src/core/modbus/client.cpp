@@ -1,3 +1,4 @@
+#include "../i18n.hpp"
 #include "client.hpp"
 
 namespace sekimori::modbus {
@@ -58,8 +59,8 @@ void Client::start() {
     if (!self) return;
     self->closed_ = true;
     self->closed_reason_ = reason;
-    self->log(LogKind::Info, {}, "disconnected: " + reason);
-    self->fail_all("connection closed: " + reason);
+    self->log(LogKind::Info, {}, tr("disconnected: {0}", reason));
+    self->fail_all(tr("connection closed: {0}", reason));
   };
   channel_->start(std::move(ev));
 }
@@ -81,7 +82,7 @@ void Client::send_next() {
     Pending& p = queue_.front();
     Result r;
     if (closed_) {
-      r.message = "not connected: " + closed_reason_;
+      r.message = tr("not connected: {0}", closed_reason_);
       finish(std::move(r));
       continue;
     }
@@ -104,7 +105,7 @@ void Client::send_next() {
       // Broadcast: no response comes.
       Result ok;
       ok.status = Status::Ok;
-      ok.message = "broadcast (no response expected)";
+      ok.message = tr("broadcast (no response expected)");
       finish(std::move(ok));
       continue;
     }
@@ -115,7 +116,7 @@ void Client::send_next() {
       if (ec || !self || !self->waiting_ || self->queue_.front().transaction_id != tid) return;
       Result r;
       r.status = Status::Timeout;
-      r.message = "no response within " + std::to_string(self->options_.timeout_ms) + " ms";
+      r.message = tr("no response within {0} ms", self->options_.timeout_ms);
       self->framer_.reset();
       self->finish(std::move(r));
     });
@@ -125,7 +126,7 @@ void Client::send_next() {
 void Client::on_data(const Bytes& data) {
   log(LogKind::Rx, data, "");
   if (!waiting_) {
-    log(LogKind::Info, {}, "no request is waiting; discarded");
+    log(LogKind::Info, {}, tr("no request is waiting; discarded"));
     return;
   }
   Framer::Output out;
@@ -179,13 +180,13 @@ void Client::on_frame(const Bytes& frame) {
   }
   if (options_.mode == Mode::Tcp) {
     if (adu->transaction_id != p.transaction_id || adu->protocol_id != 0) {
-      log(LogKind::Info, {}, "transaction id " + std::to_string(adu->transaction_id) + " is not the one waited for (" +
-                                 std::to_string(p.transaction_id) + "); discarded");
+      log(LogKind::Info, {}, tr("transaction id {0} is not the one waited for ({1}); discarded", adu->transaction_id,
+                                 p.transaction_id));
       return;
     }
   }
   if (adu->unit != options_.unit) {
-    r.message = "response unit id " + std::to_string(adu->unit) + ", expected " + std::to_string(options_.unit);
+    r.message = tr("response unit id {0}, expected {1}", adu->unit, options_.unit);
     finish(std::move(r));
     return;
   }
