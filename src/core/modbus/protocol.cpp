@@ -71,9 +71,16 @@ class ModbusProtocol : public protocol::Protocol {
   explicit ModbusProtocol(Mode mode) : mode_(mode) {}
 
   std::string name() const override { return mode_name(mode_); }
-  std::string title() const override { return mode_ == Mode::Tcp ? "Modbus TCP" : "Modbus RTU"; }
+  std::string title() const override {
+    switch (mode_) {
+      case Mode::Tcp: return "Modbus TCP";
+      case Mode::Rtu: return "Modbus RTU";
+      case Mode::Ascii: return "Modbus ASCII";
+    }
+    return "Modbus";
+  }
   std::uint16_t default_port() const override { return 502; }
-  // RTU frames also go over TCP or UDP (RTU over TCP, through a serial gateway); TCP frames have no
+  // RTU and ASCII frames also go over TCP or UDP (through a serial gateway); TCP frames have no
   // serial form.
   std::vector<std::string> transports() const override {
     if (mode_ == Mode::Tcp) return {"tcp", "udp"};
@@ -184,7 +191,8 @@ class ModbusProtocol : public protocol::Protocol {
 }  // namespace
 
 std::vector<std::shared_ptr<const protocol::Protocol>> make_protocols() {
-  return {std::make_shared<ModbusProtocol>(Mode::Tcp), std::make_shared<ModbusProtocol>(Mode::Rtu)};
+  return {std::make_shared<ModbusProtocol>(Mode::Tcp), std::make_shared<ModbusProtocol>(Mode::Rtu),
+          std::make_shared<ModbusProtocol>(Mode::Ascii)};
 }
 
 }  // namespace sekimori::modbus

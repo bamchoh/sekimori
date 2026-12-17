@@ -110,3 +110,45 @@ TEST_CASE("RTU framer knows lengths from the function code") {
     CHECK(out.errors.size() == 1);
   }
 }
+
+namespace {
+Bytes text_bytes(const std::string& s) { return Bytes(s.begin(), s.end()); }
+}  // namespace
+
+TEST_CASE("ASCII ADU: the specification example and LRC") {
+  // Read 3 holding registers from 0x006B at slave 0x11; LRC = -(0x11+0x03+0x6B+0x03) = 0x7E.
+  Adu adu{0, 0, 0x11, {0x03, 0x00, 0x6B, 0x00, 0x03}};
+  Bytes frame = build_adu(Mode::Ascii, adu);
+  CHECK(std::string(frame.begin(), frame.end()) == ":1103006B00037E\r\n");
+  std::string error;
+  auto back = parse_adu(Mode::Ascii, frame, error);
+  REQUIRE(back);
+  CHECK(back->unit == 0x11);
+  CHECK(back->pdu == adu.pdu);
+  // lower-case hex is read too; a wrong LRC is an error
+  CHECK(parse_adu(Mode::Ascii, text_bytes(":1103006b00037e\r\n"), error));
+  CHECK_FALSE(parse_adu(Mode::Ascii, text_bytes(":1103006B00037F\r\n"), error));
+  CHECK(error == "LRC mismatch");
+  CHECK_FALSE(parse_adu(Mode::Ascii, text_bytes(":1103006B00037\r\n"), error));
+  CHECK_FALSE(parse_adu(Mode::Ascii, text_bytes(":1103006B0003XE\r\n"), error));
+}
+
+TEST_CASE("ASCII framer: CR LF ends a frame, ':' restarts one") {
+  Framer f(Mode::Ascii, Framer::Side::Request);
+  Framer::Output out;
+  f.feed(text_bytes(":1103006B"), out);
+  CHECK(out.frames.empty());
+  f.feed(text_bytes("00037E\r\n:1103"), out);
+  REQUIRE(out.frames.size() == 1);
+  CHECK(f.has_pending());
+  // The second frame is cut short by a new one.
+  f.feed(text_bytes(":1103006B00037E\r\n"), out);
+  CHECK(out.frames.size() == 2);
+  CHECK(out.errors.size() == 1);
+  CHECK_FALSE(f.has_pending());
+  // Noise before ':' is reported; a frame with a bad LRC is dropped.
+  Framer::Output out2;
+  f.feed(text_bytes("xx:1103006B00037F\r\n"), out2);
+  CHECK(out2.frames.empty());
+  CHECK(out2.errors.size() == 2);
+}

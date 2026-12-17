@@ -84,7 +84,7 @@ void Client::send_next() {
     channel_->send(p.adu);
     waiting_ = true;
 
-    if (options_.mode == Mode::Rtu && options_.unit == 0) {
+    if (options_.mode != Mode::Tcp && options_.unit == 0) {
       // Broadcast: no response comes.
       Result ok;
       ok.status = Status::Ok;
