@@ -12,7 +12,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 ## Status
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
-(explicit messages, Logix tags), fault injection, scenarios with verdicts, a command line
+(explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -293,6 +293,32 @@ not with a real controller).
 - `tools/interop_pycomm3.py` and `tools/interop_pylogix.py` check the server with pycomm3 and
   pylogix (`pip install pycomm3 pylogix`, then run one while a fresh
   `sekimori-cli serve --server examples/server-enip.yaml` is running).
+
+### KEYENCE KV
+
+`protocol: keyence-kv` is the KEYENCE KV series host link (upper link) command protocol over TCP
+(the usual one) or UDP, port 8501, as the KV-8000 / 7000 / 5000 Ethernet port answers it. Commands are
+text lines: the request ends in CR, the answer in CR LF.
+
+- Commands: `RD` / `RDS` (read one / several), `WR` / `WRS` (write), `ST` / `RS` / `STS` / `RSS`
+  (set / reset relays), `?K` (model code), `?M` (operating mode, always 1 = RUN), `?E` (error number,
+  always 000), `ER` (clear errors). Formats after the device: `.U` (unsigned 16, 5 digits), `.S`
+  (signed 16), `.D` (unsigned 32), `.L` (signed 32), `.H` (hex 16); a relay without a format reads 0 / 1.
+- Devices, one area each: relays `R`, `MR`, `LR`, `CR` (numbered channel and two-digit bit:
+  `R1015` is channel 10, bit 15), `B` and `VB` (hex), and words `DM`, `EM`, `FM`, `ZF`, `W` (hex),
+  `TM`, `CM`, `VM`, `Z` (1 to 12). A word format on a relay takes 16 relays from the number.
+- Answers: `OK`, the values separated by spaces, `E0` (device number: unknown device, past its end,
+  wrong count), `E1` (command: unknown command or values that do not fit). The server key
+  `model_code` (default `55`, as given for KV-8000; not checked against a real controller) is
+  the `?K` answer.
+- Requests: `{ read: DM100 }`, `{ read: DM100, count: 3, format: S }` (RDS), `{ write: DM100, value: 5 }`
+  (WR), `{ write: DM100, values: [1, 2], format: L }` (WRS), `{ set: R1000, count: 2 }`,
+  `{ reset: R000 }`, `{ command: "?K" }` (`?K`, `?M`, `?E`, `ER`), `{ raw: "RD DM0" }` (the line
+  without CR). The fault rules' `function:` names are the commands (`RD`, `WRS`, ...).
+- The client ends a request as `exception` when the answer is `E0` .. `E9` (`expect: { exception: 4 }`
+  for E4, write protected). Other unreadable answers are an `error`.
+- Faults: only `exception` (answers `E` and the last digit of `exception_code`); `no_response`,
+  `delay`, `truncate`, `garbage` and `disconnect` work as for every protocol.
 
 ### Values that change by themselves
 
