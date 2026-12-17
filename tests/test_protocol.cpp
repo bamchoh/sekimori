@@ -41,9 +41,11 @@ class TagServer : public protocol::Server, public std::enable_shared_from_this<T
     std::weak_ptr<TagServer> weak = shared_from_this();
     auto buffer = std::make_shared<std::string>();
     transport::ChannelEvents ev;
-    ev.on_data = [weak, ch, role, buffer](const Bytes& data) {
+    std::weak_ptr<transport::Channel> weak_ch = ch;  // the channel owns this handler: no cycle
+    ev.on_data = [weak, weak_ch, role, buffer](const Bytes& data) {
       auto self = weak.lock();
-      if (!self) return;
+      auto ch = weak_ch.lock();
+      if (!self || !ch) return;
       if (role == "io") {
         if (std::string(data.begin(), data.end()) == "PING") ch->send(Bytes{'P', 'O', 'N', 'G'});
         return;
@@ -151,7 +153,10 @@ class TagClient : public protocol::Client, public std::enable_shared_from_this<T
     sent_ = Bytes(req.line.begin(), req.line.end());
     ch_->send(sent_);
   }
-  void close() override { ch_->close(); }
+  void close() override {
+    ch_->close();
+    if (io_ch_) io_ch_->close();
+  }
   void set_log(LogSink) override {}
 
  private:
