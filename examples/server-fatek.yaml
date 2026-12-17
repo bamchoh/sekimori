@@ -1,0 +1,17 @@
+# A FATEK FBs PLC for a device under test (e.g. an HMI), on FATEK's standard communication
+# protocol. Here it listens on TCP port 500, as an FBs Ethernet module (CBE / CME) does.
+# For a COM port (the PLC's port 0 defaults to 9600 bps, 7 data bits, even parity, 1 stop bit):
+#   listen: { type: serial, port: COM3, baud_rate: 9600, data_bits: 7, parity: even, stop_bits: 1 }
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-fatek.yaml
+protocol: fatek
+listen: { type: tcp, host: 0.0.0.0, port: 500 }
+station: 1
+data:
+  R: { 0: [100, 200, 300] }
+  D: { 0: [1234] }
+  X: { 0: [1, 0, 1] }
+faults:
+  # writes to R10 are refused with error A (illegal address)
+  - { action: exception, area: R, address: 10, function: write_registers, exception_code: 0xA }
+simulate:
+  - { action: increment, area: R, address: 0, every_ms: 1000 }

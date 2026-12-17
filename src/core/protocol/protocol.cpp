@@ -16,6 +16,7 @@
 #include "../df1/protocol.hpp"
 #include "../ads/protocol.hpp"
 #include "../xgt/protocol.hpp"
+#include "../fatek/protocol.hpp"
 #include "../yaml_util.hpp"
 
 namespace sekimori::protocol {
@@ -91,6 +92,7 @@ Registry& registry() {
     reg.add(ads::make_protocol());
     reg.add(xgt::make_protocol());
     reg.add(xgt::make_cnet_protocol());
+    reg.add(fatek::make_protocol());
     return reg;
   }();
   return r;

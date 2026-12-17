@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1 and LS XGT Cnet: serial, or TCP/UDP through a serial gateway; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet and FATEK: serial, or TCP/UDP through a serial gateway; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -671,6 +671,35 @@ for another `station:` (server, 0..31; unset: any) or with a wrong BCC gets no a
 protocol: ls-xgt-cnet
 station: 1
 sum_check: on       # client: lowercase commands with the BCC (default on)
+```
+
+### FATEK FBs
+
+`protocol: fatek` is FATEK's standard communication protocol for FBs PLCs, on a serial port or on
+TCP / UDP through an FBs Ethernet module (port 500). A frame is ASCII: `STX station(2) command(2)
+data checksum(2) ETX` (the checksum is the sum of the bytes from STX through the data, 2 hex
+characters); the answer carries an error character after the command (`0` = fine). The server
+answers commands 40h (status), 41h (RUN / STOP), 42h (disable / enable / set / reset a discrete),
+43h (read the disable flags), 44h / 45h (read / write discretes), 46h / 47h (read / write
+registers), 48h / 49h (mixed read / write), 4Eh (loopback) and 53h (detailed status). Errors are
+2 (illegal value), 4 (illegal format) and A (illegal address); the client reports them as
+`exception`. Components are written as in FATEK's manual: discretes `X10`, `Y0`, `M100`, `S5`,
+`T3`, `C7`; 16-bit registers `R12`, `D100`, `RT5`, `RC5`, or 16 discretes as one word `WM8`;
+32-bit `DR10`, `DD20`, `DRT5`, `DRC5`, `DWM16` (two words, the low word first). Areas: X Y M S T C
+(10000 discretes each), RT RC (10000 words), R D (65536 words). Requests: `{ read: R0, count: 3 }`,
+`{ write: Y10, values: [1, 0] }`, `{ read: [Y10, WM8, DR20] }` (mixed), `{ control: M5, action:
+set }`, `{ read_enable: M4, count: 2 }`, `{ command: status }` (also `detail_status`, `run`,
+`stop`), `{ loopback: "ABC" }` and `{ raw: "4603R00012" }` (command and data as text). A frame for
+another `station:` (server, 1..254; unset: any), to station 0 or with a wrong checksum gets no
+answer. Fault rules' `function:` is one of `status`, `run_stop`, `control`, `read_enable`,
+`read_discretes`, `write_discretes`, `read_registers`, `write_registers`, `mixed_read`,
+`mixed_write`, `loopback`, `detail_status`. The frames follow FATEK's "Communication Protocol"
+appendix (its examples are in the tests); the word order of 32-bit registers and the contents of
+the detailed status are assumptions, not checked with a real PLC.
+
+```yaml
+protocol: fatek
+station: 1
 ```
 
 ### Values that change by themselves
