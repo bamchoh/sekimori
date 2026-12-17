@@ -5,26 +5,83 @@ A protocol is one class that implements `sekimori::protocol::Protocol`
 Everything else works for it without changes: scenarios and their verdicts, the built-in server
 (listeners, `data:`, `simulate:`, faults), the HTTP API and the UI.
 
-`tests/test_protocol.cpp` is a complete small example: a tag-based text protocol ("test-tags")
-written only against the public interface, with its own keys, an extra UDP channel and its own
-fault action. `src/core/modbus/protocol.cpp` and `src/core/fins/protocol.cpp` are real ones.
+## Quick start
 
-A client that sends one request and waits for its response can derive from
-`protocol::RequestClient` (`src/core/protocol/request_client.hpp`): it keeps the queue, the timeout,
-the time taken and the log, and runs a handshake before the first request when the protocol needs
-one (FINS/TCP's node addresses). The protocol only builds the bytes and reads what arrives.
+```
+python3 tools/new_protocol.py my-proto "My Protocol"
+cmake --build build && ./build/tests/sekimori_tests -tc="*MyProto*"
+./build/src/sekimori-cli run examples/my-proto-builtin.yaml
+```
+
+The script copies the template (`tools/protocol_template`) into `src/core/my_proto/`,
+`tests/test_my_proto.cpp` and `examples/my-proto-builtin.yaml`, and adds them to the CMake files and
+the registry. The template is a whole working protocol (a small binary one: id, length, unit,
+function, address, count): server, client, YAML keys, its own fault actions, tests and a scenario.
+It builds and passes as it is; then change its wire format into the real one. `TODO` marks the
+places that are about the toy protocol. The template is built and tested in CI
+(`sekimori_template_tests`), so it does not go stale.
+
+## The SDK
+
+The parts a protocol is made of. Use them instead of writing the same thing again.
+
+| part | what it does |
+|---|---|
+| `protocol::ServerBase<State>` (`protocol/server_base.hpp`) | a server's sessions (one per TCP connection, UDP peer, serial port), with your `State` in each; the log (connected, disconnected, every byte in and out, faults); `stop()`. You write `on_data(session, bytes)`. |
+| `protocol::FrameCutter` (`protocol/frame_cutter.hpp`) | cuts a byte stream into frames; you only say how long the first frame is (`Measured::frame(n)`, `need_more()`, `bad(error)`). Checks a datagram is exactly one frame. `ServerBase::frames()` does both. |
+| `ServerBase::select_fault` / `reply` | the fault rule for a request (logged), and sending the answer with the rule's byte-level action (delay, no response, corrupt, truncate, garbage, duplicate, split, disconnect). |
+| `protocol::ResponseFaults` | your own fault actions as small functions: `exception(code)`, `wrong_transaction_id`, `wrong_unit`, `wrong_function` (before the response is built: `edit`), `bad_checksum(bytes)` (after: `finish`). `protocol::supports_fault` lists them for `Protocol::supports`. |
+| `protocol::RequestClient` (`protocol/request_client.hpp`) | a client that sends one request and waits for its answer: queue, timeout, time taken, log, a handshake before the first request (FINS/TCP node addresses, EtherNet/IP sessions). You write `encode` and `on_data`. |
+| `byte_order.hpp` | `get_be16`, `get_le32`, `put_be16`, `put_le32`, ... for big and little endian fields. |
+| `protocol::Memory` (`protocol/memory.hpp`) | the server's values (areas or tags). Lock `mutex()` around reads and writes. |
+| `yaml_util.hpp` | reading YAML keys with line numbers in errors: `integer_in`, `word_value`, `text`, `check_keys`, `fail`. |
+| `testing::ServerKit` (`tests/server_kit.hpp`) | a test's server on a loopback channel: `exchange(bytes)` returns the answer, `faults(yaml)` sets rules, `memory_set` / `memory_get`, `logged(kind, text)`. No ports, no threads. |
+
+A server's whole shape:
+
+```cpp
+struct SessionState {
+  protocol::FrameCutter cutter = make_cutter();  // per connection
+};
+
+class Server : public protocol::ServerBase<SessionState> {
+ public:
+  using ServerBase::ServerBase;
+
+ protected:
+  void on_data(const SessionPtr& s, const Bytes& data) override {
+    for (auto& frame : frames(s, s->cutter, data)) {
+      Request req = parse(frame);
+      Response res = process(memory(), req);
+      auto rule = select_fault(s, FaultRequest{req.function, req.unit, "words", req.address, req.count});
+      protocol::ResponseFaults faults;
+      faults.exception = [&](std::uint32_t code) { res.status = code; };
+      faults.wrong_unit = [&] { res.unit += 1; };
+      faults.edit(rule);
+      Bytes out = build(res);
+      faults.finish(rule, out);
+      reply(s, std::move(out), rule);
+    }
+  }
+};
+```
+
+Real ones: `src/core/slmp/protocol.cpp` (the simplest), `src/core/fins/protocol.cpp` (a TCP
+handshake and its own error answers), `src/core/enip/protocol.cpp` (sessions and connections in the
+session state), `src/core/modbus/server.cpp` (its own framer: RTU frames also end at a gap).
+`tests/test_protocol.cpp` is a text protocol with an extra channel, written in a test.
 
 ## Who does what
 
 | common (do not write it again) | the protocol |
 |---|---|
-| opens channels: TCP, UDP, serial, built-in (`src/core/transport`) | cuts frames, encodes and decodes messages |
+| opens channels: TCP, UDP, serial, built-in (`src/core/transport`) | cuts frames (measures them), encodes and decodes messages |
 | listens where the server file says, plus `extra_listeners()` | sessions and handshakes |
 | holds the server's values (`protocol::Memory`) | says which areas there are (`areas()`) |
 | reads the common scenario keys (`name`, `target`, `timeout_ms`, `server`, `steps`, `expect`, ...) | reads its own keys and a step's `request:` |
 | judges a step: status, code, values, time, response bytes | fills in a `protocol::Result` |
-| picks the fault rule for a request (`FaultInjector::select`) | applies its own fault actions |
-| byte-level faults (`protocol::send_faulted`) | calls it with the response |
+| picks the fault rule for a request (`select_fault`) | says what a request touches (`FaultRequest`) |
+| byte-level faults (`reply`) | where its own fault actions change the response (`ResponseFaults`) |
 
 ## Values: one model for registers and tags
 
@@ -50,6 +107,8 @@ other threads.
 
 ## Steps
 
+The template has each of these done; this is what to change in it.
+
 1. **Options.** Derive from `protocol::Options` for what your server and client read from YAML
    (`unit`, `tags`, `slot`, ...). List the key names in `server_keys()` / `client_keys()`;
    the common parser rejects any other unknown key. Parse them in `parse_server_options` /
@@ -62,29 +121,37 @@ other threads.
 4. **Requests.** Derive from `protocol::Request`. `parse_request(node, client_options)` reads a
    step's `request:` mapping. `request_form()` returns `"yaml"` (the UI shows a text box for the
    request) unless the UI has a form for your protocol.
-5. **Server.** `create_server(io, settings)` returns a `protocol::Server`. `attach(channel, role)`
-   is called for every connection, UDP peer or serial port; answer on that channel. For each
-   request, `settings.faults->select(FaultRequest{function, unit, area, address, count})` gives
-   the fault rule (or none). Fill in the area (or tag) and the addresses the request reads or
-   writes, so rules with `area:` / `address:` work (Modbus: `modbus::fault_request`). Apply your
-   own actions to the response, then call `protocol::send_faulted(io, channel, bytes, rule)`.
-   `stop()` closes every attached channel. Handlers run on the io_context's thread.
-6. **Client.** `create_client(io, main_channel, settings)` returns a `protocol::Client`.
-   `request(req, done)` calls `done` exactly once with a `Result`:
+5. **Server.** Derive from `protocol::ServerBase<State>` and return it from `create_server`.
+   In `on_data`, cut frames (`frames(s, s->cutter, data)`), answer from `memory()`, and for each
+   request call `select_fault(s, FaultRequest{function, unit, area, address, count})`. Fill in the
+   area (or tag) and the addresses the request reads or writes, so rules with `area:` /
+   `address:` work (Modbus: `modbus::fault_request`). Apply your own actions with
+   `ResponseFaults`, then `reply(s, bytes, rule)`. Handlers run on the io_context's thread.
+   A protocol that must answer a broken stream itself (FINS/TCP sends an error and closes) calls
+   the cutter's `feed` directly.
+6. **Client.** Derive from `protocol::RequestClient` and return it from `create_client`.
+   It calls `complete(result)` once per request with a `Result`:
    - `ok`, `exception` (the device refused: put its code in `exc_code`), `timeout` (no fitting
-     answer within `settings.timeout_ms`), `error` (a broken answer, the channel closed, ...).
-   - `values` are the numbers read, `request` / `response` the bytes, `elapsed_ms` the time.
-   Document when each happens in README.md, as Modbus does.
+     answer within `settings.timeout_ms`; `RequestClient` does this), `error` (a broken answer,
+     the channel closed, ...).
+   - `values` are the numbers read, `response` the bytes (`RequestClient` fills in `request` and
+     `elapsed_ms`).
+   An answer to another request (a wrong id) is discarded, not completed: the request then times
+   out, as a real client would. Document when each status happens in README.md, as Modbus does.
 7. **Faults.** `parse_function` / `function_names` / `function_name` map a fault rule's
    `function:` to your command codes (CIP services, ...). `supports(action)` says which actions
-   you implement beyond the common byte-level ones (`exception`, `wrong_unit`, `bad_checksum`, ...).
-   The UI only offers those.
-8. **Register it.** Add it to the registry in `src/core/protocol/protocol.cpp`, next to
-   `modbus::make_protocols()`, and add the source files to `src/CMakeLists.txt`.
+   you implement beyond the common byte-level ones: `protocol::supports_fault(action, {...})` with
+   the actions you set in `ResponseFaults`. The UI only offers those.
+8. **Register it.** `tools/new_protocol.py` does it: the registry in
+   `src/core/protocol/protocol.cpp`, the source in `src/CMakeLists.txt`, the test in
+   `tests/CMakeLists.txt`.
 9. **Messages.** Write messages in English with `tr()`; add the Japanese to
-   `src/core/i18n_ja.cpp` (`python3 tools/check_i18n.py`).
-10. **Tests and examples.** Unit tests in `tests/`, a scenario against the built-in server in
-   `examples/`, and README sections for its keys and request.
+   `src/core/i18n_ja.cpp` (`python3 tools/check_i18n.py`). The template's messages already have
+   theirs.
+10. **Tests and examples.** Server bytes in and out with `testing::ServerKit` (a manual's example
+    frames are the best test), the client and server together with a scenario against the
+    built-in server in `examples/`, and README sections for its keys and request. CI runs every
+    `examples/*-builtin.yaml`.
 
 ## Extra channels
 
