@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial) and CompoWay/F: serial, or TCP/UDP through a serial gateway; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F and DF1: serial, or TCP/UDP through a serial gateway; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -530,6 +530,48 @@ and `C3`, 65536 double words each.
 - Checked: the frame layout, BCC example, end codes and response codes of the E5AN / E5EN
   communications manual. Not checked: the layouts of 0503 / 0601 answers, which E5 parameters live at
   which address (the server holds what it is given), and any real controller.
+
+### Allen-Bradley DF1
+
+`protocol: df1` is Allen-Bradley (Rockwell) DF1 full duplex with PCCC commands, as an SLC 500,
+MicroLogix or PLC-5 answers them, over a serial line (or TCP / UDP through a serial gateway; the
+default port here is 10001, gateways differ). The server plays the processor. Its areas are its data
+files: by default `O0`, `I1`, `S2`, `B3`, `T4`, `C5`, `R6`, `N7` (INT), `F8` (REAL) and `N9`, 256
+elements each; the server key `files:` sets others (`files: { N7: 256, F8: 64, N10: 100, L11: 8 }`;
+types O I S B T C R N F L). Timer, counter and control files take 3 words an element (`T4` index
+3 × element + sub-element: control word, `.PRE`, `.ACC`).
+
+- Link layer: a message is `DLE STX`, the application data (a 10h byte doubled), `DLE ETX` and a CRC-16
+  (A001h reflected, start 0, over the data and `ETX`, low byte first), or a BCC with `check: bcc`. The
+  receiver answers `DLE ACK`, or `DLE NAK` when the check fails; `DLE ENQ` asks for the last ACK / NAK
+  again, and the server sends its last reply again on a `DLE NAK`.
+- Application data: DST SRC CMD STS TNS (2, low byte first), then FNC and data. The reply swaps DST and
+  SRC, adds 40h to CMD and keeps TNS; STS F0h is followed by EXT STS. The server answers any DST, or
+  only `node:` when set.
+- Commands: `0F A2` / `0F AA` protected typed logical read / write with three address fields (size,
+  file, type, element, sub-element; a field of 255 and more is FFh and two bytes), `0F A1` / `0F A9` the
+  same with two address fields, `0F AB` write with mask (one mask word for every word), `06 00` echo,
+  `01` / `08` unprotected read / write (a byte address in file 9, as SLC processors map PLC-2 commands).
+- Errors: STS 10h (illegal command or format: an odd size, an unknown FNC), F0h with EXT STS 06h (no such
+  file, a file of another type, a sub-element past the element) or 07h (past the end of the file), STS
+  50h (unprotected commands outside file 9).
+- Requests: `{ read: "N7:0", count: 10 }`, `{ write: "N7:0", values: [1, 2] }`, `F8:0` (REAL), `L11:0`
+  (DINT), `T4:2.ACC` / `.PRE`, a bit as `{ read: "B3:1/1" }` or `{ write: "B3/17", value: 1 }` (a write
+  with mask), `{ echo: "TEXT" }`, `{ unprotected_read: 4, count: 2 }` / `{ unprotected_write: 4,
+  values: [5] }` (word addresses of file 9) and `{ raw: "0F A2 02 07 89 00 00" }` (CMD, FNC and the
+  data; the values are the bytes of the answer's data). Client keys: `node` (DST, default 1),
+  `source_node` (SRC, default 0), `check`. The fault rules' `function:` names are `logical_read`,
+  `logical_write`, `logical_masked_write`, `logical_read_2`, `logical_write_2`, `echo`,
+  `unprotected_read`, `unprotected_write`.
+- The client ends a request as `exception` on an STS other than 0 (`expect: { exception: 0x70 }`; with
+  EXT STS, 0xF000 plus it: `0xF006`), and as `error` on a NAK or a wrong check.
+- Faults: `exception` answers `exception_code` as STS when it is 0xFF or less, otherwise as STS F0h with
+  EXT STS its low byte (`0x106` is EXT STS 06); `wrong_unit` a wrong SRC, `wrong_function` a wrong CMD,
+  `wrong_transaction_id` a wrong TNS, `bad_checksum` a wrong CRC / BCC.
+- Checked: the frames, CRC and DLE doubling against pydf1 (a published implementation, including the
+  CRC example of the DF1 manual). Not checked: which STS / EXT STS a real SLC gives for each error,
+  half duplex (not supported), duplicate message detection (not done), string and ASCII files, and any
+  real processor.
 
 ### Values that change by themselves
 

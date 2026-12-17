@@ -33,6 +33,7 @@ add_library(sekimori_core STATIC
   core/mc_serial/protocol.cpp
   core/mc_1e/protocol.cpp
   core/compoway_f/protocol.cpp
+  core/df1/protocol.cpp
   core/scenario/config.cpp
   core/scenario/scenario.cpp
   core/scenario/server_host.cpp

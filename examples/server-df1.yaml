@@ -1,0 +1,18 @@
+# An Allen-Bradley DF1 server (an SLC 500 / MicroLogix, full duplex) for a device under test, e.g. an
+# HMI. DF1 is a serial protocol; here it listens on TCP, as through a serial-to-Ethernet gateway.
+# For a COM port:
+#   listen: { type: serial, port: COM3, baud_rate: 19200, data_bits: 8, parity: none, stop_bits: 1 }
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-df1.yaml
+protocol: df1
+listen: { type: tcp, host: 0.0.0.0, port: 10001 }
+node: 1
+check: crc
+files: { O0: 32, I1: 32, S2: 96, B3: 64, T4: 32, C5: 32, R6: 16, N7: 256, F8: 64, N9: 64 }
+data:
+  N7: { 0: [100, 200, 300] }
+  F8: { 0: [25.5] }
+faults:
+  # writes to N7:10 are refused with STS F0 / EXT STS 06
+  - { action: exception, area: N7, address: 10, function: logical_write, exception_code: 0x106 }
+simulate:
+  - { action: increment, area: N7, address: 0, every_ms: 1000 }

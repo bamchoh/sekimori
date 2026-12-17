@@ -1,0 +1,69 @@
+# Allen-Bradley DF1 full duplex (an SLC 500 / MicroLogix) against the built-in server, with no
+# network port. Run: sekimori-cli run examples/df1-builtin.yaml
+name: Allen-Bradley DF1 - normal and abnormal cases
+protocol: df1
+target: { type: builtin }
+node: 1          # DST: the processor
+source_node: 0   # SRC: this client
+timeout_ms: 300
+
+server:
+  node: 1
+  files: { B3: 16, T4: 8, N7: 100, F8: 10, N9: 32 }
+  data:
+    N7: { 0: [100, -2] }
+    F8: { 0: [1.5] }
+
+steps:
+  - name: read integers (protected typed logical read)
+    request: { read: "N7:0", count: 2 }
+    expect: { status: ok, values: [100, -2], max_ms: 100 }
+
+  - name: the answer on the wire (DLE STX, DST SRC CMD STS TNS, data, DLE ETX, CRC)
+    request: { read: "N7:0" }
+    expect: { response: "10 02 00 01 4F 00 02 00 64 00 10 03 07 16" }
+
+  - name: write then read back (protected typed logical write)
+    request: { write: "N7:10", values: [16, 300] }
+  - request: { read: "N7:10", count: 2 }
+    expect: { values: [16, 300] }
+
+  - name: a float file
+    request: { read: "F8:0" }
+    expect: { values: [1.5] }
+
+  - name: a timer's accumulator
+    request: { write: "T4:2.ACC", value: 7 }
+  - request: { read: "T4:2.ACC" }
+    expect: { values: [7] }
+
+  - name: a bit (write with mask), then read it
+    request: { write: "B3/17", value: 1 }
+  - request: { read: "B3:1/1" }
+    expect: { values: [1] }
+
+  - name: a file the processor does not have (STS F0, EXT STS 06)
+    request: { read: "N50:0" }
+    expect: { status: exception, exception: 0xF006 }
+
+  - name: echo, and the unprotected (PLC-2) commands on file 9
+    request: { echo: "HELLO" }
+    expect: { status: ok }
+  - request: { unprotected_write: 4, values: [5] }
+  - request: { unprotected_read: 4 }
+    expect: { values: [5] }
+
+  - name: the processor answers an error on purpose (STS 70, program mode)
+    request: { read: "N7:0" }
+    faults: [ { action: exception, exception_code: 0x70, function: logical_read } ]
+    expect: { status: exception, exception: 0x70 }
+
+  - name: no answer is a timeout
+    request: { read: "N7:0" }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }
+
+  - name: a bad CRC in the answer is an error
+    request: { read: "N7:0" }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }
