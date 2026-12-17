@@ -1,0 +1,75 @@
+# FATEK FBs (the PLC's standard communication protocol) against the built-in server, with no port.
+# Run: sekimori-cli run examples/fatek-builtin.yaml
+name: FATEK FBs - normal and abnormal cases
+protocol: fatek
+target: { type: builtin }
+station: 1
+timeout_ms: 300
+
+server:
+  station: 1
+  data:
+    R: { 12: [0x10A5, 0x7FC4, 1] }
+    X: { 51: [1, 0, 1, 1] }
+
+steps:
+  - name: read continuous registers (command 46)
+    request: { read: R12, count: 3 }
+    expect: { status: ok, values: [0x10A5, 0x7FC4, 1], max_ms: 100 }
+
+  - name: the answer on the wire (STX, station, command, error 0, data, checksum, ETX)
+    request: { read: R12 }
+    expect: { response: "02 30 31 34 36 30 31 30 41 35 44 34 03" }
+
+  - name: read continuous discretes (command 44)
+    request: { read: X50, count: 6 }
+    expect: { values: [0, 1, 0, 1, 1, 0] }
+
+  - name: write discretes, then registers (commands 45 and 47)
+    request: { write: Y0, values: [1, 0, 0, 1] }
+  - request: { write: D100, values: [16, 300] }
+  - request: { read: D100, count: 2 }
+    expect: { values: [16, 300] }
+
+  - name: a 32-bit register is two words, the low word first
+    request: { write: DD200, value: 70000 }
+  - request: { read: D200, count: 2 }
+    expect: { values: [4464, 1] }
+
+  - name: mixed read and write (commands 48 and 49)
+    request: { write: [Y10, WM8, DR20], values: [1, 0x5555, 100000] }
+  - request: { read: [Y10, WM8, DR20] }
+    expect: { values: [1, 0x5555, 100000] }
+
+  - name: set a discrete, disable it, and read the disable flags (commands 42 and 43)
+    request: { control: M5, action: set }
+  - request: { control: M5, action: disable }
+  - request: { read_enable: M4, count: 2 }
+    expect: { values: [0, 1] }
+
+  - name: PLC status, STOP and RUN, loopback
+    request: { command: stop }
+  - request: { command: run }
+  - request: { command: status }
+    expect: { status: ok }
+  - request: { loopback: "ABCDEFG" }
+    expect: { status: ok }
+
+  - name: an address the PLC does not have (error A)
+    request: { raw: "4601R99999" }
+    expect: { status: exception, exception: 0xA }
+
+  - name: the PLC answers an error on purpose
+    request: { read: R12 }
+    faults: [ { action: exception, exception_code: 4, function: read_registers } ]
+    expect: { status: exception, exception: 4 }
+
+  - name: no answer is a timeout
+    request: { read: R12 }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }
+
+  - name: a bad checksum in the answer is an error
+    request: { read: R12 }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }
