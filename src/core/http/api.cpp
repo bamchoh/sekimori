@@ -38,6 +38,11 @@ json fault_json(const FaultRule& r, const protocol::Protocol& proto) {
   json j{{"action", fault_action_name(r.action)}};
   if (r.function) j["function"] = proto.function_name(*r.function);
   if (r.unit) j["unit"] = *r.unit;
+  if (r.area) j["area"] = *r.area;
+  if (r.first) {
+    if (r.last) j["address"] = std::to_string(*r.first) + ".." + std::to_string(*r.last);
+    else j["address"] = *r.first;
+  }
   if (r.skip) j["skip"] = r.skip;
   if (r.count >= 0) j["count"] = r.count;
   if (r.probability < 1.0) j["probability"] = r.probability;
@@ -161,7 +166,7 @@ Response Api::route(const Request& req) {
   if (p == "/api/server/faults" && req.method == "PUT") {
     if (!server_.running()) return error(409, tr("the server is not running"));
     try {
-      server_.set_faults(scenario::parse_faults_text(req.body, *server_.config().protocol));
+      server_.set_faults(scenario::parse_faults_text(req.body, *server_.config().protocol, server_.areas()));
       return server_state();
     } catch (const scenario::ConfigError& e) {
       return error(400, e.what());

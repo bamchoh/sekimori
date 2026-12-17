@@ -90,3 +90,18 @@ steps:
     request: { function: read_holding_registers, address: 0, count: 3 }
     repeat: 5
     expect: { values: [100, 200, 300], max_ms: 100 }
+
+  - name: faults for some addresses only - other addresses answer
+    faults: [ { action: exception, area: holding_registers, address: 100..109, exception_code: 2 } ]
+    request: { function: read_holding_registers, address: 0, count: 3 }
+    expect: { values: [100, 200, 300] }
+
+  - name: a read that touches those addresses gets the exception
+    faults: [ { action: exception, area: holding_registers, address: 100..109, exception_code: 2 } ]
+    request: { function: read_holding_registers, address: 95, count: 6 }
+    expect: { exception: 2 }
+
+  - name: a write to that address is not answered
+    faults: [ { action: no_response, area: holding_registers, address: 100 } ]
+    request: { function: write_single_register, address: 100, value: 7 }
+    expect: { status: timeout }

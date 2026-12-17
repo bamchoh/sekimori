@@ -114,7 +114,7 @@ void Server::on_frame(const std::shared_ptr<Session>& s, const Bytes& frame) {
 }
 
 void Server::respond(const std::shared_ptr<Session>& s, const Adu& request, Bytes pdu) {
-  auto rule = faults_->select(request.pdu[0], request.unit);
+  auto rule = faults_->select(fault_request(request.pdu, request.unit));
   Adu response{request.transaction_id, 0, request.unit, std::move(pdu)};
   auto ch = s->channel;
   if (rule) {

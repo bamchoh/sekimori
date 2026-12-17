@@ -39,4 +39,4 @@ sekimori-cli.exe run <シナリオ.yaml> [--json] [--verbose]
   - `SEKIMORI_DEVTOOLS=1` で開発者ツールを開けます。
 - `sekimori-cli.exe run` はシナリオを実行して合否を出します。すべてのステップが合格したときだけ終了コードが 0 なので、CI でも使えます。`--json` を付けると、送受信のバイト列を含む結果を JSON で出します。
 
-シナリオの書き方、故障の種類、クライアントが要求を終える条件は [README.md](README.md) にあります。例は `examples/` にあります。
+故障は、ファンクション・ユニットのほか、エリアとアドレスでも対象を絞れます（`area: holding_registers, address: 100..109` なら、40101〜40110 のどれかを読み書きする要求だけ）。シナリオの書き方、故障の種類、クライアントが要求を終える条件は [README.md](README.md) にあります。例は `examples/` にあります。

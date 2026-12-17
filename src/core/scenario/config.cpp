@@ -50,6 +50,46 @@ Endpoint parse_endpoint(const YAML::Node& node, std::uint16_t default_port) {
   return ep;
 }
 
+namespace {
+// `address: 100` or `address: 100..110` (both ends included).
+void parse_fault_address(const YAML::Node& node, FaultRule& r) {
+  if (node.IsScalar()) {
+    const std::string& s = node.Scalar();
+    auto dots = s.find("..");
+    if (dots != std::string::npos) {
+      auto number = [&](const std::string& part) -> std::uint32_t {
+        try {
+          std::size_t used = 0;
+          unsigned long long v = std::stoull(part, &used, 0);
+          if (used == part.size() && v <= 4294967295ULL && !part.empty() && part[0] != '-') return static_cast<std::uint32_t>(v);
+        } catch (const std::exception&) {
+        }
+        fail(node, "address must be a number or first..last (100..110), got \"{0}\"", s);
+      };
+      r.first = number(s.substr(0, dots));
+      r.last = number(s.substr(dots + 2));
+      if (*r.last < *r.first) fail(node, "address {0}: the last address is before the first", s);
+      return;
+    }
+  }
+  r.first = static_cast<std::uint32_t>(integer_in(node, "address", 0, 4294967295LL));
+}
+}  // namespace
+
+void check_fault_areas(const YAML::Node& node, const std::vector<FaultRule>& rules,
+                       const std::vector<protocol::AreaInfo>& areas) {
+  for (const auto& r : rules) {
+    if (!r.area) continue;
+    bool found = false;
+    std::string names;
+    for (const auto& a : areas) {
+      found = found || a.name == *r.area;
+      names += (names.empty() ? "" : ", ") + a.name;
+    }
+    if (!found) fail(node, "unknown area \"{0}\" ({1})", *r.area, names);
+  }
+}
+
 std::vector<FaultRule> parse_faults(const YAML::Node& node, const protocol::Protocol& proto) {
   std::vector<FaultRule> rules;
   if (!node || node.IsNull()) return rules;
@@ -61,7 +101,7 @@ std::vector<FaultRule> parse_faults(const YAML::Node& node, const protocol::Prot
   if (!list.IsSequence()) fail(node, "faults must be a list");
   for (const auto& n : list) {
     if (!n.IsMap()) fail(n, "a fault must be a map with an action");
-    check_keys(n, {"action", "function", "unit", "skip", "count", "probability", "delay_ms", "exception_code", "offset",
+    check_keys(n, {"action", "function", "unit", "area", "address", "skip", "count", "probability", "delay_ms", "exception_code", "offset",
                    "xor", "length", "data", "split_at", "split_delay_ms"});
     if (!n["action"]) fail(n, "a fault needs an action");
     FaultRule r;
@@ -82,6 +122,11 @@ std::vector<FaultRule> parse_faults(const YAML::Node& node, const protocol::Prot
       r.function = *f;
     }
     if (n["unit"]) r.unit = static_cast<std::uint32_t>(integer_in(n["unit"], "unit", 0, 4294967295LL));
+    if (n["area"]) {
+      r.area = text(n["area"], "area");
+      if (r.area->empty()) fail(n["area"], "area must be a name");
+    }
+    if (n["address"]) parse_fault_address(n["address"], r);
     if (n["skip"]) r.skip = static_cast<int>(integer_in(n["skip"], "skip", 0, 1000000));
     if (n["count"]) r.count = static_cast<int>(integer_in(n["count"], "count", -1, 1000000));
     if (n["probability"]) {
@@ -126,6 +171,7 @@ void check_server(const YAML::Node& node, const ServerConfig& sc) {
     for (const auto& a : areas) out += (out.empty() ? "" : ", ") + a.name;
     return out;
   };
+  check_fault_areas(node["faults"], sc.faults, areas);
   for (const auto& d : sc.data) {
     const auto* a = find(d.area);
     if (!a) fail(node["data"], "unknown area \"{0}\" ({1})", d.area, names());
@@ -301,11 +347,14 @@ ServerConfig parse_server_text(const std::string& yaml) {
   }
 }
 
-std::vector<FaultRule> parse_faults_text(const std::string& yaml, const protocol::Protocol& proto) {
+std::vector<FaultRule> parse_faults_text(const std::string& yaml, const protocol::Protocol& proto,
+                                         const std::vector<protocol::AreaInfo>& areas) {
   auto root = load_yaml(yaml);
   try {
-    if (root.IsMap() && root["faults"]) return parse_faults(root["faults"], proto);
-    return parse_faults(root, proto);
+    YAML::Node list = root.IsMap() && root["faults"] ? root["faults"] : root;
+    auto rules = parse_faults(list, proto);
+    check_fault_areas(list, rules, areas);
+    return rules;
   } catch (const YAML::Exception& e) {
     fail_yaml(e);
   }

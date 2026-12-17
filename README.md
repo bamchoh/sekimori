@@ -128,8 +128,20 @@ RTU frames are cut by the length the function code implies, or at a 20 ms gap wh
 
 ### Faults
 
-A fault rule changes the built-in server's response. `function` and `unit` choose the requests;
-`skip`, `count` and `probability` choose which of them; `delay_ms` waits before any action.
+A fault rule changes the built-in server's response. `function`, `unit`, `area` and `address`
+choose the requests; `skip`, `count` and `probability` choose which of them; `delay_ms` waits
+before any action.
+
+`address` is one address (`100`) or a range (`100..109`, both ends included). A request matches
+when any address it reads or writes is in it, so a read of 95..100 matches `100..109`. `area` is
+the memory area (`holding_registers`, `coils`, ...) or, for a tag protocol, the tag. Requests
+without addresses (raw PDUs, other function codes) never match a rule with `area` or `address`.
+
+```yaml
+faults:
+  - { action: exception, area: holding_registers, address: 100..109, exception_code: 2 }
+  - { action: no_response, area: coils, address: 0, function: write_single_coil }
+```
 The first rule that selects a request applies.
 The byte-level actions work for every protocol; `exception`, `bad_checksum`, `wrong_transaction_id`,
 `wrong_unit` and `wrong_function` only where the protocol supports them (Modbus supports all).

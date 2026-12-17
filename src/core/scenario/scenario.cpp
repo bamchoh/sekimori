@@ -54,7 +54,10 @@ Step parse_step(const YAML::Node& n, std::size_t index, const Scenario& sc) {
   if (n["wait_ms"]) s.wait_ms = static_cast<int>(integer_in(n["wait_ms"], "wait_ms", 0, 3600000));
   if (n["reconnect"]) s.reconnect = n["reconnect"].as<bool>(false);
   if (n["request"]) s.request = sc.protocol->parse_request(n["request"], *sc.client_options);
-  if (n["faults"]) s.faults = parse_faults(n["faults"], *sc.protocol);
+  if (n["faults"]) {
+    s.faults = parse_faults(n["faults"], *sc.protocol);
+    if (sc.server) check_fault_areas(n["faults"], *s.faults, sc.server->areas());
+  }
   if (n["expect"]) {
     if (!s.request) fail(n["expect"], "expect needs a request in the same step");
     s.expect = parse_expect(n["expect"]);

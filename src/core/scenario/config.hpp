@@ -50,6 +50,9 @@ struct ServerConfig {
 const protocol::Protocol& parse_protocol(const YAML::Node& node);
 Endpoint parse_endpoint(const YAML::Node& node, std::uint16_t default_port = 502);
 std::vector<FaultRule> parse_faults(const YAML::Node& node, const protocol::Protocol& protocol);
+// Fails when a rule names an area (or tag) the server does not have.
+void check_fault_areas(const YAML::Node& node, const std::vector<FaultRule>& rules,
+                       const std::vector<protocol::AreaInfo>& areas);
 ServerConfig parse_server(const YAML::Node& node, const protocol::Protocol& default_protocol);
 std::vector<InitialData> parse_data(const YAML::Node& node);
 std::vector<SimRule> parse_simulate(const YAML::Node& node);
@@ -64,6 +67,7 @@ std::vector<InitialData> parse_data_text(const std::string& yaml);
 // A whole server file (for "Start as server").
 ServerConfig parse_server_text(const std::string& yaml);
 // A fault list on its own (for the HTTP API), for a server of this protocol.
-std::vector<FaultRule> parse_faults_text(const std::string& yaml, const protocol::Protocol& protocol);
+std::vector<FaultRule> parse_faults_text(const std::string& yaml, const protocol::Protocol& protocol,
+                                         const std::vector<protocol::AreaInfo>& areas);
 
 }  // namespace sekimori::scenario

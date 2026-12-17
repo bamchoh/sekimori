@@ -18,6 +18,8 @@ export interface Fault {
   action: string;
   function?: Scalar;
   unit?: Scalar;
+  area?: string;
+  address?: Scalar; // 100 or "100..110"
   skip?: Scalar;
   count?: Scalar;
   probability?: Scalar;

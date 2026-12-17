@@ -2,7 +2,8 @@
 // Fault injection: rules that make a server misbehave on purpose, so a client's
 // handling of timeouts and errors can be tested.
 //
-// A rule matches requests (by function and unit, whatever the protocol calls them), and for the
+// A rule matches requests (by function, unit, area and address, whatever the protocol calls them),
+// and for the
 // matches it selects (skip / count / probability) it changes the response.
 // Only the first rule that selects a request applies.
 //
@@ -47,6 +48,9 @@ struct FaultRule {
   // Which requests (unset = any).
   std::optional<std::uint32_t> function;
   std::optional<std::uint32_t> unit;
+  std::optional<std::string> area;     // a memory area or tag name
+  std::optional<std::uint32_t> first;  // addresses first..last: a request touching any of them
+  std::optional<std::uint32_t> last;
   // Which of the matching requests: skip the first `skip`, then apply to `count` (-1 = all),
   // each with `probability`.
   int skip = 0;
@@ -63,6 +67,18 @@ struct FaultRule {
   int split_delay_ms = 50;
 };
 
+// What a server tells the injector about a request. A protocol fills in area and address when
+// the request reads or writes values; a rule with area / addresses never matches one without.
+struct FaultRequest {
+  std::uint32_t function = 0;
+  std::optional<std::uint32_t> unit;
+  std::string area;
+  std::optional<std::uint32_t> address;
+  std::uint32_t count = 1;
+};
+
+bool fault_matches(const FaultRule& rule, const FaultRequest& request);
+
 class FaultInjector {
  public:
   void set_rules(std::vector<FaultRule> rules);
@@ -71,7 +87,10 @@ class FaultInjector {
   void seed(std::uint32_t s);
 
   // The rule to apply to a request, if any. Counts the match.
-  std::optional<FaultRule> select(std::uint32_t function, std::optional<std::uint32_t> unit = std::nullopt);
+  std::optional<FaultRule> select(const FaultRequest& request);
+  std::optional<FaultRule> select(std::uint32_t function, std::optional<std::uint32_t> unit = std::nullopt) {
+    return select(FaultRequest{function, unit, {}, std::nullopt, 1});
+  }
 
  private:
   struct State {

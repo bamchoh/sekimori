@@ -57,3 +57,29 @@ TEST_CASE("action names round trip") {
   }
   CHECK_FALSE(parse_fault_action("explode"));
 }
+
+TEST_CASE("fault rules select requests by area and addresses") {
+  FaultInjector inj;
+  FaultRule r;
+  r.action = FaultAction::NoResponse;
+  r.area = "holding_registers";
+  r.first = 100;
+  r.last = 109;
+  inj.set_rules({r});
+  auto req = [](std::string area, std::optional<std::uint32_t> address, std::uint32_t count) {
+    return FaultRequest{3, 1, std::move(area), address, count};
+  };
+  CHECK_FALSE(inj.select(req("holding_registers", 0, 10)));
+  CHECK(inj.select(req("holding_registers", 95, 6)));   // 95..100 touches 100
+  CHECK(inj.select(req("holding_registers", 109, 1)));
+  CHECK_FALSE(inj.select(req("holding_registers", 110, 5)));
+  CHECK_FALSE(inj.select(req("input_registers", 100, 1)));
+  CHECK_FALSE(inj.select(req("", std::nullopt, 1)));  // a request with no address
+  CHECK_FALSE(inj.select(3, 1));
+
+  r.last.reset();  // one address
+  r.area.reset();  // any area
+  inj.set_rules({r});
+  CHECK(inj.select(req("coils", 100, 1)));
+  CHECK_FALSE(inj.select(req("coils", 101, 1)));
+}

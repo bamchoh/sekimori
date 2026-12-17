@@ -86,7 +86,7 @@ class TagServer : public protocol::Server, public std::enable_shared_from_this<T
     } else {
       reply = "ERR 8";
     }
-    auto rule = s_.faults->select(op == "R" ? 1 : 2);
+    auto rule = s_.faults->select(FaultRequest{op == "R" ? 1u : 2u, std::nullopt, tag, static_cast<std::uint32_t>(index), 1});
     if (rule && rule->action == FaultAction::Exception) reply = "ERR " + std::to_string(rule->exc_code);
     reply += "\n";
     protocol::send_faulted(io_, ch, Bytes(reply.begin(), reply.end()), rule);
@@ -291,6 +291,13 @@ steps:
     faults: [ { action: no_response } ]
     request: { read: Counter }
     expect: { status: timeout }
+  - name: a fault for one tag only
+    faults: [ { action: no_response, area: Counter } ]
+    request: { read: Speed, index: 1 }
+    expect: { values: [2.5] }
+  - faults: [ { action: no_response, area: Counter } ]
+    request: { read: Counter }
+    expect: { status: timeout }
   - name: a common fault that changes bytes
     faults: [ { action: garbage, data: "58 0A" } ]
     request: { read: Counter }
@@ -301,7 +308,7 @@ steps:
   auto result = scenario::run_scenario(sc);
   INFO(scenario::to_text(result));
   CHECK(result.passed);
-  CHECK(result.steps.size() == 7);
+  CHECK(result.steps.size() == 9);
 }
 
 TEST_CASE("a tag-based protocol's config is checked by the common parts") {

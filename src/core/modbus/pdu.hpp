@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../bytes.hpp"
+#include "../fault.hpp"
 #include "../protocol/memory.hpp"
 
 namespace sekimori::modbus {
@@ -68,6 +69,10 @@ inline constexpr std::size_t holding_registers = 2;
 inline constexpr std::size_t input_registers = 3;
 }  // namespace area
 std::vector<protocol::AreaInfo> memory_areas();
+
+// The area and addresses a request PDU reads or writes, for fault rules with area / address.
+// Function codes without one (and PDUs too short to read) give only the function.
+FaultRequest fault_request(const Bytes& request_pdu, std::optional<std::uint32_t> unit);
 
 // Answers a request PDU from memory laid out as memory_areas(). Returns the response PDU
 // (normal or exception).
