@@ -27,7 +27,7 @@ export function SimulateList({ rules, onChange }: { rules: SimRule[] | undefined
               label={t("form.area")}
               value={r.area}
               options={AREAS.map((a) => ({ value: a, label: a }))}
-              empty="holding_registers"
+              fallback="holding_registers"
               onChange={(v) => set(i, { ...r, area: v })}
             />
             <NumInput small label={t("form.address")} value={r.address} onChange={(v) => set(i, { ...r, address: v })} />

@@ -112,6 +112,16 @@ Step parse_step(const YAML::Node& n, std::size_t index) {
 
 }  // namespace
 
+ServerConfig server_from_text(const std::string& yaml) {
+  YAML::Node root = load_yaml(yaml);
+  if (!root.IsMap() || (!root["steps"] && !root["target"])) return parse_server_text(yaml);
+  Scenario sc = parse_scenario(yaml);
+  if (!sc.server) throw ConfigError(tr("this scenario has no server: section to start"));
+  ServerConfig cfg = *sc.server;
+  if (cfg.listen.type == "builtin") cfg.listen = Endpoint{};
+  return cfg;
+}
+
 Scenario parse_scenario(const std::string& yaml) {
   YAML::Node root = load_yaml(yaml);
   try {

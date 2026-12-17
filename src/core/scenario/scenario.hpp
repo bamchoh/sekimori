@@ -65,6 +65,11 @@ struct Scenario {
 // Throws ConfigError.
 Scenario parse_scenario(const std::string& yaml);
 
+// The server to start for "Start as server" / `serve --server`: a server file, or the
+// `server:` section of a scenario. A scenario's server listens where its target points,
+// or on 127.0.0.1:502 when the target is the built-in server (no port).
+ServerConfig server_from_text(const std::string& yaml);
+
 struct StepResult {
   std::string name;
   int index = 0;      // 1-based step number

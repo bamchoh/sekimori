@@ -161,6 +161,7 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
       {"cannot create folder: {0}", "フォルダを作れません: {0}"},
       {"cannot write {0}", "{0} に書けません"},
       {"cannot save {0}", "{0} を保存できません"},
+      {"this scenario has no server: section to start", "このシナリオには、起動する server: の設定がありません"},
       {"address must be 0..65535 and count 1..2000", "アドレスは 0〜65535、個数は 1〜2000 にしてください"},
       {"the body must be JSON: {\"area\": ..., \"address\": ..., \"values\": [...]}",
        "本文は JSON にしてください: {\"area\": ..., \"address\": ..., \"values\": [...]}"},

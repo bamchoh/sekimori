@@ -79,12 +79,15 @@ export function Select<V extends string>(props: {
   value: V | undefined;
   options: { value: V; label: string }[];
   onChange: (v: V | undefined) => void;
+  // An extra first choice that leaves the key out ("(any)").
   empty?: string;
+  // The option the program uses when the key is left out: shown as chosen, with no extra choice.
+  fallback?: V;
 }) {
   return (
     <Field label={props.label}>
       <select
-        value={props.value ?? ""}
+        value={props.value ?? props.fallback ?? ""}
         onChange={(e) => props.onChange(e.target.value === "" ? undefined : (e.target.value as V))}
       >
         {props.empty !== undefined && <option value="">{props.empty}</option>}

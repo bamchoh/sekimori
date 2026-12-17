@@ -50,7 +50,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
               { value: "modbus-tcp", label: "Modbus TCP" },
               { value: "modbus-rtu", label: "Modbus RTU" },
             ]}
-            empty="Modbus TCP"
+            fallback="modbus-tcp"
             onChange={(v) => set({ protocol: v })}
           />
           <NumInput small label={t("form.unit")} value={s.unit} placeholder="1" onChange={(v) => set({ unit: v })} />

@@ -132,7 +132,7 @@ Response Api::route(const Request& req) {
     if (req.method == "GET") return server_state();
     if (req.method == "POST") {
       try {
-        auto cfg = scenario::parse_server_text(req.body);
+        auto cfg = scenario::server_from_text(req.body);
         std::string err = server_.start(cfg, options_.workspace);
         if (!err.empty()) return error(400, err);
         return server_state();
