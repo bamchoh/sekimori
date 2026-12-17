@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, connectEvents, setApiLang, type Event, type FileInfo, type LogEntry, type ServerState, type Status } from "./api";
 import { initialLang, LangContext, translate, type Key, type Lang } from "./i18n";
+import { clampSizes, DEFAULT_SIZES, loadFolded, loadSizes, saveFolded, saveSizes, type Folded, type PaneSizes } from "./layout";
+import { Splitter } from "./components/Splitter";
 import { fromYaml, hasComments, isServerFile, NEW_SCENARIO, NEW_SERVER, toYaml, type Scenario, type ServerConfig } from "./model";
 import { ScenarioForm } from "./components/ScenarioForm";
 import { ResultView, type RunView } from "./components/ResultView";
@@ -260,6 +262,7 @@ export default function App() {
   };
 
   const runScenario = async () => {
+    fold("results", false);
     runId.current = null;
     setRun({ name: scenario.name ?? "", running: true, total: scenario.steps?.length ?? 0, steps: [] });
     say(t("msg.running"));
@@ -311,10 +314,44 @@ export default function App() {
 
   const running = run?.running ?? false;
 
+  // Pane sizes: the borders between panes can be dragged; kept between runs.
+  const [paneSizes, setPaneSizes] = useState<PaneSizes>(loadSizes);
+  const [windowSize, setWindowSize] = useState({ w: window.innerWidth, h: window.innerHeight });
+  useEffect(() => {
+    const onResize = () => setWindowSize({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const sizes = clampSizes(paneSizes, windowSize.w, windowSize.h);
+  // A move starts from the clamped size, so a drag answers at once even after a limit.
+  const resize = (key: keyof PaneSizes, delta: number) =>
+    setPaneSizes((old) => {
+      const now = clampSizes(old, windowSize.w, windowSize.h);
+      return { ...now, [key]: now[key] + delta };
+    });
+  const resetSize = (key: keyof PaneSizes) => setPaneSizes((old) => ({ ...old, [key]: DEFAULT_SIZES[key] }));
+  const sizesRef = useRef(paneSizes);
+  sizesRef.current = paneSizes;
+  const keepSizes = () => setTimeout(() => saveSizes(sizesRef.current), 0);
+  // The file list and the log can be folded to a strip.
+  const [folded, setFolded] = useState<Folded>(loadFolded);
+  const fold = (key: keyof Folded, value: boolean) =>
+    setFolded((old) => {
+      const next = { ...old, [key]: value };
+      saveFolded(next);
+      return next;
+    });
+  const appStyle = {
+    "--files-w": folded.files ? "34px" : `${sizes.files}px`,
+    "--side-w": `${sizes.side}px`,
+    "--bottom-h": folded.log ? "auto" : `${sizes.bottom}px`,
+    "--server-h": `${sizes.server}px`,
+  } as React.CSSProperties;
+
   return (
     <LangContext.Provider value={ctx}>
       <ProtocolsContext.Provider value={protocols}>
-      <div className="app">
+      <div className="app" style={appStyle}>
         <header>
           <h1>
             sekimori <span className="muted">{status?.version}</span>
@@ -338,11 +375,22 @@ export default function App() {
           </div>
         </header>
 
+        {folded.files ? (
+          <aside className="files folded">
+            <button type="button" className="unfold" title={t("layout.showFiles")} aria-label={t("layout.showFiles")} onClick={() => fold("files", false)}>
+              <span aria-hidden="true">»</span>
+              <span className="unfold-label">{t("files.title")}</span>
+            </button>
+          </aside>
+        ) : (
         <aside className="files">
           <div className="panel-head">
             <h2>{t("files.title")}</h2>
             <button type="button" className="icon" title={t("files.refresh")} aria-label={t("files.refresh")} onClick={loadFiles}>
               ⟳
+            </button>
+            <button type="button" className="icon" title={t("layout.hideFiles")} aria-label={t("layout.hideFiles")} onClick={() => fold("files", true)}>
+              «
             </button>
           </div>
           <div className="file-actions">
@@ -381,6 +429,7 @@ export default function App() {
             ))}
           </ul>
         </aside>
+        )}
 
         <main className="editor">
           <div className="toolbar">
@@ -419,7 +468,7 @@ export default function App() {
             )}
             <button type="button" className={serverText ? "primary" : undefined} title={t(serverText ? "editor.startServerFileTitle" : "editor.startServerTitle")} onClick={startServer}>
               {serverText && "▶ "}
-              {t("editor.startServer")}
+              {t(server?.running ? "editor.restartServer" : "editor.startServer")}
             </button>
           </div>
           <div className="tabs" role="tablist">
@@ -442,19 +491,41 @@ export default function App() {
           </div>
         </main>
 
+        {!folded.files && (
+          <Splitter className="split-files" vertical label={t("layout.resize")} value={sizes.files} onMove={(d) => resize("files", d)} onReset={() => resetSize("files")} onDone={keepSizes} />
+        )}
+        <Splitter className="split-side" vertical label={t("layout.resize")} value={sizes.side} onMove={(d) => resize("side", -d)} onReset={() => resetSize("side")} onDone={keepSizes} />
+        {!folded.log && (
+          <Splitter className="split-bottom" vertical={false} label={t("layout.resize")} value={sizes.bottom} onMove={(d) => resize("bottom", -d)} onReset={() => resetSize("bottom")} onDone={keepSizes} />
+        )}
+
         <section className="side">
-          <div className="result-panel">
+          <div className={"result-panel" + (folded.results ? " folded" : "")}>
             <div className="panel-head">
+              <button
+                type="button"
+                className="icon fold"
+                title={t(folded.results ? "layout.showResults" : "layout.hideResults")}
+                aria-label={t(folded.results ? "layout.showResults" : "layout.hideResults")}
+                aria-expanded={!folded.results}
+                onClick={() => fold("results", !folded.results)}
+              >
+                {folded.results ? "▸" : "▾"}
+              </button>
               <h2>{t("result.title")}</h2>
+              {folded.results && run && <span className={"badge " + (run.running ? "" : run.passed ? "on" : "err")}>{run.running ? t("result.running") : run.passed ? t("result.passed") : t("result.failed")}</span>}
             </div>
-            <ResultView run={run} />
+            {!folded.results && <ResultView run={run} />}
           </div>
+          {!folded.results && <Splitter className="split-server" vertical={false} label={t("layout.resize")} value={sizes.server} onMove={(d) => resize("server", -d)} onReset={() => resetSize("server")} onDone={keepSizes} />}
           <ServerPanel state={server} onState={setServer} onMessage={say} />
         </section>
 
         <section className="bottom">
           <LogView
             entries={log}
+            folded={folded.log}
+            onFold={(v) => fold("log", v)}
             onClear={() => {
               setLog([]);
             }}

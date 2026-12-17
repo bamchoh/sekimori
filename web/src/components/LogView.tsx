@@ -11,7 +11,7 @@ function time(ms: number) {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
 }
 
-export function LogView(props: { entries: LogEntry[]; onClear: () => void }) {
+export function LogView(props: { entries: LogEntry[]; onClear: () => void; folded: boolean; onFold: (folded: boolean) => void }) {
   const { t } = useT();
   const [paused, setPaused] = useState(false);
   const [kind, setKind] = useState<string>("");
@@ -29,8 +29,18 @@ export function LogView(props: { entries: LogEntry[]; onClear: () => void }) {
 
   const list = kind ? shown.filter((e) => e.kind === kind) : shown;
   return (
-    <div className="log">
+    <div className={"log" + (props.folded ? " folded" : "")}>
       <div className="panel-head">
+        <button
+          type="button"
+          className="icon fold"
+          title={t(props.folded ? "layout.showLog" : "layout.hideLog")}
+          aria-label={t(props.folded ? "layout.showLog" : "layout.hideLog")}
+          aria-expanded={!props.folded}
+          onClick={() => props.onFold(!props.folded)}
+        >
+          {props.folded ? "▴" : "▾"}
+        </button>
         <h2>{t("log.title")}</h2>
         <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label={t("log.title")}>
           <option value="">{t("log.all")}</option>
@@ -48,7 +58,7 @@ export function LogView(props: { entries: LogEntry[]; onClear: () => void }) {
         </button>
         <span className="muted">{list.length}</span>
       </div>
-      <div className="log-lines" ref={box}>
+      <div className="log-lines" ref={box} hidden={props.folded}>
         {list.map((e) => (
           <div key={e.seq} className={"log-line k-" + e.kind}>
             <span className="at">{time(e.at)}</span>

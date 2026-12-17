@@ -39,6 +39,15 @@ export function ServerPanel(props: { state: ServerState | null; onState: (s: Ser
       props.onMessage(t("msg.cannotApply", (e as Error).message), true);
     }
   };
+  const restart = async () => {
+    try {
+      props.onState(await api.restartServer());
+      setDirty(false);
+      props.onMessage(t("msg.serverRestarted"));
+    } catch (e) {
+      props.onMessage(t("msg.cannotStartServer", (e as Error).message), true);
+    }
+  };
   const stop = async () => {
     try {
       props.onState(await api.stopServer());
@@ -61,9 +70,14 @@ export function ServerPanel(props: { state: ServerState | null; onState: (s: Ser
           <span className="badge">{t("server.stopped")}</span>
         )}
         {state?.running && (
-          <button type="button" onClick={stop}>
-            {t("server.stop")}
-          </button>
+          <>
+            <button type="button" title={t("server.restartTitle")} onClick={restart}>
+              ⟲ {t("server.restart")}
+            </button>
+            <button type="button" onClick={stop}>
+              {t("server.stop")}
+            </button>
+          </>
         )}
       </div>
       {state?.running && (

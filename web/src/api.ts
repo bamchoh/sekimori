@@ -104,6 +104,7 @@ export const api = {
   server: () => call<ServerState>("GET", "/api/server"),
   startServer: (yaml: string) => call<ServerState>("POST", "/api/server", yaml),
   stopServer: () => call<ServerState>("DELETE", "/api/server"),
+  restartServer: () => call<ServerState>("POST", "/api/server/restart"),
   setFaults: (yaml: string) => call<ServerState>("PUT", "/api/server/faults", yaml),
   memory: (area: string, address: number, count: number) =>
     call<Memory>("GET", `/api/server/memory?area=${encodeURIComponent(area)}&address=${address}&count=${count}`),
