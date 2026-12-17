@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../enip/protocol.hpp"
 #include "../fins/protocol.hpp"
 #include "../modbus/protocol.hpp"
 #include "../slmp/protocol.hpp"
@@ -68,6 +69,7 @@ Registry& registry() {
     for (auto& p : modbus::make_protocols()) reg.add(std::move(p));
     reg.add(fins::make_protocol());
     reg.add(slmp::make_protocol());
+    reg.add(enip::make_protocol());
     return reg;
   }();
   return r;

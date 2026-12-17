@@ -20,6 +20,8 @@ add_library(sekimori_core STATIC
   core/fins/protocol.cpp
   core/slmp/slmp.cpp
   core/slmp/protocol.cpp
+  core/enip/cip.cpp
+  core/enip/protocol.cpp
   core/scenario/config.cpp
   core/scenario/scenario.cpp
   core/scenario/server_host.cpp

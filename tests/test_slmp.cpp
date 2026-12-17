@@ -145,7 +145,7 @@ TEST_CASE("SLMP requests in a scenario are checked") {
 }
 
 TEST_CASE("the example server files are valid") {
-  for (const char* name : {"server-faults.yaml", "server-fins.yaml", "server-slmp.yaml"}) {
+  for (const char* name : {"server-faults.yaml", "server-fins.yaml", "server-slmp.yaml", "server-enip.yaml"}) {
     CAPTURE(name);
     std::ifstream in(std::filesystem::path(SEKIMORI_EXAMPLES_DIR) / name);
     std::ostringstream ss;

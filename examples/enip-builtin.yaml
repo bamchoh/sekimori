@@ -1,0 +1,94 @@
+# EtherNet/IP (explicit messages, Logix tag services) against the built-in server, no network port.
+# Run: sekimori-cli run examples/enip-builtin.yaml
+name: EtherNet/IP - normal and abnormal cases
+protocol: enip
+target: { type: builtin }
+timeout_ms: 300
+
+server:
+  tags:
+    Speed: REAL
+    Counts: "DINT[10]"
+    Running: BOOL
+    Program:Main.Step: INT
+  data:
+    Speed: 1.5
+    Counts: { 0: [10, 20, 30] }
+    Program:Main.Step: 3
+
+steps:
+  - name: who is there
+    request: { list_identity: true }
+  - name: the identity object
+    request: { identity: true }
+
+  - name: read a REAL
+    request: { read: Speed }
+    expect: { status: ok, values: [1.5], max_ms: 100 }
+
+  - name: read array elements
+    request: { read: "Counts[1]", count: 2 }
+    expect: { values: [20, 30] }
+
+  - name: write then read back
+    request: { write: "Counts[5]", type: DINT, values: [-1, 2000000000] }
+  - request: { read: "Counts[5]", count: 2 }
+    expect: { values: [-1, 2000000000] }
+
+  - name: a program tag
+    request: { read: Program:Main.Step }
+    expect: { values: [3] }
+
+  - name: an unknown tag is general status 5
+    request: { read: Nothing }
+    expect: { status: exception, exception: 5 }
+
+  - name: past the end of the array is 0xFF (extended 0x2105)
+    request: { read: "Counts[9]", count: 2 }
+    expect: { exception: 0xFF }
+
+  - name: the wrong type is 0xFF (extended 0x2107)
+    request: { write: Speed, type: DINT, value: 1 }
+    expect: { exception: 0xFF }
+
+  - name: no answer -> timeout
+    faults: [ { action: no_response } ]
+    request: { read: Speed }
+    expect: { status: timeout }
+
+  - name: injected general status
+    faults: [ { action: exception, exception_code: 0x08 } ]
+    request: { read: Speed }
+    expect: { exception: 8 }
+
+  - name: a fault for some elements only
+    faults: [ { action: exception, area: Counts, address: 5..9, exception_code: 0x05 } ]
+    request: { read: "Counts[0]", count: 3 }
+    expect: { values: [10, 20, 30] }
+  - faults: [ { action: exception, area: Counts, address: 5..9, exception_code: 0x05 } ]
+    request: { read: "Counts[4]", count: 2 }
+    expect: { exception: 5 }
+
+  - name: a wrong session handle -> error
+    faults: [ { action: wrong_unit } ]
+    request: { read: Speed }
+    expect: { status: error }
+
+  - name: an old sender context is discarded -> timeout
+    faults: [ { action: wrong_transaction_id } ]
+    request: { read: Speed }
+    expect: { status: timeout }
+
+  - name: another reply service -> error
+    faults: [ { action: wrong_function } ]
+    request: { read: Speed }
+    expect: { status: error }
+
+  - name: split reply is reassembled
+    faults: [ { action: split, split_at: 10, split_delay_ms: 30 } ]
+    request: { read: Speed }
+    expect: { values: [1.5] }
+
+  - name: a raw CIP request (Read Tag "Speed")
+    request: { raw: "4C 04 91 05 53 70 65 65 64 00 01 00" }
+    expect: { values: [1.5] }

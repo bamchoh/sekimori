@@ -1,5 +1,6 @@
-// A protocol's own number keys (Modbus: unit; FINS: node, source_node; SLMP: network, pc), as fields.
-// Keys that are not numbers (a tag protocol's tags) are written in the YAML.
+// A protocol's own keys as fields: numbers (Modbus: unit; FINS: node, source_node; SLMP: network, pc;
+// EtherNet/IP: slot), choices (SLMP: frame) and switches (EtherNet/IP: connected). A tag protocol's
+// tags have their own editor (TagsEditor); other keys are written in the YAML.
 import { useT, type Key } from "../i18n";
 import type { Scalar } from "../model";
 import { NumInput, Select } from "./Fields";
@@ -10,6 +11,7 @@ const NUMBER_KEYS: Record<string, { label: Key; placeholder: string }> = {
   source_node: { label: "form.sourceNode", placeholder: "0" },
   network: { label: "form.network", placeholder: "0" },
   pc: { label: "form.pc", placeholder: "255" },
+  slot: { label: "form.slot", placeholder: "-" },
 };
 
 // Keys with a few fixed values (SLMP: frame), the first is the default.
@@ -17,14 +19,20 @@ const CHOICE_KEYS: Record<string, { label: Key; values: string[] }> = {
   frame: { label: "form.frame", values: ["3e", "4e"] },
 };
 
-export const isNumberKey = (key: string) => key in NUMBER_KEYS || key in CHOICE_KEYS;
+// Keys that are true or false (EtherNet/IP: connected), false when left out.
+const BOOL_KEYS: Record<string, { label: Key }> = {
+  connected: { label: "form.connected" },
+};
+
+// Keys with a field here or an editor of their own (tags).
+export const isNumberKey = (key: string) => key in NUMBER_KEYS || key in CHOICE_KEYS || key in BOOL_KEYS || key === "tags";
 
 // server: the server's keys ("any" when empty), otherwise a client's.
 export function NumberKeys(props: {
   keys: string[];
   values: Record<string, unknown>;
   server?: boolean;
-  onChange: (key: string, value: Scalar | undefined) => void;
+  onChange: (key: string, value: Scalar | boolean | undefined) => void;
 }) {
   const { t } = useT();
   return (
@@ -50,6 +58,12 @@ export function NumberKeys(props: {
           placeholder={props.server ? t("form.anyUnit") : NUMBER_KEYS[k].placeholder}
           onChange={(v) => props.onChange(k, v)}
         />
+      ))}
+      {props.keys.filter((k) => k in BOOL_KEYS).map((k) => (
+        <label className="field check" key={k}>
+          <input type="checkbox" checked={props.values[k] === true} onChange={(e) => props.onChange(k, e.target.checked ? true : undefined)} />
+          <span>{t(BOOL_KEYS[k].label)}</span>
+        </label>
       ))}
     </>
   );
