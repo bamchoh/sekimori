@@ -1,0 +1,17 @@
+# An Omron CompoWay/F server (a temperature controller such as the E5CN) for a device under test,
+# e.g. an HMI. CompoWay/F is a serial protocol; here it listens on TCP, as through a serial-to-Ethernet
+# gateway. For a COM port:
+#   listen: { type: serial, port: COM3, baud_rate: 9600, data_bits: 7, parity: even, stop_bits: 2 }
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-compoway-f.yaml
+protocol: compoway-f
+listen: { type: tcp, host: 0.0.0.0, port: 2001 }
+node: 1
+data:
+  C0: { 0: [250] }        # present value
+  C1: { 3: [300] }        # set point
+faults:
+  # writes to C1 0003 get response code 2203 (operation error)
+  - { action: exception, area: C1, address: 3, function: write_variable, exception_code: 0x2203 }
+simulate:
+  # the present value moves a little
+  - { action: random, area: C0, address: 0, min: 240, max: 260, every_ms: 1000 }

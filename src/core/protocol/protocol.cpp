@@ -12,6 +12,7 @@
 #include "../omron_hostlink/protocol.hpp"
 #include "../mc_serial/protocol.hpp"
 #include "../mc_1e/protocol.hpp"
+#include "../compoway_f/protocol.hpp"
 #include "../yaml_util.hpp"
 
 namespace sekimori::protocol {
@@ -82,6 +83,7 @@ Registry& registry() {
     reg.add(omron_hostlink::make_protocol());
     reg.add(mc_serial::make_protocol());
     reg.add(mc_1e::make_protocol());
+    reg.add(compoway_f::make_protocol());
     return reg;
   }();
   return r;

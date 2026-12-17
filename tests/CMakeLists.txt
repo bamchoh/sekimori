@@ -18,6 +18,7 @@ add_executable(sekimori_tests
   test_omron_hostlink.cpp
   test_mc_serial.cpp
   test_mc_1e.cpp
+  test_compoway_f.cpp
 )
 target_link_libraries(sekimori_tests PRIVATE sekimori_core doctest::doctest)
 target_compile_definitions(sekimori_tests PRIVATE SEKIMORI_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")
