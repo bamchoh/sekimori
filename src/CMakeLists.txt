@@ -15,6 +15,7 @@ add_library(sekimori_core STATIC
   core/scenario/config.cpp
   core/scenario/scenario.cpp
   core/scenario/server_host.cpp
+  core/scenario/simulate.cpp
   core/http/http_server.cpp
   core/http/api.cpp
   core/http/websocket.cpp

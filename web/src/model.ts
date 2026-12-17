@@ -62,12 +62,29 @@ export interface Step {
 export type Area = "coils" | "discrete_inputs" | "holding_registers" | "input_registers";
 export const AREAS: Area[] = ["holding_registers", "input_registers", "coils", "discrete_inputs"];
 
+export interface SimRule {
+  action: string;
+  area?: Area;
+  address?: Scalar;
+  count?: Scalar;
+  every_ms?: Scalar;
+  step?: Scalar;
+  min?: Scalar;
+  max?: Scalar;
+  wrap?: boolean;
+  values?: Scalar[];
+}
+
+export const SIM_ACTIONS = ["increment", "decrement", "toggle", "random", "sequence"] as const;
+
 export interface ServerConfig {
   protocol?: string;
   listen?: Endpoint;
   unit?: Scalar;
   data?: Partial<Record<Area, Record<string, Scalar | Scalar[]>>>;
   faults?: Fault[];
+  simulate?: SimRule[];
+  persist?: string;
 }
 
 export interface Scenario {
@@ -182,7 +199,7 @@ export function clean<T>(value: T): T {
 
 // Keys whose maps read better on one line, and lists whose items do.
 const FLOW_MAPS = new Set(["target", "listen", "request", "expect", "data_row"]);
-const FLOW_ITEMS = new Set(["faults"]);
+const FLOW_ITEMS = new Set(["faults", "simulate"]);
 
 export function toYaml(s: Scenario | ServerConfig): string {
   const doc = new YAML.Document(clean(s));
@@ -224,12 +241,13 @@ export const NEW_SERVER: ServerConfig = {
   unit: 1,
   data: { holding_registers: { "0": [1, 2, 3, 4, 5] } },
   faults: [{ action: "delay", function: "read_holding_registers", delay_ms: 200, probability: 0.1 }],
+  simulate: [{ action: "increment", area: "holding_registers", address: 10, every_ms: 1000 }],
 };
 
 // A server file has what the built-in server needs and nothing of a scenario.
 export function isServerFile(v: object): boolean {
   const o = v as Record<string, unknown>;
-  return o.steps === undefined && o.target === undefined && (o.listen !== undefined || o.faults !== undefined || o.data !== undefined);
+  return o.steps === undefined && o.target === undefined && (o.listen !== undefined || o.faults !== undefined || o.data !== undefined || o.simulate !== undefined || o.persist !== undefined);
 }
 
 export class YamlError extends Error {}

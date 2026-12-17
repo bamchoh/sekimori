@@ -14,6 +14,8 @@
 //   POST /api/server            start it (body: server YAML); replaces a running one
 //   DELETE /api/server          stop it
 //   PUT  /api/server/faults     replace its fault rules (body: YAML list)
+//   GET  /api/server/memory?area=holding_registers&address=0&count=100   its values
+//   PUT  /api/server/memory     write values (body: {"area", "address", "values": [...]})
 //   GET  /api/log?since=N       log entries after N
 //   GET  /api/events            WebSocket: log entries and run progress as they happen
 //

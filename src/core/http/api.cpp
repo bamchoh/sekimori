@@ -133,7 +133,7 @@ Response Api::route(const Request& req) {
     if (req.method == "POST") {
       try {
         auto cfg = scenario::parse_server_text(req.body);
-        std::string err = server_.start(cfg);
+        std::string err = server_.start(cfg, options_.workspace);
         if (!err.empty()) return error(400, err);
         return server_state();
       } catch (const scenario::ConfigError& e) {
@@ -154,6 +154,51 @@ Response Api::route(const Request& req) {
     } catch (const scenario::ConfigError& e) {
       return error(400, e.what());
     }
+  }
+  if (p == "/api/server/memory") {
+    if (req.method == "GET") {
+      auto get = [&](const char* key, const std::string& def) {
+        auto it = req.query.find(key);
+        return it == req.query.end() ? def : it->second;
+      };
+      long long address = 0, count = 0;
+      try {
+        address = std::stoll(get("address", "0"));
+        count = std::stoll(get("count", "100"));
+      } catch (const std::exception&) {
+        return error(400, tr("{0} must be a number", "address, count"));
+      }
+      if (address < 0 || address > 65535 || count < 1 || count > 2000) {
+        return error(400, tr("address must be 0..65535 and count 1..2000"));
+      }
+      std::string area = get("area", "holding_registers");
+      std::vector<std::uint16_t> values;
+      std::string err = server_.read_memory(area, static_cast<std::uint16_t>(address), static_cast<std::uint32_t>(count), values);
+      if (!err.empty()) return error(server_.running() ? 400 : 409, err);
+      return json_response({{"area", area}, {"address", address}, {"values", values}});
+    }
+    if (req.method == "PUT") {
+      std::string area;
+      long long address = 0;
+      std::vector<std::uint16_t> values;
+      try {
+        json j = json::parse(req.body);
+        area = j.at("area").get<std::string>();
+        address = j.at("address").get<long long>();
+        for (const auto& v : j.at("values")) {
+          long long x = v.is_boolean() ? (v.get<bool>() ? 1 : 0) : v.get<long long>();
+          if (x < -32768 || x > 65535) return error(400, tr("{0} must be {1}..{2}", "value", -32768, 65535));
+          values.push_back(static_cast<std::uint16_t>(x));
+        }
+      } catch (const std::exception&) {
+        return error(400, tr("the body must be JSON: {\"area\": ..., \"address\": ..., \"values\": [...]}"));
+      }
+      if (address < 0 || address > 65535) return error(400, tr("{0} must be {1}..{2}", "address", 0, 65535));
+      std::string err = server_.write_memory(area, static_cast<std::uint16_t>(address), values);
+      if (!err.empty()) return error(server_.running() ? 400 : 409, err);
+      return json_response({{"written", values.size()}});
+    }
+    return error(405, tr("use {0}", "GET, PUT"));
   }
   if (p == "/api/log" && req.method == "GET") {
     std::uint64_t since = 0;
@@ -285,7 +330,9 @@ Response Api::server_state() {
   json j{{"running", true},
          {"protocol", modbus::mode_name(cfg.mode)},
          {"listen", server_.listen_text()},
-         {"faults", faults}};
+         {"faults", faults},
+         {"simulate", cfg.simulate.size()},
+         {"persist", cfg.persist}};
   if (cfg.unit) j["unit"] = *cfg.unit;
   return json_response(j);
 }

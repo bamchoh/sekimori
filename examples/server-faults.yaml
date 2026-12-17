@@ -8,3 +8,12 @@ data:
 faults:
   # every 10th read of holding registers is not answered
   - { action: no_response, function: read_holding_registers, probability: 0.1 }
+simulate:
+  # a counter at 40011 (address 10), once a second
+  - { action: increment, address: 10, every_ms: 1000 }
+  # a blinking coil at 00001
+  - { action: toggle, area: coils, address: 0, every_ms: 500 }
+  # a reading that wanders between 200 and 250
+  - { action: random, area: input_registers, address: 0, min: 200, max: 250, every_ms: 200 }
+# Keep the values between runs (a path in the workspace):
+# persist: state/values.yaml

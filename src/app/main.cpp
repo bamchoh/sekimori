@@ -171,7 +171,7 @@ int cmd_serve(const std::vector<std::string>& args) {
     }
     try {
       auto cfg = sekimori::scenario::parse_server_text(text);
-      std::string err = host_server.start(cfg);
+      std::string err = host_server.start(cfg, workspace);
       if (!err.empty()) {
         std::cerr << err << "\n";
         return 1;

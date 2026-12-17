@@ -86,8 +86,20 @@ steps:
   CHECK(json::parse(start.body)["running"] == true);
   auto faults = api.handle(req("PUT", "/api/server/faults", "- { action: exception, exception_code: 6 }"));
   CHECK(json::parse(faults.body)["faults"][0]["exception_code"] == 6);
+
+  auto put = api.handle(req("PUT", "/api/server/memory", R"({"area": "holding_registers", "address": 10, "values": [7, -1]})"));
+  CHECK(put.status == 200);
+  CHECK(api.handle(req("PUT", "/api/server/memory", R"({"area": "nope", "address": 0, "values": [1]})")).status == 400);
+  CHECK(api.handle(req("PUT", "/api/server/memory", "not json")).status == 400);
+  auto get = req("GET", "/api/server/memory");
+  get.query = {{"area", "holding_registers"}, {"address", "10"}, {"count", "3"}};
+  auto mem = json::parse(api.handle(get).body);
+  CHECK(mem["values"] == json::array({7, 65535, 0}));
+  get.query["count"] = "0";
+  CHECK(api.handle(get).status == 400);
   CHECK(json::parse(api.handle(req("DELETE", "/api/server")).body)["running"] == false);
   CHECK(api.handle(req("PUT", "/api/server/faults", "[]")).status == 409);
+  CHECK(api.handle(req("GET", "/api/server/memory")).status == 409);
 
   auto entries = json::parse(api.handle(req("GET", "/api/log")).body)["entries"];
   CHECK(entries.size() > 0);

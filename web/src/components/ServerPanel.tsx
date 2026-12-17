@@ -5,6 +5,7 @@ import { api, type ServerState } from "../api";
 import { useT } from "../i18n";
 import { clean, type Fault } from "../model";
 import { FaultList } from "./FaultList";
+import { MemoryView } from "./MemoryView";
 
 // The server reports function codes as numbers; the form uses names.
 const FUNCTION_NAMES: Record<number, string> = {
@@ -32,6 +33,7 @@ export function ServerPanel(props: { state: ServerState | null; onState: (s: Ser
   const { state } = props;
   const [draft, setDraft] = useState<Fault[] | undefined>(undefined);
   const [dirty, setDirty] = useState(false);
+  const [tab, setTab] = useState<"values" | "faults">("values");
 
   // Take the server's faults unless the user is editing them.
   useEffect(() => {
@@ -77,7 +79,20 @@ export function ServerPanel(props: { state: ServerState | null; onState: (s: Ser
           </button>
         )}
       </div>
-      {state?.running ? (
+      {state?.running && (
+        <div className="tabs small" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === "values"} className={tab === "values" ? "selected" : ""} onClick={() => setTab("values")}>
+            {t("server.tabValues")}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "faults"} className={tab === "faults" ? "selected" : ""} onClick={() => setTab("faults")}>
+            {t("server.tabFaults")} {draft?.length ? `(${draft.length})` : ""}
+          </button>
+          {state.persist && <span className="message muted">{t("server.persist", state.persist)}</span>}
+        </div>
+      )}
+      {state?.running && tab === "values" ? (
+        <MemoryView running />
+      ) : state?.running ? (
         <div className="pad">
           <FaultList
             faults={draft}

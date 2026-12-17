@@ -48,3 +48,11 @@ describe("isServerFile", () => {
     expect(isServerFile(NEW_SCENARIO)).toBe(false);
   });
 });
+
+describe("simulate", () => {
+  it("writes one rule per line", () => {
+    const text = toYaml(NEW_SERVER);
+    expect(text).toContain("simulate:\n  - { action: increment, area: holding_registers, address: 10, every_ms: 1000 }");
+    expect(fromYaml(text)).toEqual(NEW_SERVER);
+  });
+});

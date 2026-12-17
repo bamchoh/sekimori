@@ -580,3 +580,58 @@ input.num.small {
 .log-line.k-error .text {
   color: #ff8a80;
 }
+
+/* Values of the running server */
+.fault.sim {
+  background: #eef6ff;
+  border-color: #c9ddf5;
+}
+.tabs.small button {
+  padding: 4px 12px;
+}
+.note.small {
+  font-size: 12px;
+  margin: 2px 0 6px;
+}
+.memory-table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.memory-table th {
+  color: var(--muted);
+  font-weight: normal;
+  padding: 2px 6px;
+  text-align: right;
+}
+.memory-table td {
+  border: 1px solid #eceef1;
+  padding: 0;
+  min-width: 40px;
+}
+.memory-table td.nonzero {
+  background: #f2f7ff;
+}
+.memory-table button.cell {
+  width: 100%;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  text-align: right;
+  padding: 2px 6px;
+  font: inherit;
+}
+.memory-table button.cell:hover {
+  background: var(--accent-soft);
+}
+.memory-table input.cell-input {
+  width: 64px;
+  padding: 1px 4px;
+  font: inherit;
+  text-align: right;
+}
+.server-panel {
+  max-height: 60%;
+}
+.memory {
+  overflow-x: auto;
+}

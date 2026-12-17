@@ -6,6 +6,7 @@ add_executable(sekimori_tests
   test_scenario.cpp
   test_api.cpp
   test_i18n.cpp
+  test_simulate.cpp
 )
 target_link_libraries(sekimori_tests PRIVATE sekimori_core doctest::doctest)
 target_compile_definitions(sekimori_tests PRIVATE SEKIMORI_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")

@@ -9,6 +9,7 @@
 #include "../fault.hpp"
 #include "../modbus/frame.hpp"
 #include "../transport/serial.hpp"
+#include "simulate.hpp"
 
 namespace YAML {
 class Node;
@@ -41,11 +42,20 @@ struct ServerConfig {
   std::optional<std::uint8_t> unit;
   std::vector<InitialData> data;
   std::vector<FaultRule> faults;
+  std::vector<SimRule> simulate;
+  // Where the values are kept between runs ("" = not kept). Relative to the workspace.
+  std::string persist;
 };
 
 Endpoint parse_endpoint(const YAML::Node& node);
 std::vector<FaultRule> parse_faults(const YAML::Node& node);
 ServerConfig parse_server(const YAML::Node& node, modbus::Mode default_mode);
+std::vector<InitialData> parse_data(const YAML::Node& node);
+std::vector<SimRule> parse_simulate(const YAML::Node& node);
+
+// The values of a store as the YAML of `data:` (non-zero runs only), and back.
+std::string data_to_yaml(modbus::DataStore& store);
+std::vector<InitialData> parse_data_text(const std::string& yaml);
 
 // A whole server file (for `sekimori serve`).
 ServerConfig parse_server_text(const std::string& yaml);

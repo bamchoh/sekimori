@@ -74,6 +74,13 @@ export interface ServerState {
   listen?: string;
   unit?: number;
   faults?: Record<string, unknown>[];
+  simulate?: number;
+  persist?: string;
+}
+export interface Memory {
+  area: string;
+  address: number;
+  values: number[];
 }
 
 export const api = {
@@ -90,6 +97,10 @@ export const api = {
   startServer: (yaml: string) => call<ServerState>("POST", "/api/server", yaml),
   stopServer: () => call<ServerState>("DELETE", "/api/server"),
   setFaults: (yaml: string) => call<ServerState>("PUT", "/api/server/faults", yaml),
+  memory: (area: string, address: number, count: number) =>
+    call<Memory>("GET", `/api/server/memory?area=${area}&address=${address}&count=${count}`),
+  writeMemory: (area: string, address: number, values: number[]) =>
+    call<{ written: number }>("PUT", "/api/server/memory", JSON.stringify({ area, address, values })),
   log: (since: number) => call<{ last: number; entries: LogEntry[] }>("GET", "/api/log?since=" + since),
 };
 
