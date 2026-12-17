@@ -17,6 +17,7 @@
 #include "../bytes.hpp"
 #include "../fault.hpp"
 #include "../protocol/memory.hpp"
+#include "logix.hpp"
 
 namespace sekimori::enip {
 
@@ -39,11 +40,13 @@ inline constexpr std::uint32_t unsupported_version = 0x0069;
 
 namespace service {
 inline constexpr std::uint8_t get_attributes_all = 0x01;
+inline constexpr std::uint8_t get_attribute_list = 0x03;
 inline constexpr std::uint8_t get_attribute_single = 0x0E;
 inline constexpr std::uint8_t multiple_service = 0x0A;
 inline constexpr std::uint8_t read_tag = 0x4C;
 inline constexpr std::uint8_t write_tag = 0x4D;
-inline constexpr std::uint8_t forward_close = 0x4E;
+inline constexpr std::uint8_t forward_close = 0x4E;         // to the connection manager
+inline constexpr std::uint8_t read_modify_write = 0x4E;     // to a tag
 inline constexpr std::uint8_t read_tag_fragmented = 0x52;  // to a tag
 inline constexpr std::uint8_t unconnected_send = 0x52;     // to the connection manager
 inline constexpr std::uint8_t write_tag_fragmented = 0x53;
@@ -105,6 +108,9 @@ struct Path {
   std::string tag;                     // symbolic segments joined with '.'
   std::vector<std::uint32_t> elements; // element segments
   std::optional<std::uint32_t> class_id, instance, attribute;
+  // The symbolic segments in order, each with the element segments after it. A symbol instance
+  // (class 0x6B, instance n) is a segment named "@n".
+  std::vector<Controller::Segment> segments;
 };
 // Reads the path segments; nullopt for a segment it does not know.
 std::optional<Path> parse_path(const Bytes& bytes);
@@ -128,19 +134,11 @@ std::optional<MrReply> parse_mr_reply(const Bytes& bytes);
 
 // What the message router of the built-in server does with one request. Forward Open / Close
 // are the caller's (they change the session); everything else is answered here.
-struct Identity {
-  std::uint16_t vendor = 1;        // Rockwell Automation, like the Logix controllers clients expect
-  std::uint16_t device_type = 0x0E;
-  std::uint16_t product_code = 0x0001;
-  std::uint8_t major = 32, minor = 11;
-  std::uint32_t serial = 0x5E4B1A01;
-  std::string product_name = "sekimori";
-};
-MrReply process(protocol::Memory& memory, const Identity& identity, const MrRequest& request, std::size_t max_reply);
+MrReply process(protocol::Memory& memory, const Controller& controller, const MrRequest& request, std::size_t max_reply);
 
 // The service and the tag, for fault rules: a Multiple Service Packet or an Unconnected Send gives
 // its first embedded request's tag.
-FaultRequest fault_request(const protocol::Memory& memory, const MrRequest& request);
+FaultRequest fault_request(const protocol::Memory& memory, const Controller& controller, const MrRequest& request);
 
 // List Identity's item (CPF type 0x0C).
 Bytes identity_item(const Identity& id, std::uint16_t port);

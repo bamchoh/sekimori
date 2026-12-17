@@ -230,14 +230,35 @@ TCP (the usual one) or UDP, port 5007. The server answers both frames; the clien
 
 `protocol: enip` is EtherNet/IP explicit messaging with the Logix tag services (as a
 ControlLogix / CompactLogix answers them) over TCP, port 44818. Implicit I/O (UDP 2222) is not done.
+The server is meant to look like a CompactLogix to HMIs and drivers: its identity, structures,
+strings, BOOL arrays and bit writes answer as a controller does (checked with pycomm3 and pylogix,
+not with a real controller).
 
 - Tags are declared in the server file, one area each: `tags: { Speed: REAL, Counts: "DINT[10]",
-  Running: BOOL, Program:Main.Step: INT }` (BOOL, SINT, INT, DINT, LINT, USINT, UINT, UDINT, ULINT,
-  REAL, LREAL; `"TYPE[n]"` is an array of n). A fault rule's `area` is the tag and `address` the
-  element. Structures and strings are not done.
+  Running: BOOL, Flags: "BOOL[64]", Message: STRING, Pump: Motor, Program:Main.Step: INT }` (BOOL,
+  SINT, INT, DINT, LINT, USINT, UINT, UDINT, ULINT, REAL, LREAL, STRING, or a structure of
+  `types:`; `"TYPE[n]"` is an array of n). A fault rule's `area` is the tag and `address` the
+  element.
+- Structures (UDTs) are declared under `types:`, members in order:
+  `types: { Motor: { Speed: REAL, Run: BOOL, Faults: "DINT[4]", Name: STRING } }`. A member can be
+  an earlier structure; BOOL arrays inside a structure are not supported. They are laid out as
+  Logix does (BOOL members packed into hidden SINTs, aligned members, size rounded to 4 or 8) and
+  described by the Template object (class 0x6C), so clients can read and write a whole structure.
+  Each member that holds values is its own area, named by its path (`Pump.Speed`,
+  `Pump.Faults` with 4 values, `Message.LEN` / `Message.DATA` for a STRING): use those in `data:`,
+  fault rules and `simulate:`.
+- STRING is Logix's built-in ASCIISTRING82 (LEN DINT, DATA SINT[82]). BOOL arrays are read and
+  written as DWORDs, 32 elements each (as on a controller; `"BOOL[n]"` is rounded up to 32).
+  A bit of an integer (`Counts[0].3`) is written with Read Modify Write (0x4E).
+- The Identity object answers as a 1769-L33ER (revision 32.11) unless the server file says
+  otherwise: `identity: { vendor: 1, device_type: 0x0E, product_code: 0x0059, revision: "33.11",
+  serial: 0x1234ABCD, product_name: "1769-L33ER/B LOGIX5333ER", status: 0x0030 }` (any of them;
+  the product name is at most 32 characters). Copy the values of the controller you replace.
 - Requests: `{ read: Speed }`, `{ read: "Counts[3]", count: 2 }`, `{ write: Speed, value: 1.5 }`,
   `{ write: "Counts[0]", type: DINT, values: [1, 2] }` (`type` defaults to DINT for whole numbers,
-  REAL otherwise), `{ identity: true }` (Identity object), `{ list_identity: true }`, or
+  REAL otherwise), `{ write: Message, type: STRING, value: hello }`, `{ write: "Flags[0]", type:
+  DWORD, value: 5 }`, `{ write_bit: "Counts[0]", bit: 3, value: 1 }` (Read Modify Write; `type`
+  DINT unless given), `{ identity: true }` (Identity object), `{ list_identity: true }`, or
   `{ raw: "4C 03 91 03 41 42 43 00 01 00" }` (a CIP request: service, path size, path, data).
   The client registers a session first. `slot: 0` sends through the backplane to that slot
   (Unconnected Send); `connected: true` opens a connection (Forward Open) and sends in it.
@@ -245,7 +266,9 @@ ControlLogix / CompactLogix answers them) over TCP, port 44818. Implicit I/O (UD
   SendRRData and SendUnitData; Read Tag (0x4C), Write Tag (0x4D), their fragmented forms (0x52,
   0x53), Multiple Service Packet (0x0A), Unconnected Send, Forward Open / Large Forward Open /
   Forward Close, the Identity object, and the symbol list (class 0x6B, Get Instance Attribute List;
-  program tags under `Program:Name`), so tools like pycomm3 can open it and list its tags.
+  program tags under `Program:Name`), the Template object (class 0x6C) and Read Modify Write
+  (0x4E), so tools like pycomm3 and pylogix can open it, list its tags and read its structures.
+  A STRING read back is text (`expect: { values: [hello] }`); another structure is its bytes.
   An unknown tag is general status 0x05; past the end 0xFF with extended status 0x2105; a write of
   the wrong type 0xFF / 0x2107. The service names (`read_tag`, `write_tag`, ...) are the fault
   rules' `function:` names.
@@ -255,8 +278,9 @@ ControlLogix / CompactLogix answers them) over TCP, port 44818. Implicit I/O (UD
 - Faults: `exception` sends `exception_code` as the general status, `wrong_transaction_id` changes
   the sender context (connected: the sequence count), `wrong_unit` the session handle,
   `wrong_function` the reply service, `bad_checksum` makes the encapsulation length one byte short.
-- `tools/interop_pycomm3.py` checks the server with pycomm3 (`pip install pycomm3`, then run it
-  while `sekimori-cli serve --server examples/server-enip.yaml` is running).
+- `tools/interop_pycomm3.py` and `tools/interop_pylogix.py` check the server with pycomm3 and
+  pylogix (`pip install pycomm3 pylogix`, then run one while a fresh
+  `sekimori-cli serve --server examples/server-enip.yaml` is running).
 
 ### Values that change by themselves
 

@@ -1,22 +1,31 @@
 # An EtherNet/IP server (explicit messages, Logix tags) for a device under test (an HMI, a SCADA,
 # a script with pycomm3, ...) to connect to.
+# It answers like a CompactLogix (1769-L33ER by default; change identity: to match your controller):
+# structures (types:) with their templates, STRING, BOOL arrays, bits of integers.
 # Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-enip.yaml
 protocol: enip
 listen: { type: tcp, host: 0.0.0.0, port: 44818 }
+identity: { product_name: "1769-L33ER/A LOGIX5333ER", revision: "32.11", serial: 0x5E4B1A01 }
+types:
+  Motor: { Speed: REAL, Run: BOOL, Faults: "DINT[4]", Name: STRING }
 tags:
   Speed: REAL
   Counts: "DINT[10]"
   Running: BOOL
   Big: "INT[1000]"
+  Flags: "BOOL[64]"
+  Message: STRING
+  Pump: Motor
   Program:Main.Step: INT
 data:
   Speed: 1.5
   Counts: { 0: [1, 2, 3] }
+  Pump.Speed: 12.5
 faults:
   # Counts[5]..Counts[9] answer general status 5 (path destination unknown)
   - { action: exception, area: Counts, address: 5..9, exception_code: 5 }
-  # every 10th write is not answered
-  - { action: no_response, function: write_tag, probability: 0.1 }
+  # about every 10th write to Counts[9] is not answered
+  - { action: no_response, function: write_tag, area: Counts, address: 9, probability: 0.1 }
 simulate:
   # Counts[0] counts up once a second
   - { action: increment, area: Counts, address: 0, every_ms: 1000 }

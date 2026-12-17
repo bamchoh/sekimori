@@ -6,15 +6,21 @@ target: { type: builtin }
 timeout_ms: 300
 
 server:
+  types:
+    Motor: { Speed: REAL, Run: BOOL, Name: STRING }
   tags:
     Speed: REAL
     Counts: "DINT[10]"
     Running: BOOL
+    Flags: "BOOL[64]"
+    Message: STRING
+    Pump: Motor
     Program:Main.Step: INT
   data:
     Speed: 1.5
     Counts: { 0: [10, 20, 30] }
     Program:Main.Step: 3
+    Pump.Speed: 12.5
 
 steps:
   - name: who is there
@@ -38,6 +44,25 @@ steps:
   - name: a program tag
     request: { read: Program:Main.Step }
     expect: { values: [3] }
+
+  - name: a member of a structure
+    request: { read: Pump.Speed }
+    expect: { values: [12.5] }
+
+  - name: a STRING
+    request: { write: Message, type: STRING, value: hello }
+  - request: { read: Message }
+    expect: { values: [hello] }
+
+  - name: a BOOL array is read as DWORDs (32 bits each)
+    request: { write: "Flags[0]", type: DWORD, values: [5, 0x80000000] }
+  - request: { read: "Flags[0]", count: 2 }
+    expect: { values: [5, 0x80000000] }
+
+  - name: one bit of an integer (Read Modify Write)
+    request: { write_bit: "Counts[3]", bit: 4, value: 1 }
+  - request: { read: "Counts[3]" }
+    expect: { values: [16] }
 
   - name: an unknown tag is general status 5
     request: { read: Nothing }

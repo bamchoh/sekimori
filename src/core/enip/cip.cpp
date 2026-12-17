@@ -43,6 +43,8 @@ const ServiceName kServices[] = {
     {service::forward_open, "forward_open"},
     {service::large_forward_open, "large_forward_open"},
     {service::forward_close, "forward_close"},
+    {service::read_modify_write, "read_modify_write"},
+    {service::get_attribute_list, "get_attribute_list"},
 };
 
 MrReply fail(std::uint8_t service, std::uint8_t general, std::vector<std::uint16_t> extended = {}) {
@@ -66,38 +68,20 @@ Bytes identity_attributes(const Identity& id) {
   put16(out, id.product_code);
   out.push_back(id.major);
   out.push_back(id.minor);
-  put16(out, 0x0030);  // status: configured, run
+  put16(out, id.status);
   put32(out, id.serial);
   Bytes name = short_string(id.product_name);
   out.insert(out.end(), name.begin(), name.end());
   return out;
 }
 
-// Reads `count` elements of a tag's values from byte data at `at` into memory.
-void write_elements(protocol::Memory& m, std::size_t area, std::size_t first, std::size_t count, const Bytes& d, std::size_t at) {
-  auto type = m.areas()[area].type;
-  std::size_t size = type_size(type);
-  for (std::size_t i = 0; i < count; ++i) {
-    auto v = value_from(d, at + i * size, type);
-    if (protocol::is_real(type)) {
-      m.set_real(area, first + i, v.get<double>());
-    } else if (v.is_number_unsigned()) {
-      m.set(area, first + i, static_cast<std::int64_t>(v.get<std::uint64_t>()));
-    } else {
-      m.set(area, first + i, v.get<std::int64_t>());
-    }
-  }
-}
-
-MrReply tag_service(protocol::Memory& m, const MrRequest& req, const Path& path, std::size_t max_reply) {
-  int found = m.find(path.tag);
-  if (found < 0) return fail(req.service, status::path_unknown);
-  auto area = static_cast<std::size_t>(found);
-  const auto& info = m.areas()[area];
-  std::size_t index = path.elements.empty() ? 0 : path.elements[0];
-  std::size_t size = type_size(info.type);
-  std::lock_guard lock(m.mutex());
+// Read Tag / Write Tag (also fragmented) and Read Modify Write on a resolved target.
+MrReply tag_service(protocol::Memory& m, const Controller& c, const MrRequest& req, const Controller::Target& t,
+                    std::size_t max_reply) {
   const Bytes& d = req.data;
+  std::size_t size = c.element_size(t);
+  Bytes type = c.type_bytes(t);
+  std::lock_guard lock(m.mutex());
   switch (req.service) {
     case service::read_tag:
     case service::read_tag_fragmented: {
@@ -105,37 +89,70 @@ MrReply tag_service(protocol::Memory& m, const MrRequest& req, const Path& path,
       if (d.size() < (fragmented ? 6u : 2u)) return fail(req.service, status::not_enough_data);
       if (d.size() > (fragmented ? 6u : 2u)) return fail(req.service, status::too_much_data);
       std::size_t count = std::max<std::size_t>(le16(d, 0), 1);
-      if (index + count > info.size) return fail(req.service, status::general, {status::ext_range});
+      if (count > t.available) return fail(req.service, status::general, {status::ext_range});
       std::size_t offset = fragmented ? le32(d, 2) : 0;
       std::size_t total = count * size;
-      if (offset > total || offset % size != 0) return fail(req.service, status::too_much_data);
+      if (offset > total) return fail(req.service, status::too_much_data);
+      std::size_t room = max_reply > type.size() ? max_reply - type.size() : 0;
+      if (t.udt < 0) room = room / size * size;  // atomic values are not split
+      if (!fragmented && total > room) return fail(req.service, status::too_much_data);
+      Bytes all;
+      all.reserve(total);
+      std::size_t first = offset / size, last = std::min(count, (offset + room + size - 1) / size);
+      for (std::size_t i = first; i < last; ++i) c.encode(m, t, i, all);
+      std::size_t from = offset - first * size;
+      std::size_t bytes = std::min({total - offset, room, all.size() - std::min(all.size(), from)});
       MrReply r;
       r.service = static_cast<std::uint8_t>(req.service | 0x80);
-      put16(r.data, type_code(info.type));
-      std::size_t room = (max_reply > 2 ? max_reply - 2 : 0) / size * size;
-      std::size_t bytes = std::min(total - offset, room);
-      for (std::size_t i = 0; i < bytes / size; ++i) put_value(r.data, m, area, index + offset / size + i);
+      r.data = type;
+      r.data.insert(r.data.end(), all.begin() + static_cast<long>(from), all.begin() + static_cast<long>(from + bytes));
       if (offset + bytes < total) r.general = status::partial;
       return r;
     }
     case service::write_tag:
     case service::write_tag_fragmented: {
       bool fragmented = req.service == service::write_tag_fragmented;
-      std::size_t head = fragmented ? 8 : 4;
+      if (d.size() < 2) return fail(req.service, status::not_enough_data);
+      std::size_t tsize = le16(d, 0) == kStructType ? 4 : 2;
+      std::size_t head = tsize + 2 + (fragmented ? 4 : 0);
       if (d.size() < head) return fail(req.service, status::not_enough_data);
-      if (le16(d, 0) != type_code(info.type)) return fail(req.service, status::general, {status::ext_type});
-      std::size_t count = std::max<std::size_t>(le16(d, 2), 1);
-      if (index + count > info.size) return fail(req.service, status::general, {status::ext_range});
-      std::size_t offset = fragmented ? le32(d, 4) : 0;
+      if (!std::equal(type.begin(), type.end(), d.begin(), d.begin() + static_cast<long>(tsize)) || tsize != type.size()) {
+        return fail(req.service, status::general, {status::ext_type});
+      }
+      std::size_t count = std::max<std::size_t>(le16(d, tsize), 1);
+      if (count > t.available) return fail(req.service, status::general, {status::ext_range});
+      std::size_t offset = fragmented ? le32(d, tsize + 2) : 0;
       std::size_t total = count * size;
       std::size_t got = d.size() - head;
       // Bytes after the values of a Write Tag are ignored (pycomm3 1.2 sends its request twice in one
       // message); a fragment must fit.
       if (!fragmented && got > total) got = total;
-      if (offset % size != 0 || got % size != 0) return fail(req.service, status::not_enough_data);
       if (offset + got > total) return fail(req.service, status::too_much_data);
       if (!fragmented && got < total) return fail(req.service, status::not_enough_data);
-      write_elements(m, area, index + offset / size, got / size, d, head);
+      if (t.udt < 0 && (offset % size != 0 || got % size != 0)) return fail(req.service, status::not_enough_data);
+      // The elements the bytes touch: read them, lay the bytes over, write them back.
+      std::size_t first = offset / size, last = (offset + got + size - 1) / size;
+      Bytes all;
+      for (std::size_t i = first; i < last; ++i) c.encode(m, t, i, all);
+      std::copy(d.begin() + static_cast<long>(head), d.begin() + static_cast<long>(head + got),
+                all.begin() + static_cast<long>(offset - first * size));
+      for (std::size_t i = first; i < last; ++i) c.decode(m, t, i, all, (i - first) * size);
+      MrReply r;
+      r.service = static_cast<std::uint8_t>(req.service | 0x80);
+      return r;
+    }
+    case service::read_modify_write: {
+      // mask size, OR mask, AND mask: value = (value | OR) & AND, for an integer or a BOOL array's DWORD
+      if (d.size() < 2) return fail(req.service, status::not_enough_data);
+      std::size_t n = le16(d, 0);
+      if (t.udt >= 0 || protocol::is_real(t.atomic) || n != size || (!t.dword && t.atomic == protocol::ValueType::Bool)) {
+        return fail(req.service, status::general, {status::ext_type});
+      }
+      if (d.size() < 2 + 2 * n) return fail(req.service, status::not_enough_data);
+      Bytes cur;
+      c.encode(m, t, 0, cur);
+      for (std::size_t k = 0; k < n; ++k) cur[k] = static_cast<std::uint8_t>((cur[k] | d[2 + k]) & d[2 + n + k]);
+      c.decode(m, t, 0, cur, 0);
       MrReply r;
       r.service = static_cast<std::uint8_t>(req.service | 0x80);
       return r;
@@ -147,9 +164,8 @@ MrReply tag_service(protocol::Memory& m, const MrRequest& req, const Path& path,
 
 // The symbol list of one scope. Controller scope (program empty) lists the tags without "Program:"
 // and one entry for each program ("Program:Main", as Logix does); a program's scope lists its tags
-// ("Program:Main.Step" as "Step"). Tags keep their memory index + 1 as the instance; programs come
-// after the tags.
-MrReply symbol_list(protocol::Memory& m, const MrRequest& req, const std::string& program, std::uint32_t start,
+// ("Program:Main.Step" as "Step"). Tags keep their index + 1 as the instance; programs come after.
+MrReply symbol_list(const Controller& c, const MrRequest& req, const std::string& program, std::uint32_t start,
                     std::size_t max_reply) {
   const Bytes& d = req.data;
   if (d.size() < 2) return fail(req.service, status::not_enough_data);
@@ -158,29 +174,28 @@ MrReply symbol_list(protocol::Memory& m, const MrRequest& req, const std::string
   struct Symbol {
     std::uint32_t instance;
     std::string name;
-    const protocol::AreaInfo* area;  // null for a program
+    const Tag* tag;  // null for a program
   };
   std::vector<Symbol> symbols;
   std::vector<std::string> programs;
-  const auto& areas = m.areas();
   const std::string prefix = program.empty() ? std::string() : program + ".";
-  for (std::size_t i = 0; i < areas.size(); ++i) {
-    const std::string& name = areas[i].name;
+  for (std::size_t i = 0; i < c.tags.size(); ++i) {
+    const std::string& name = c.tags[i].name;
     bool scoped = name.rfind("Program:", 0) == 0;
     if (program.empty()) {
       if (!scoped) {
-        symbols.push_back({static_cast<std::uint32_t>(i + 1), name, &areas[i]});
+        symbols.push_back({static_cast<std::uint32_t>(i + 1), name, &c.tags[i]});
       } else {
         std::string prog = name.substr(0, name.find('.'));
         if (std::find(programs.begin(), programs.end(), prog) == programs.end()) programs.push_back(prog);
       }
     } else if (name.size() > prefix.size() && name.rfind(prefix, 0) == 0) {
-      symbols.push_back({static_cast<std::uint32_t>(i + 1), name.substr(prefix.size()), &areas[i]});
+      symbols.push_back({static_cast<std::uint32_t>(i + 1), name.substr(prefix.size()), &c.tags[i]});
     }
   }
   if (!program.empty() && symbols.empty()) return fail(req.service, status::path_unknown);
   for (std::size_t k = 0; k < programs.size(); ++k)
-    symbols.push_back({static_cast<std::uint32_t>(areas.size() + 1 + k), programs[k], nullptr});
+    symbols.push_back({static_cast<std::uint32_t>(c.tags.size() + 1 + k), programs[k], nullptr});
 
   MrReply r;
   r.service = static_cast<std::uint8_t>(req.service | 0x80);
@@ -195,13 +210,10 @@ MrReply symbol_list(protocol::Memory& m, const MrRequest& req, const std::string
           put16(entry, static_cast<std::uint32_t>(s.name.size()));
           entry.insert(entry.end(), s.name.begin(), s.name.end());
           break;
-        case 2:
-          // A program is a structure-like entry with no data type (0x1068 in Logix)
-          put16(entry, s.area ? type_code(s.area->type) | (s.area->size > 1 ? 0x2000 : 0) : 0x1068);
-          break;
-        case 7: put16(entry, s.area ? static_cast<std::uint32_t>(type_size(s.area->type)) : 0); break;
+        case 2: put16(entry, s.tag ? c.symbol_type(*s.tag) : 0x1068); break;  // a program: 0x1068 as in Logix
+        case 7: put16(entry, s.tag ? c.symbol_size(*s.tag) : 0); break;
         case 8:
-          put32(entry, s.area && s.area->size > 1 ? s.area->size : 0);
+          put32(entry, s.tag ? c.symbol_dim(*s.tag) : 0);
           put32(entry, 0);
           put32(entry, 0);
           break;
@@ -216,6 +228,60 @@ MrReply symbol_list(protocol::Memory& m, const MrRequest& req, const std::string
     r.data.insert(r.data.end(), entry.begin(), entry.end());
   }
   return r;
+}
+
+// The template object (class 0x6C), instance = a structure's template instance:
+// Get_Attribute_List (1 handle, 2 member count, 4 definition size in words, 5 structure size) and
+// Read Template (offset, bytes) of the member info and names.
+MrReply template_service(const Controller& c, const MrRequest& req, std::uint32_t inst, std::size_t max_reply) {
+  const Udt* u = nullptr;
+  for (const auto& x : c.udts) {
+    if (x.instance == inst) u = &x;
+  }
+  if (!u) return fail(req.service, status::path_unknown);
+  const Bytes& d = req.data;
+  MrReply r;
+  r.service = static_cast<std::uint8_t>(req.service | 0x80);
+  const std::size_t padded = (u->template_data.size() + 3) / 4 * 4;
+  if (req.service == service::get_attribute_list) {
+    if (d.size() < 2) return fail(req.service, status::not_enough_data);
+    std::size_t n = le16(d, 0);
+    if (d.size() < 2 + 2 * n) return fail(req.service, status::not_enough_data);
+    put16(r.data, static_cast<std::uint32_t>(n));
+    for (std::size_t k = 0; k < n; ++k) {
+      std::uint32_t a = le16(d, 2 + 2 * k);
+      put16(r.data, a);
+      switch (a) {
+        case 1: put16(r.data, 0); put16(r.data, u->handle); break;
+        case 2: put16(r.data, 0); put16(r.data, static_cast<std::uint32_t>(u->members.size())); break;
+        // Attribute 3 is not documented; controllers answer two bytes (pylogix reads past it as a UINT).
+        case 3: put16(r.data, 0); put16(r.data, 0); break;
+        // The definition size in 32-bit words: the template (padded to 4 bytes) + 20. Clients read
+        // words * 4 - 23 rounded up to 4 (libplctag, pylogix) or words * 4 - 21 (pycomm3) bytes.
+        case 4: put16(r.data, 0); put32(r.data, static_cast<std::uint32_t>(padded / 4 + 5)); break;
+        case 5: put16(r.data, 0); put32(r.data, u->size); break;
+        default: put16(r.data, 0x14); break;  // attribute not supported
+      }
+    }
+    return r;
+  }
+  if (req.service == service::read_tag) {
+    if (d.size() < 6) return fail(req.service, status::not_enough_data);
+    std::size_t offset = le32(d, 0), want = le16(d, 4);
+    Bytes t = u->template_data;
+    t.resize(padded, 0);
+    if (offset > t.size()) return fail(req.service, status::too_much_data);
+    std::size_t bytes = std::min({want, t.size() - offset, max_reply / 4 * 4});
+    r.data.assign(t.begin() + static_cast<long>(offset), t.begin() + static_cast<long>(offset + bytes));
+    if (offset + bytes < t.size() && bytes < want) r.general = status::partial;
+    return r;
+  }
+  return fail(req.service, status::not_supported);
+}
+
+bool is_tag_service(std::uint8_t s) {
+  return s == service::read_tag || s == service::write_tag || s == service::read_tag_fragmented ||
+         s == service::write_tag_fragmented || s == service::read_modify_write;
 }
 
 }  // namespace
@@ -447,32 +513,38 @@ std::optional<Path> parse_path(const Bytes& b) {
         if (!need(2 + n)) return std::nullopt;
         std::string name(b.begin() + static_cast<long>(at + 2), b.begin() + static_cast<long>(at + 2 + n));
         p.tag += (p.tag.empty() ? "" : ".") + name;
+        p.segments.push_back({name, {}});
         at += 2 + n + (n % 2);
         break;
       }
       case 0x28:
         if (!need(2)) return std::nullopt;
         p.elements.push_back(b[at + 1]);
+        if (!p.segments.empty()) p.segments.back().index.push_back(b[at + 1]);
         at += 2;
         break;
       case 0x29:
         if (!need(4)) return std::nullopt;
         p.elements.push_back(le16(b, at + 2));
+        if (!p.segments.empty()) p.segments.back().index.push_back(le16(b, at + 2));
         at += 4;
         break;
       case 0x2A:
         if (!need(6)) return std::nullopt;
         p.elements.push_back(le32(b, at + 2));
+        if (!p.segments.empty()) p.segments.back().index.push_back(le32(b, at + 2));
         at += 6;
         break;
       case 0x20: case 0x24: case 0x30:
         if (!need(2)) return std::nullopt;
         (seg == 0x20 ? p.class_id : seg == 0x24 ? p.instance : p.attribute) = b[at + 1];
+        if (seg == 0x24 && p.class_id == 0x6Bu) p.segments.push_back({"@" + std::to_string(b[at + 1]), {}});
         at += 2;
         break;
       case 0x21: case 0x25: case 0x31:
         if (!need(4)) return std::nullopt;
         (seg == 0x21 ? p.class_id : seg == 0x25 ? p.instance : p.attribute) = le16(b, at + 2);
+        if (seg == 0x25 && p.class_id == 0x6Bu) p.segments.push_back({"@" + std::to_string(le16(b, at + 2)), {}});
         at += 4;
         break;
       default:
@@ -519,25 +591,23 @@ std::optional<MrReply> parse_mr_reply(const Bytes& b) {
   return r;
 }
 
-MrReply process(protocol::Memory& m, const Identity& id, const MrRequest& req, std::size_t max_reply) {
+MrReply process(protocol::Memory& m, const Controller& c, const MrRequest& req, std::size_t max_reply) {
+  const Identity& id = c.identity;
   auto path = parse_path(req.path);
   if (!path) return fail(req.service, status::path_segment);
-  bool tag_request = req.service == service::read_tag || req.service == service::write_tag ||
-                     req.service == service::read_tag_fragmented || req.service == service::write_tag_fragmented;
   // A program scope ("Program:Main") before a class segment
   std::string program;
-  if (path->class_id && path->tag.rfind("Program:", 0) == 0 && path->tag.find('.') == std::string::npos) {
-    program = path->tag;
-    path->tag.clear();
+  if (path->class_id && path->segments.size() >= 1 && path->segments[0].name.rfind("Program:", 0) == 0 &&
+      path->segments[0].name.find('.') == std::string::npos && path->segments[0].index.empty()) {
+    program = path->segments[0].name;
   }
-  if (tag_request && path->tag.empty() && path->class_id == 0x6Bu && path->instance) {
-    // A tag by its symbol instance (Logix v21 and later; pycomm3 uses it)
-    std::size_t i = *path->instance;
-    if (i == 0 || i > m.areas().size()) return fail(req.service, status::path_unknown);
-    path->tag = m.areas()[i - 1].name;
-    if (!program.empty() && path->tag.rfind(program + ".", 0) != 0) return fail(req.service, status::path_unknown);
+  if (!path->segments.empty() && is_tag_service(req.service)) {
+    std::uint16_t ext = 0;
+    auto t = c.resolve(path->segments, &ext);
+    if (!t) return ext ? fail(req.service, status::general, {ext}) : fail(req.service, status::path_unknown);
+    return tag_service(m, c, req, *t, max_reply);
   }
-  if (!path->tag.empty()) return tag_service(m, req, *path, max_reply);
+  if (!path->class_id && !path->segments.empty()) return fail(req.service, status::not_supported);
   if (!path->class_id) return fail(req.service, status::path_unknown);
   if (!program.empty() && *path->class_id != 0x6Bu) return fail(req.service, status::path_unknown);
   std::uint32_t cls = *path->class_id;
@@ -562,7 +632,8 @@ MrReply process(protocol::Memory& m, const Identity& id, const MrRequest& req, s
     }
     return fail(req.service, status::not_supported);
   }
-  if (cls == 0x6B && req.service == service::get_instance_attribute_list) return symbol_list(m, req, program, inst, max_reply);
+  if (cls == 0x6B && req.service == service::get_instance_attribute_list) return symbol_list(c, req, program, inst, max_reply);
+  if (cls == 0x6C) return template_service(c, req, inst, max_reply);
   if (cls == 0x64 && inst == 1 && req.service == service::get_attributes_all) {  // the program name (Logix)
     MrReply r;
     r.service = static_cast<std::uint8_t>(req.service | 0x80);
@@ -582,7 +653,7 @@ MrReply process(protocol::Memory& m, const Identity& id, const MrRequest& req, s
       std::size_t to = i + 1 < n ? le16(d, 2 + 2 * (i + 1)) : d.size();
       if (from > to || to > d.size()) return fail(req.service, status::not_enough_data);
       auto inner = parse_mr_request(Bytes(d.begin() + static_cast<long>(from), d.begin() + static_cast<long>(to)));
-      MrReply ir = inner ? process(m, id, *inner, max_reply) : fail(0, status::path_segment);
+      MrReply ir = inner ? process(m, c, *inner, max_reply) : fail(0, status::path_segment);
       failed = failed || (ir.general != 0 && ir.general != status::partial);
       replies.push_back(build_mr_reply(ir));
     }
@@ -605,12 +676,12 @@ MrReply process(protocol::Memory& m, const Identity& id, const MrRequest& req, s
     if (4 + n > d.size()) return fail(req.service, status::not_enough_data);
     auto inner = parse_mr_request(Bytes(d.begin() + 4, d.begin() + static_cast<long>(4 + n)));
     if (!inner) return fail(req.service, status::path_segment);
-    return process(m, id, *inner, max_reply);  // the route path is not followed: this is the target
+    return process(m, c, *inner, max_reply);  // the route path is not followed: this is the target
   }
   return fail(req.service, cls == 0x01 || cls == 0x02 || cls == 0x06 || cls == 0x6B ? status::not_supported : status::path_unknown);
 }
 
-FaultRequest fault_request(const protocol::Memory& m, const MrRequest& req) {
+FaultRequest fault_request(const protocol::Memory& m, const Controller& c, const MrRequest& req) {
   FaultRequest q;
   q.function = req.service;
   auto path = parse_path(req.path);
@@ -619,7 +690,7 @@ FaultRequest fault_request(const protocol::Memory& m, const MrRequest& req) {
     std::size_t n = le16(req.data, 2);
     if (4 + n <= req.data.size()) {
       if (auto inner = parse_mr_request(Bytes(req.data.begin() + 4, req.data.begin() + static_cast<long>(4 + n)))) {
-        return fault_request(m, *inner);
+        return fault_request(m, c, *inner);
       }
     }
     return q;
@@ -630,22 +701,25 @@ FaultRequest fault_request(const protocol::Memory& m, const MrRequest& req) {
     std::size_t to = n > 1 && req.data.size() >= 6 ? le16(req.data, 4) : req.data.size();
     if (from < to && to <= req.data.size()) {
       if (auto inner = parse_mr_request(Bytes(req.data.begin() + static_cast<long>(from), req.data.begin() + static_cast<long>(to)))) {
-        FaultRequest first = fault_request(m, *inner);
+        FaultRequest first = fault_request(m, c, *inner);
         first.function = req.service;
         return first;
       }
     }
     return q;
   }
-  bool scope = path->tag.empty() || (path->tag.rfind("Program:", 0) == 0 && path->tag.find('.') == std::string::npos);
-  if (scope && path->class_id == 0x6Bu && path->instance && *path->instance >= 1 && *path->instance <= m.areas().size()) {
-    path->tag = m.areas()[*path->instance - 1].name;
+  // A tag: the area of its first leaf (a structure: its first member), from the element.
+  if (path->segments.empty() || !is_tag_service(req.service)) return q;
+  auto t = c.resolve(path->segments, nullptr);
+  if (!t || t->leaves.empty() || t->leaves[0].area >= m.areas().size()) return q;
+  q.area = m.areas()[t->leaves[0].area].name;
+  q.address = static_cast<std::uint32_t>(t->leaves[0].base);
+  std::size_t at = 0;
+  if (req.service == service::write_tag || req.service == service::write_tag_fragmented) {
+    at = req.data.size() >= 2 && le16(req.data, 0) == kStructType ? 4 : 2;
   }
-  if (path->tag.empty() || m.find(path->tag) < 0) return q;
-  q.area = path->tag;
-  q.address = path->elements.empty() ? 0 : path->elements[0];
-  std::size_t at = req.service == service::write_tag || req.service == service::write_tag_fragmented ? 2 : 0;
-  q.count = req.data.size() >= at + 2 ? std::max<std::uint32_t>(le16(req.data, at), 1) : 1;
+  std::uint32_t n = req.service != service::read_modify_write && req.data.size() >= at + 2 ? std::max<std::uint32_t>(le16(req.data, at), 1) : 1;
+  q.count = t->dword ? n * 32 : n;
   return q;
 }
 
