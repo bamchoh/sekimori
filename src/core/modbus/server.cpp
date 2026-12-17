@@ -63,7 +63,7 @@ void Server::on_frame(const SessionPtr& s, const Bytes& frame) {
     error(s, tr("empty PDU, no response"));
     return;
   }
-  bool broadcast = options_.mode == Mode::Rtu && adu->unit == 0;
+  bool broadcast = options_.mode != Mode::Tcp && adu->unit == 0;
   if (!broadcast && options_.unit && *options_.unit != adu->unit) {
     info(s, tr("unit {0} is not ours, no response", adu->unit));
     return;
@@ -88,6 +88,10 @@ void Server::respond(const SessionPtr& s, const Adu& request, Bytes pdu) {
   faults.bad_checksum = [&](Bytes& out) {
     if (options_.mode == Mode::Rtu) {
       out.back() ^= 0xFF;  // the CRC
+    } else if (options_.mode == Mode::Ascii) {
+      // The LRC's last hex digit, changed to another digit.
+      std::uint8_t& c = out[out.size() - 3];
+      c = c == '0' ? '1' : '0';
     } else {
       out[5] = static_cast<std::uint8_t>(out[5] + 1);  // MBAP length one too long
     }

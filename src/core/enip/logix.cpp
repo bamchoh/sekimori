@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "../byte_order.hpp"
 #include "../i18n.hpp"
 #include "cip.hpp"
 
@@ -11,15 +12,6 @@ namespace sekimori::enip {
 namespace {
 
 using protocol::ValueType;
-
-void put16(Bytes& b, std::uint32_t v) {
-  b.push_back(static_cast<std::uint8_t>(v));
-  b.push_back(static_cast<std::uint8_t>(v >> 8));
-}
-void put32(Bytes& b, std::uint32_t v) {
-  put16(b, v & 0xFFFF);
-  put16(b, v >> 16);
-}
 
 std::uint32_t round_up(std::uint32_t v, std::uint32_t a) { return (v + a - 1) / a * a; }
 
@@ -119,13 +111,13 @@ void Controller::layout(Udt& u) {
   // The template: member info (bit or array size, type, offset), then "Name;n..." and the member names.
   Bytes d;
   for (const auto& m : u.members) {
-    put16(d, m.bit >= 0 ? static_cast<std::uint32_t>(m.bit) : m.dim);
+    put_le16(d, m.bit >= 0 ? static_cast<std::uint32_t>(m.bit) : m.dim);
     if (m.udt >= 0) {
-      put16(d, 0x8000u | udts[static_cast<std::size_t>(m.udt)].instance);
+      put_le16(d, 0x8000u | udts[static_cast<std::size_t>(m.udt)].instance);
     } else {
-      put16(d, type_code(m.atomic));
+      put_le16(d, type_code(m.atomic));
     }
-    put32(d, m.offset);
+    put_le32(d, m.offset);
   }
   // After ";n" controllers put two bytes per member; pylogix reads the low two bits of the second as
   // the access (3 read/write, 0 internal). Not documented: printable bytes that are never 0 or ';'.
@@ -333,10 +325,10 @@ std::size_t Controller::element_size(const Target& t) const {
 Bytes Controller::type_bytes(const Target& t) const {
   Bytes out;
   if (t.udt >= 0) {
-    put16(out, kStructType);
-    put16(out, udts[static_cast<std::size_t>(t.udt)].handle);
+    put_le16(out, kStructType);
+    put_le16(out, udts[static_cast<std::size_t>(t.udt)].handle);
   } else {
-    put16(out, t.dword ? kDword : type_code(t.atomic));
+    put_le16(out, t.dword ? kDword : type_code(t.atomic));
   }
   return out;
 }
@@ -414,7 +406,7 @@ void Controller::encode(const protocol::Memory& m, const Target& t, std::size_t 
     for (std::size_t k = 0; k < 32; ++k) {
       if (m.get(b.area, b.base + i * 32 + k) != 0) v |= 1u << k;
     }
-    put32(out, v);
+    put_le32(out, v);
   } else if (t.udt < 0) {
     put_value(out, m, b.area, b.base + i * b.stride);
   } else {

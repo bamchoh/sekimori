@@ -72,6 +72,7 @@ const modbus = (name: string, title: string, transports: string[]): ProtocolInfo
 export const KNOWN_PROTOCOLS: ProtocolInfo[] = [
   modbus("modbus-tcp", "Modbus TCP", ["tcp", "udp"]),
   modbus("modbus-rtu", "Modbus RTU", ["serial", "tcp", "udp"]),
+  modbus("modbus-ascii", "Modbus ASCII", ["serial", "tcp", "udp"]),
 ];
 
 export const ProtocolsContext = createContext<ProtocolInfo[]>(KNOWN_PROTOCOLS);

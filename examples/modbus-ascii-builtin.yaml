@@ -1,0 +1,46 @@
+# Modbus ASCII framing (':' hex LRC CR LF) against the built-in server, with no serial port.
+# Run: sekimori-cli run examples/modbus-ascii-builtin.yaml
+name: Modbus ASCII - framing errors
+protocol: modbus-ascii
+target: { type: builtin }
+unit: 17
+timeout_ms: 200
+
+server:
+  unit: 17
+  data:
+    holding_registers: { 0: [10, 20, 30] }
+
+steps:
+  - name: read holding registers
+    request: { function: read_holding_registers, address: 0, count: 3 }
+    expect: { values: [10, 20, 30], response: "3A 31 31 30 33 30 36 30 30 30 41 30 30 31 34 30 30 31 45 41 41 0D 0A" }
+
+  - name: write then read back
+    request: { function: write_multiple_registers, address: 5, values: [1, 65535] }
+  - request: { function: read_holding_registers, address: 5, count: 2 }
+    expect: { values: [1, 65535] }
+
+  - name: bad LRC -> error
+    faults: [ { action: bad_checksum } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { status: error }
+
+  - name: response cut short (no CR LF) -> timeout
+    faults: [ { action: truncate, length: 7 } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { status: timeout }
+
+  - name: wrong unit -> error
+    faults: [ { action: wrong_unit } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { status: error }
+
+  - name: exception from the server
+    faults: [ { action: exception, exception_code: 2 } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { exception: 2 }
+
+  - name: unsupported function -> exception 1
+    request: { raw: "2B 0E 01 00" }
+    expect: { exception: 1 }

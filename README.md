@@ -11,7 +11,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 ## Status
 
-Milestone 5: the core, Modbus TCP / RTU, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
+Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
@@ -62,7 +62,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU: serial, or TCP/UDP for RTU over TCP; FINS: UDP or TCP; SLMP: TCP or UDP; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP: TCP or UDP; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -73,8 +73,8 @@ its own switch too.
 
 ```yaml
 name: read and timeout
-protocol: modbus-tcp            # or modbus-rtu, fins, slmp
-target: { type: builtin }       # tcp / udp (host, port), serial (port, baud_rate, data_bits, parity, stop_bits); Modbus TCP: tcp/udp, Modbus RTU: serial/tcp/udp
+protocol: modbus-tcp            # or modbus-rtu, modbus-ascii, fins, slmp, enip
+target: { type: builtin }       # tcp / udp (host, port), serial (port, baud_rate, data_bits, parity, stop_bits); Modbus TCP: tcp/udp, Modbus RTU / ASCII: serial/tcp/udp
 unit: 1
 timeout_ms: 300
 server:                         # the built-in server; listens where target points unless listen is given
@@ -124,10 +124,15 @@ Functions: `read_coils`, `read_discrete_inputs`, `read_holding_registers`, `read
 | `ok` | a response that fits the request |
 | `exception` | the server answered with an exception response |
 | `timeout` | no fitting response within `timeout_ms`. The connection stays open; a late response is discarded (TCP: its transaction id is old, RTU: no request is waiting) |
-| `error` | a response that does not fit (CRC, MBAP length, unit id, function code, length, write echo), the connection closed, or the request could not be sent |
+| `error` | a response that does not fit (CRC, LRC, MBAP length, unit id, function code, length, write echo), the connection closed, or the request could not be sent |
 
 TCP responses with another transaction id are discarded while waiting (they are not errors).
 RTU frames are cut by the length the function code implies, or at a 20 ms gap when it implies none.
+ASCII frames (`protocol: modbus-ascii`) run from `:` to CR LF, as hex text with an LRC; a `:` in
+the middle of a frame starts a new one (the cut one is thrown away), and a frame that never ends
+is a `timeout`. Unit 0 is a broadcast for RTU and ASCII: the server acts on it without answering,
+and the client does not wait. Serial lines for ASCII are often 7 data bits, even parity
+(`data_bits: 7, parity: even`); set them on the endpoint.
 
 ### Faults
 
@@ -156,7 +161,7 @@ The byte-level actions work for every protocol; `exception`, `bad_checksum`, `wr
 | `exception` | answer with `exception_code` |
 | `corrupt` | XOR the byte at `offset` (negative counts from the end) with `xor` |
 | `truncate` | send only the first `length` bytes |
-| `bad_checksum` | RTU: wrong CRC. TCP: wrong MBAP length |
+| `bad_checksum` | RTU: wrong CRC. ASCII: wrong LRC. TCP: wrong MBAP length |
 | `wrong_transaction_id` | TCP: transaction id + 1 |
 | `wrong_unit` | unit id + 1 |
 | `wrong_function` | another function code |
