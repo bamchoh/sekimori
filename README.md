@@ -139,4 +139,4 @@ The first rule that selects a request applies.
 
 ## License
 
-Not decided yet.
+MIT. See [LICENSE](LICENSE).
