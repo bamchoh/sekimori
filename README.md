@@ -11,13 +11,13 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 ## Status
 
-Milestone 5: the core, Modbus TCP / RTU, fault injection, scenarios with verdicts, a command line
+Milestone 5: the core, Modbus TCP / RTU, FINS (UDP / TCP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
 values last while it runs. Messages and the UI are in Japanese or English. Protocols plug into a common interface, for
 register protocols like Modbus and tag protocols like EtherNet/IP alike
-([docs/adding-a-protocol.md](docs/adding-a-protocol.md)); more protocols come next.
+([docs/adding-a-protocol.md](docs/adding-a-protocol.md)); SLMP and EtherNet/IP come next.
 
 sekimori runs on Windows only. The window is drawn by WebView2 (the Microsoft Edge WebView2
 Runtime, part of Windows 10 / 11 as installed by Windows Update; otherwise install it from
@@ -61,7 +61,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU: serial, or TCP/UDP for RTU over TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU: serial, or TCP/UDP for RTU over TCP; FINS: UDP or TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -72,7 +72,7 @@ its own switch too.
 
 ```yaml
 name: read and timeout
-protocol: modbus-tcp            # or modbus-rtu
+protocol: modbus-tcp            # or modbus-rtu, fins
 target: { type: builtin }       # tcp / udp (host, port), serial (port, baud_rate, data_bits, parity, stop_bits); Modbus TCP: tcp/udp, Modbus RTU: serial/tcp/udp
 unit: 1
 timeout_ms: 300
@@ -164,6 +164,37 @@ The byte-level actions work for every protocol; `exception`, `bad_checksum`, `wr
 | `split` | send `split_at` bytes, wait `split_delay_ms`, send the rest |
 | `disconnect` | close the connection instead of answering |
 | `close_after_reply` | answer, then close |
+
+### FINS
+
+`protocol: fins` is Omron FINS over UDP (FINS/UDP, the usual one) or TCP (FINS/TCP), port 9600.
+The built-in target uses FINS/TCP framing in memory.
+
+- Keys: `node` (the destination node DA1, default 0) and `source_node` (SA1, default 0) in a
+  scenario; `node` in a server (unset: answer frames to any node; set: frames to another node,
+  except 0, are not answered, and FINS/TCP clients are told this node). On FINS/TCP the client
+  first exchanges node addresses; a `node` or `source_node` of 0 takes the one the server gives.
+- Areas (CS / CJ codes, all UINT words): `CIO`, `WR`, `HR`, `AR`, `DM`, `E0` (EM bank 0; the
+  current bank is bank 0) with 65536 words each, and the present values `TIM` and `CNT` (32768
+  each). A bit is a bit of a word (`CIO10.03`); bits of TIM / CNT (completion flags) are not held.
+- Requests: `{ read: DM100, count: 3 }`, `{ read: CIO0.03, count: 2 }` (bits),
+  `{ write: D200, values: [1, 2] }`, `{ write: CIO0.01, value: 1 }`, `{ fill: DM0, count: 10, value: 0 }`,
+  `{ read_multiple: [DM100, CIO0.02] }`, `{ command: cpu_unit_data }` (also `cpu_unit_status`,
+  `clock_read`: its values are year, month, day, hour, minute, second, weekday), or
+  `{ raw: "01 01 82 00 64 00 01" }` (command code and parameters). Addresses: `CIO`, `W`/`WR`,
+  `H`/`HR`, `A`/`AR`, `D`/`DM`, `T`/`TIM`, `C`/`CNT`, `E0_` followed by the word number.
+- The server answers `memory_read` (0101), `memory_write` (0102), `memory_fill` (0103),
+  `multiple_read` (0104), `cpu_unit_data` (0501), `cpu_unit_status` (0601) and `clock_read` (0701);
+  others get end code 0401. Out of range: 1103 (start) or 1104 (count); an unknown area: 1101.
+  These are also the fault rules' `function:` names.
+- The client ends a request as `exception` when the end code is not 0 (its flag bits for relay and
+  PLC errors left out); `expect: { exception: 0x1104 }`. A response with another SID is discarded
+  while waiting (a late answer); one from another node (when `node` is not 0), with another command
+  code, not marked as a response, or with the wrong data length is an `error`.
+- Faults: `exception` sends `exception_code` as the end code, `wrong_transaction_id` changes the SID,
+  `wrong_unit` the responding node (SA1), `wrong_function` the command code, `bad_checksum` makes the
+  FINS/TCP length one byte short (FINS/UDP: the response bit of ICF off). A fault rule's `unit` is
+  the destination node of the request. For `multiple_read`, `area` and `address` look at its first item.
 
 ### Values that change by themselves
 

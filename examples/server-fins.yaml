@@ -1,0 +1,17 @@
+# A FINS server for a device under test (a FINS client, such as an HMI) to connect to.
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-fins.yaml
+protocol: fins
+listen: { type: udp, host: 0.0.0.0, port: 9600 }
+node: 1
+data:
+  DM: { 0: [1, 2, 3, 4, 5] }
+faults:
+  # reads of DM 100..109 get end code 1103 (address out of range)
+  - { action: exception, area: DM, address: 100..109, exception_code: 0x1103 }
+  # every 10th write is not answered
+  - { action: no_response, function: memory_write, probability: 0.1 }
+simulate:
+  # a counter at D10, once a second
+  - { action: increment, area: DM, address: 10, every_ms: 1000 }
+  # a blinking word at CIO 0
+  - { action: toggle, area: CIO, address: 0, every_ms: 500 }

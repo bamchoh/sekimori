@@ -15,6 +15,9 @@ add_library(sekimori_core STATIC
   core/modbus/protocol.cpp
   core/protocol/memory.cpp
   core/protocol/protocol.cpp
+  core/protocol/request_client.cpp
+  core/fins/fins.cpp
+  core/fins/protocol.cpp
   core/scenario/config.cpp
   core/scenario/scenario.cpp
   core/scenario/server_host.cpp

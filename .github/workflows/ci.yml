@@ -32,7 +32,7 @@ jobs:
         run: python3 tools/check_i18n.py
       - name: Run the examples
         run: |
-          for f in examples/modbus-*.yaml; do ./build/src/sekimori-cli run "$f"; done
+          for f in examples/modbus-*.yaml examples/fins-*.yaml; do ./build/src/sekimori-cli run "$f"; done
           ./build/src/sekimori-cli run --lang ja examples/modbus-tcp-builtin.yaml
 
   windows:
@@ -53,7 +53,7 @@ jobs:
       - name: Run the examples
         shell: pwsh
         run: |
-          foreach ($f in Get-ChildItem examples/modbus-*.yaml) {
+          foreach ($f in Get-ChildItem examples/modbus-*.yaml, examples/fins-*.yaml) {
             ./build/src/Release/sekimori-cli.exe run $f.FullName
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }

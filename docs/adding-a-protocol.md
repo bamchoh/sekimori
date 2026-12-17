@@ -7,7 +7,12 @@ Everything else works for it without changes: scenarios and their verdicts, the 
 
 `tests/test_protocol.cpp` is a complete small example: a tag-based text protocol ("test-tags")
 written only against the public interface, with its own keys, an extra UDP channel and its own
-fault action. `src/core/modbus/protocol.cpp` is the real one.
+fault action. `src/core/modbus/protocol.cpp` and `src/core/fins/protocol.cpp` are real ones.
+
+A client that sends one request and waits for its response can derive from
+`protocol::RequestClient` (`src/core/protocol/request_client.hpp`): it keeps the queue, the timeout,
+the time taken and the log, and runs a handshake before the first request when the protocol needs
+one (FINS/TCP's node addresses). The protocol only builds the bytes and reads what arrives.
 
 ## Who does what
 

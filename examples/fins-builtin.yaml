@@ -1,0 +1,87 @@
+# FINS against the built-in server, with no network port (FINS/TCP framing in memory).
+# Run: sekimori-cli run examples/fins-builtin.yaml
+name: FINS - normal and abnormal cases
+protocol: fins
+target: { type: builtin }
+node: 1
+timeout_ms: 300
+
+server:
+  node: 1
+  data:
+    DM: { 100: [100, 200, 300] }
+    CIO: { 0: 0x0005 }
+
+steps:
+  - name: read DM words
+    request: { read: DM100, count: 3 }
+    expect: { status: ok, values: [100, 200, 300], max_ms: 100 }
+
+  - name: write then read back
+    request: { write: D200, values: [0x1234, -1] }
+  - name: read back
+    request: { read: D200, count: 2 }
+    expect: { values: [0x1234, 65535] }
+
+  - name: read bits of a word
+    request: { read: CIO0.00, count: 4 }
+    expect: { values: [1, 0, 1, 0] }
+
+  - name: write a bit
+    request: { write: CIO0.01, value: 1 }
+  - request: { read: CIO0, count: 1 }
+    expect: { values: [7] }
+
+  - name: several places in one request
+    request: { read_multiple: [DM100, CIO0.02, D102] }
+    expect: { values: [100, 1, 300] }
+
+  - name: past the end of DM is end code 1104
+    request: { read: DM65535, count: 2 }
+    expect: { status: exception, exception: 0x1104 }
+
+  - name: the controller's model
+    request: { command: cpu_unit_data }
+
+  - name: no answer -> timeout
+    faults: [ { action: no_response } ]
+    request: { read: DM100 }
+    expect: { status: timeout }
+
+  - name: injected end code
+    faults: [ { action: exception, exception_code: 0x2101 } ]
+    request: { read: DM100 }
+    expect: { exception: 0x2101 }
+
+  - name: an answer from another node -> error
+    faults: [ { action: wrong_unit } ]
+    request: { read: DM100 }
+    expect: { status: error }
+
+  - name: an old SID is discarded -> timeout
+    faults: [ { action: wrong_transaction_id } ]
+    request: { read: DM100 }
+    expect: { status: timeout }
+
+  - name: a fault for DM 100..109 only - other places answer
+    faults: [ { action: exception, area: DM, address: 100..109, exception_code: 0x1103 } ]
+    request: { read: D0, count: 3 }
+    expect: { values: [0, 0, 0] }
+  - faults: [ { action: exception, area: DM, address: 100..109, exception_code: 0x1103 } ]
+    request: { read: D98, count: 3 }
+    expect: { exception: 0x1103 }
+
+  - name: split response is reassembled
+    faults: [ { action: split, split_at: 10, split_delay_ms: 30 } ]
+    request: { read: DM100, count: 3 }
+    expect: { values: [100, 200, 300] }
+
+  - name: wrong FINS/TCP length -> error
+    faults: [ { action: bad_checksum } ]
+    request: { read: DM100 }
+    expect: { status: error }
+
+  - name: reconnect (node address exchange again) and read
+    reconnect: true
+    request: { read: DM101 }
+    expect: { values: [200] }

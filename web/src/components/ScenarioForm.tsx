@@ -9,15 +9,14 @@ import { FaultList } from "./FaultList";
 import type { StepResult } from "../api";
 import { useProtocols, findProtocol } from "../protocols";
 import { fitEndpoint } from "../endpoint";
+import { NumberKeys, isNumberKey } from "./ProtocolKeys";
 
 export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) => void; results?: StepResult[] }) {
   const { t } = useT();
   const protocols = useProtocols();
   const s = props.value;
   const protocol = findProtocol(protocols, s.protocol);
-  const hasUnit = protocol.client_keys.includes("unit");
-  const serverUnit = protocol.server_keys.includes("unit");
-  const ownServerKeys = protocol.server_keys.filter((k) => k !== "unit");
+  const ownServerKeys = protocol.server_keys.filter((k) => !isNumberKey(k));
   const set = (patch: Partial<Scenario>) => props.onChange({ ...s, ...patch });
   const steps = s.steps ?? [];
   const builtin = s.target?.type === "builtin";
@@ -63,7 +62,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
               set(patch);
             }}
           />
-          {hasUnit && <NumInput small label={t("form.unit")} value={s.unit} placeholder="1" onChange={(v) => set({ unit: v })} />}
+          <NumberKeys keys={protocol.client_keys} values={s} onChange={(k, v) => set({ [k]: v })} />
           <NumInput label={t("form.timeout")} value={s.timeout_ms} placeholder="1000" onChange={(v) => set({ timeout_ms: v })} />
         </div>
       </section>
@@ -102,9 +101,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
                   </span>
                 </label>
               )}
-              {serverUnit && (
-                <NumInput small label={t("form.unit")} value={server.unit as string | number | undefined} placeholder={t("form.anyUnit")} onChange={(v) => setServer({ unit: v })} />
-              )}
+              <NumberKeys server keys={protocol.server_keys} values={server} onChange={(k, v) => setServer({ [k]: v })} />
             </div>
             {ownServerKeys.length > 0 && <p className="note">{t("form.protocolKeys", ownServerKeys.join(", "))}</p>}
             {!builtin && server.listen !== undefined && (
