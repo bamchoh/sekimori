@@ -1,0 +1,61 @@
+# KOYO DirectNET (DirectLOGIC DL205 / DL405 / DL06) against the built-in server, with no port.
+# Run: sekimori-cli run examples/koyo-directnet-builtin.yaml
+# Addresses in requests are octal, as on the PLC (V2000, X17). The server's data: keys are the
+# V-memory word in decimal (V2000 = 1024, V40400 = 16640).
+name: KOYO DirectNET - normal and abnormal cases
+protocol: koyo-directnet
+target: { type: builtin }
+station: 1
+timeout_ms: 300
+
+server:
+  station: 1
+  data:
+    V: { 1024: [0x1234, 0xABCD, 7], 16640: [0x8005] }
+
+steps:
+  - name: read V-memory (data type 31)
+    request: { read: V2000, count: 3 }
+    expect: { status: ok, values: [0x1234, 0xABCD, 7], max_ms: 100 }
+
+  - name: the bytes on the wire (enquiry reply, header ACK, data block, EOT)
+    request: { read: V2000 }
+    expect: { response: "4E 21 06 06 02 34 12 03 26 04" }
+
+  - name: write V-memory, then read it back
+    request: { write: V2100, values: [100, -1] }
+  - request: { read: V2100, count: 2 }
+    expect: { values: [100, 65535] }
+
+  - name: inputs are a view of V40400 (data type 32)
+    request: { read: X0, count: 4 }
+    expect: { values: [1, 0, 1, 0] }
+  - request: { read: X17 }
+    expect: { values: [1] }
+
+  - name: write outputs in whole bytes (data type 33), read them as V40500
+    request: { write: Y10, values: [1, 1, 0, 0, 0, 0, 0, 1] }
+  - request: { read: V40500 }
+    expect: { values: [0x8300] }
+
+  - name: control relays, by bytes
+    request: { write_raw: { type: 0x33, address: 0x0181 }, values: [0x0F] }
+  - request: { read: C0, count: 5 }
+    expect: { values: [1, 1, 1, 1, 0] }
+  - request: { read_raw: { type: 0x33, address: 0x0181 }, bytes: 2 }
+    expect: { values: [0x0F, 0] }
+
+  - name: the PLC refuses the header on purpose (NAK)
+    request: { read: X0 }
+    faults: [ { action: exception, function: read } ]
+    expect: { status: exception }
+
+  - name: no answer is a timeout
+    request: { read: V2000 }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }
+
+  - name: a bad LRC in the data block is an error
+    request: { read: V2000 }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }
