@@ -43,7 +43,7 @@ export function EndpointEditor(props: {
               { value: "8", label: "8" },
               { value: "7", label: "7" },
             ]}
-            empty="8"
+            fallback="8"
             onChange={(v) => props.onChange({ ...e, data_bits: v === undefined ? undefined : Number(v) })}
           />
           <Select
@@ -54,7 +54,7 @@ export function EndpointEditor(props: {
               { value: "even", label: "even" },
               { value: "odd", label: "odd" },
             ]}
-            empty="none"
+            fallback="none"
             onChange={(v) => props.onChange({ ...e, parity: v })}
           />
           <Select
@@ -64,7 +64,7 @@ export function EndpointEditor(props: {
               { value: "1", label: "1" },
               { value: "2", label: "2" },
             ]}
-            empty="1"
+            fallback="1"
             onChange={(v) => props.onChange({ ...e, stop_bits: v === undefined ? undefined : Number(v) })}
           />
         </>

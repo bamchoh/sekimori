@@ -118,7 +118,7 @@ export function StepEditor(props: {
                 label={t("form.status")}
                 value={exp.status}
                 options={STATUSES.map((s) => ({ value: s, label: s }))}
-                empty="ok"
+                fallback="ok"
                 onChange={(v) => setExp({ ...exp, status: v })}
               />
               {(exp.status === "exception" || exp.exception !== undefined) && (
