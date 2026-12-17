@@ -13,6 +13,7 @@ export interface ProtocolInfo {
   name: string;
   title: string;
   default_port: number;
+  transports: string[]; // what it runs over ("tcp", "udp", "serial"), the usual one first
   address_style: "registers" | "tags";
   functions: string[];
   fault_actions: string[];
@@ -29,10 +30,11 @@ const MODBUS_AREAS: AreaInfo[] = [
   { name: "input_registers", type: "UINT", size: 65536 },
 ];
 
-const modbus = (name: string, title: string): ProtocolInfo => ({
+const modbus = (name: string, title: string, transports: string[]): ProtocolInfo => ({
   name,
   title,
   default_port: 502,
+  transports,
   address_style: "registers",
   functions: [
     "read_coils",
@@ -67,7 +69,10 @@ const modbus = (name: string, title: string): ProtocolInfo => ({
 });
 
 // Used until the program answers (and in tests).
-export const KNOWN_PROTOCOLS: ProtocolInfo[] = [modbus("modbus-tcp", "Modbus TCP"), modbus("modbus-rtu", "Modbus RTU")];
+export const KNOWN_PROTOCOLS: ProtocolInfo[] = [
+  modbus("modbus-tcp", "Modbus TCP", ["tcp", "udp"]),
+  modbus("modbus-rtu", "Modbus RTU", ["serial", "tcp", "udp"]),
+];
 
 export const ProtocolsContext = createContext<ProtocolInfo[]>(KNOWN_PROTOCOLS);
 

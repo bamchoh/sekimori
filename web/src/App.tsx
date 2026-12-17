@@ -32,13 +32,14 @@ export default function App() {
   const [files, setFiles] = useState<FileInfo[]>([]);
   const [filesError, setFilesError] = useState("");
 
-  const initialText = useMemo(() => toYaml(NEW_SCENARIO), []);
+  // The tool is mostly used as a server: it opens on a new server file.
+  const initialText = useMemo(() => toYaml(NEW_SERVER), []);
   const [path, setPath] = useState("");
   const [text, setText] = useState(initialText);
   const [savedText, setSavedText] = useState(initialText);
   const [mode, setMode] = useState<"form" | "yaml">("form");
   const [scenario, setScenario] = useState<Scenario>(NEW_SCENARIO);
-  const [serverFile, setServerFile] = useState<ServerConfig | null>(null);
+  const [serverFile, setServerFile] = useState<ServerConfig | null>(NEW_SERVER);
   const [message, setMessage] = useState<Message | null>(null);
 
   const [run, setRun] = useState<RunView | null>(null);

@@ -46,7 +46,9 @@ struct ServerConfig {
 
 // The protocol named by `protocol:` (default modbus-tcp). Throws ConfigError.
 const protocol::Protocol& parse_protocol(const YAML::Node& node);
-Endpoint parse_endpoint(const YAML::Node& node, std::uint16_t default_port = 502);
+// A target or listen map. The type must be one of the protocol's transports (or builtin);
+// without a type it is tcp when the protocol runs over TCP, else the protocol's first transport.
+Endpoint parse_endpoint(const YAML::Node& node, const protocol::Protocol& protocol);
 std::vector<FaultRule> parse_faults(const YAML::Node& node, const protocol::Protocol& protocol);
 // Fails when a rule names an area (or tag) the server does not have.
 void check_fault_areas(const YAML::Node& node, const std::vector<FaultRule>& rules,

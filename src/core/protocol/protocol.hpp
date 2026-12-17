@@ -116,6 +116,10 @@ class Protocol {
   virtual std::string title() const = 0;  // for people: "Modbus TCP"
   virtual std::uint16_t default_port() const = 0;
   virtual AddressStyle address_style() const = 0;
+  // The channels the protocol runs over ("tcp", "udp", "serial"), the usual one first: the UI
+  // offers only these and picks the first for a new server; a server or target on another is
+  // refused. A scenario's built-in target is always allowed.
+  virtual std::vector<std::string> transports() const { return {"tcp", "udp", "serial"}; }
 
   // Keys the protocol adds at the top of a scenario (client side) and in a server section,
   // and reading them. A missing key takes the protocol's default.

@@ -1,29 +1,28 @@
 import type { Endpoint } from "../model";
 import { useT } from "../i18n";
 import { NumInput, Select, TextInput } from "./Fields";
+import { defaultType, endpointTypes, withType, type EndpointType } from "../endpoint";
 
+// A target (allowBuiltin) or a listen endpoint. Only the types the protocol runs over are
+// offered (transports, from the protocol), and the fields follow the type.
 export function EndpointEditor(props: {
   value: Endpoint | undefined;
   onChange: (e: Endpoint) => void;
   allowBuiltin: boolean;
+  transports: string[];
 }) {
   const { t } = useT();
   const e = props.value ?? {};
-  const type = e.type ?? "tcp";
-  const types = (props.allowBuiltin ? (["builtin", "tcp", "udp", "serial"] as const) : (["tcp", "udp", "serial"] as const)).map(
-    (v) => ({ value: v, label: t(`form.type.${v}`) }),
-  );
-  const setType = (v: Endpoint["type"]) => {
-    if (v === "builtin") props.onChange({ type: v });
-    else if (v === "serial") props.onChange({ type: v, port: e.type === "serial" ? e.port : "COM1", baud_rate: e.baud_rate });
-    else props.onChange({ type: v, host: e.host ?? "127.0.0.1", port: e.type === "serial" ? 502 : (e.port ?? 502) });
-  };
+  const type = e.type ?? defaultType(props.transports);
+  const listen = !props.allowBuiltin;
+  const types = endpointTypes(props.transports, props.allowBuiltin).map((v) => ({ value: v, label: t(`form.type.${v}`) }));
+  const setType = (v: EndpointType) => props.onChange(withType(e, v, listen));
   return (
     <div className="row">
-      <Select label={t("form.type")} value={type} options={types} onChange={(v) => setType(v ?? "tcp")} />
+      <Select label={t("form.type")} value={type} options={types} onChange={(v) => setType((v ?? types[0]?.value ?? "tcp") as EndpointType)} />
       {(type === "tcp" || type === "udp") && (
         <>
-          <TextInput label={t("form.host")} value={e.host} placeholder="127.0.0.1" onChange={(v) => props.onChange({ ...e, host: v })} />
+          <TextInput label={t("form.host")} value={e.host} placeholder={listen ? "0.0.0.0" : "127.0.0.1"} onChange={(v) => props.onChange({ ...e, host: v })} />
           <NumInput label={t("form.port")} value={e.port} placeholder="502" onChange={(v) => props.onChange({ ...e, port: v })} />
         </>
       )}
