@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link and the MC protocol (serial): serial, or TCP/UDP through a serial gateway; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link and the MC protocol (serial): serial, or TCP/UDP through a serial gateway; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -467,6 +467,37 @@ of `protocol: slmp` (`D`, `M`, `X`, `Y`, `W`, `B`, `TN`, ...); the same requests
   public 1C client (`ENQ 00FF WRA D0100 01` sum `CR LF`). Not checked: the frame IDs of 3C (`F9`) and 2C
   (`FB`), that 2C takes the same bodies as 3C, the 1C error codes, and any real PLC. Formats 1, 2 and 3
   are not supported.
+
+### Mitsubishi MC protocol 1E frame
+
+`protocol: mc-1e` is the A-compatible 1E frame of the MC protocol on Ethernet (AJ71E71, QJ71E71,
+FX3U-ENET), over TCP or UDP (no standard port; the default here is 5000). The devices are SLMP's that
+1E names: `X`, `Y`, `M`, `L`, `S`, `B`, `F`, `D`, `W`, `R`, `TN`, `TS`, `CN`, `CS`.
+
+- Binary code (key `code: binary`, the default): subheader (1), PC number (1, key `pc`, default 255),
+  monitoring timer (2), then for device commands the head device (number 4, code 2: the name's
+  characters, `D` = 4420), the points (1, `00` = 256) and `00`, then the data. Numbers little-endian.
+  The answer is the subheader + 80, the completion code (00 normal; 5B is followed by an abnormal code)
+  and the data. Bit data is 4 bits a point, the first point in the high bits.
+- ASCII code (`code: ascii`): each byte as 2 hex characters, but a device is its code (4) then its
+  number (8), and bit data is a character a point (`0` added to an odd count).
+- Subheaders: 00 / 01 batch read (bits / words), 02 / 03 batch write, 04 / 05 test (random write), 13
+  remote RUN, 14 remote STOP, 15 PC model (one byte, `F3`), 16 loopback. The server answers binary or
+  ASCII code, whichever a request comes in. Completion codes the server gives: 50 (not a command), 54
+  (not ASCII hex), 56 (the device or its number), 57 (the points or the data).
+- Requests: those of `protocol: slmp` that 1E has (`{ read: D100, count: 3 }`, `{ write: M10, values:
+  [1, 0], units: bit }`, `write_random`, `command: read_type_name`, `command: loopback`), `{ remote: run }`
+  / `{ remote: stop }`, and `{ raw: "01 FF 0A 00 64 00 00 00 20 44 01 00" }` (the whole request: hex
+  bytes, or the text in ASCII code). The fault rules' `function:` names are `batch_read_bits`,
+  `batch_read_words`, `batch_write_bits`, `batch_write_words`, `test_bits`, `test_words`, `remote_run`,
+  `remote_stop`, `read_type`, `loopback`.
+- The client ends a request as `exception` on a completion code other than 00 (`expect: { exception:
+  0x56 }`); another subheader or data of the wrong length is an `error`.
+- Faults: `exception` answers `exception_code` as the completion code (5B adds abnormal code 10),
+  `wrong_function` another subheader.
+- Checked: the batch read example (M100, 12 points) of the FX3U-ENET user's manual, in binary and ASCII
+  code, and its device codes. Not checked: the completion codes, the PC model code, the loopback layout,
+  and any real PLC. X and Y numbers are taken as they are in the frame (FX numbers them in octal).
 
 ### Values that change by themselves
 

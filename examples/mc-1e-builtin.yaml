@@ -1,0 +1,50 @@
+# The MC protocol's A-compatible 1E frame (binary code) against the built-in server, with no
+# network port. For ASCII code: code: ascii.
+# Run: sekimori-cli run examples/mc-1e-builtin.yaml
+name: MC protocol 1E - normal and abnormal cases
+protocol: mc-1e
+target: { type: builtin }
+code: binary
+timeout_ms: 300
+
+server:
+  data:
+    D: { 100: [100, 200, 300] }
+    M: { 10: [1, 0, 1] }
+
+steps:
+  - name: read D words (subheader 01)
+    request: { read: D100, count: 3 }
+    expect: { status: ok, values: [100, 200, 300], max_ms: 100 }
+
+  - name: the answer on the wire
+    request: { read: D100 }
+    expect: { response: "81 00 64 00" }
+
+  - name: write then read back (03)
+    request: { write: D200, values: [0x1234, -1] }
+  - request: { read: D200, count: 2 }
+    expect: { values: [0x1234, 65535] }
+
+  - name: bits (00, 02)
+    request: { read: M10, count: 3, units: bit }
+    expect: { values: [1, 0, 1] }
+
+  - name: test (random write, 05)
+    request: { write_random: { D0: 5, D9: 6 } }
+  - request: { read: D9 }
+    expect: { values: [6] }
+
+  - name: a whole request as hex (an unknown subheader is completion code 50)
+    request: { raw: "20 FF 0A 00" }
+    expect: { status: exception, exception: 0x50 }
+
+  - name: the server answers with a completion code on purpose
+    request: { read: D100 }
+    faults: [ { action: exception, exception_code: 0x56, function: batch_read_words } ]
+    expect: { status: exception, exception: 0x56 }
+
+  - name: no answer is a timeout
+    request: { read: D100 }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }

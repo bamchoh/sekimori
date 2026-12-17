@@ -468,6 +468,23 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
       {"format must be 4 (ASCII) or 5 (binary, 4C only)", "format は 4（ASCII）か 5（バイナリ。4C だけ）にしてください"},
       {"format 5 is for the 4C frame only", "形式 5 は 4C フレームだけで使えます"},
       {"text is a request of its own: {0}", "text はそれだけで 1 つの要求です: {0}"},
+      {"this request cannot be sent in a 1E frame", "この要求は 1E フレームでは送れません"},
+      {"{0} cannot be named in a 1E frame", "{0} は 1E フレームでは指定できません"},
+      {"a 1E frame takes 1..256 points, not {0}", "1E フレームの点数は 1〜256 です（{0} ではなく）"},
+      {"a 1E frame has no double words", "1E フレームにはダブルワードがありません"},
+      {"a 1E loopback takes 1..254 bytes", "1E の折り返しテストは 1〜254 バイトです"},
+      {"not a 1E request", "1E フレームの要求ではありません"},
+      {"not a 1E answer", "1E フレームの応答ではありません"},
+      {"completion code 5B, abnormal code {0}", "終了コード 5B、異常コード {0}"},
+      {"remote is a request of its own: {0}", "remote はそれだけで 1 つの要求です: {0}"},
+      {"remote must be run or stop", "remote は run か stop にしてください"},
+      {"raw is a request of its own: {0}", "raw はそれだけで 1 つの要求です: {0}"},
+      {"raw must be hex bytes: the whole request as sent", "raw は 16 進のバイト列にしてください（送る要求の全体）"},
+      {"completion code 50: not a command", "終了コード 50: コマンドではありません"},
+      {"completion code 54: not ASCII hex", "終了コード 54: ASCII の 16 進ではありません"},
+      {"completion code 56: the device is wrong", "終了コード 56: デバイスの指定が違います"},
+      {"completion code 57: the points or the data do not fit", "終了コード 57: 点数かデータが合いません"},
+      {"completion code {0}", "終了コード {0}"},
   };
   return m;
 }

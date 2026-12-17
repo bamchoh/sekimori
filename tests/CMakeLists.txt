@@ -17,6 +17,7 @@ add_executable(sekimori_tests
   test_fa_m3.cpp
   test_omron_hostlink.cpp
   test_mc_serial.cpp
+  test_mc_1e.cpp
 )
 target_link_libraries(sekimori_tests PRIVATE sekimori_core doctest::doctest)
 target_compile_definitions(sekimori_tests PRIVATE SEKIMORI_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")

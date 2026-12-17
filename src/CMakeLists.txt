@@ -31,6 +31,7 @@ add_library(sekimori_core STATIC
   core/fa_m3/protocol.cpp
   core/omron_hostlink/protocol.cpp
   core/mc_serial/protocol.cpp
+  core/mc_1e/protocol.cpp
   core/scenario/config.cpp
   core/scenario/scenario.cpp
   core/scenario/server_host.cpp
