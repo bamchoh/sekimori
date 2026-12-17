@@ -1,6 +1,8 @@
 #pragma once
 // Scenarios: a list of requests, each with the response it should get, read from YAML.
 // Running one gives a verdict (pass / fail) per step and for the whole.
+// The keys below are common to every protocol except `unit` (Modbus's own) and what goes in a
+// step's `request:` (each protocol reads it: protocol::Protocol::parse_request).
 //
 //   name: read and timeout
 //   protocol: modbus-tcp
@@ -26,16 +28,16 @@
 #include <nlohmann/json.hpp>
 
 #include "../log.hpp"
-#include "../modbus/client.hpp"
+#include "../protocol/protocol.hpp"
 #include "config.hpp"
 
 namespace sekimori::scenario {
 
 struct Expect {
-  std::optional<modbus::Status> status;  // default: ok
-  std::optional<std::uint8_t> exc_code;
-  std::optional<std::vector<std::uint16_t>> values;  // words, or bits as 0/1
-  std::optional<Bytes> response;                     // the whole ADU
+  std::optional<protocol::Status> status;  // default: ok
+  std::optional<std::uint32_t> exc_code;
+  std::optional<std::vector<nlohmann::json>> values;  // numbers (bits as 0/1)
+  std::optional<Bytes> response;                      // the whole response as sent on the line
   std::optional<double> max_ms;
   std::optional<double> min_ms;
 };
@@ -45,7 +47,7 @@ struct Step {
   int line = 0;  // where it is in the file
   int wait_ms = 0;
   bool reconnect = false;
-  std::optional<modbus::Request> request;
+  protocol::RequestPtr request;  // null: no request in this step
   std::optional<std::vector<FaultRule>> faults;  // for this step only
   Expect expect;
   int repeat = 1;
@@ -54,9 +56,9 @@ struct Step {
 struct Scenario {
   std::string name;
   std::string description;
-  modbus::Mode mode = modbus::Mode::Tcp;
+  const protocol::Protocol* protocol = &protocol::default_protocol();
+  protocol::OptionsPtr client_options;  // the protocol's own keys (Modbus: unit)
   Endpoint target;
-  std::uint8_t unit = 1;
   int timeout_ms = 1000;
   std::optional<ServerConfig> server;
   std::vector<Step> steps;
@@ -76,7 +78,7 @@ struct StepResult {
   int iteration = 0;  // 1-based, for repeat
   bool passed = false;
   std::vector<std::string> reasons;  // why it failed
-  std::optional<modbus::Result> result;
+  std::optional<protocol::Result> result;
 };
 
 struct RunResult {

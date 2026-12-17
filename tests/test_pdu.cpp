@@ -42,28 +42,28 @@ TEST_CASE("requests are encoded as the specification says") {
 }
 
 TEST_CASE("the server answers from the data store") {
-  DataStore store;
-  store.holding_registers[0x6B] = 0x022B;
-  store.holding_registers[0x6C] = 0x0000;
-  store.holding_registers[0x6D] = 0x0064;
+  protocol::Memory store(memory_areas());
+  store.set(area::holding_registers, 0x6B, 0x022B);
+  store.set(area::holding_registers, 0x6C, 0x0000);
+  store.set(area::holding_registers, 0x6D, 0x0064);
   CHECK(process_request(store, hex("03 00 6B 00 03")) == hex("03 06 02 2B 00 00 00 64"));
 
-  store.coils[0x13] = true;
-  store.coils[0x15] = true;
+  store.set(area::coils, 0x13, 1);
+  store.set(area::coils, 0x15, 1);
   CHECK(process_request(store, hex("01 00 13 00 03")) == hex("01 01 05"));
 
   CHECK(process_request(store, hex("06 00 01 00 03")) == hex("06 00 01 00 03"));
-  CHECK(store.holding_registers[1] == 3);
+  CHECK(store.get(area::holding_registers, 1) == 3);
 
   CHECK(process_request(store, hex("0F 00 00 00 0A 02 CD 01")) == hex("0F 00 00 00 0A"));
-  CHECK(store.coils[0]);
-  CHECK_FALSE(store.coils[1]);
-  CHECK(store.coils[9] == false);
-  CHECK(store.coils[8] == true);
+  CHECK(store.get(area::coils, 0) == 1);
+  CHECK(store.get(area::coils, 1) == 0);
+  CHECK(store.get(area::coils, 9) == 0);
+  CHECK(store.get(area::coils, 8) == 1);
 }
 
 TEST_CASE("the server rejects bad requests with the right exception") {
-  DataStore store;
+  protocol::Memory store(memory_areas());
   CHECK(process_request(store, hex("03 00 00 00 00")) == hex("83 03"));     // quantity 0
   CHECK(process_request(store, hex("03 00 00 00 7E")) == hex("83 03"));     // 126 > 125
   CHECK(process_request(store, hex("03 FF FF 00 02")) == hex("83 02"));     // past the end

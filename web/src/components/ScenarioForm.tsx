@@ -7,10 +7,16 @@ import { DataEditor } from "./DataEditor";
 import { SimulateList } from "./SimulateList";
 import { FaultList } from "./FaultList";
 import type { StepResult } from "../api";
+import { useProtocols, findProtocol } from "../protocols";
 
 export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) => void; results?: StepResult[] }) {
   const { t } = useT();
+  const protocols = useProtocols();
   const s = props.value;
+  const protocol = findProtocol(protocols, s.protocol);
+  const hasUnit = protocol.client_keys.includes("unit");
+  const serverUnit = protocol.server_keys.includes("unit");
+  const ownServerKeys = protocol.server_keys.filter((k) => k !== "unit");
   const set = (patch: Partial<Scenario>) => props.onChange({ ...s, ...patch });
   const steps = s.steps ?? [];
   const builtin = s.target?.type === "builtin";
@@ -46,14 +52,11 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
           <Select
             label={t("form.protocol")}
             value={s.protocol}
-            options={[
-              { value: "modbus-tcp", label: "Modbus TCP" },
-              { value: "modbus-rtu", label: "Modbus RTU" },
-            ]}
-            fallback="modbus-tcp"
+            options={protocols.map((p) => ({ value: p.name, label: p.title }))}
+            fallback={protocols[0]?.name}
             onChange={(v) => set({ protocol: v })}
           />
-          <NumInput small label={t("form.unit")} value={s.unit} placeholder="1" onChange={(v) => set({ unit: v })} />
+          {hasUnit && <NumInput small label={t("form.unit")} value={s.unit} placeholder="1" onChange={(v) => set({ unit: v })} />}
           <NumInput label={t("form.timeout")} value={s.timeout_ms} placeholder="1000" onChange={(v) => set({ timeout_ms: v })} />
         </div>
       </section>
@@ -92,17 +95,20 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
                   </span>
                 </label>
               )}
-              <NumInput small label={t("form.unit")} value={server.unit} placeholder={t("form.anyUnit")} onChange={(v) => setServer({ unit: v })} />
+              {serverUnit && (
+                <NumInput small label={t("form.unit")} value={server.unit as string | number | undefined} placeholder={t("form.anyUnit")} onChange={(v) => setServer({ unit: v })} />
+              )}
             </div>
+            {ownServerKeys.length > 0 && <p className="note">{t("form.protocolKeys", ownServerKeys.join(", "))}</p>}
             {!builtin && server.listen !== undefined && (
               <EndpointEditor allowBuiltin={false} value={server.listen} onChange={(e) => setServer({ listen: e })} />
             )}
             <h4>{t("form.data")}</h4>
-            <DataEditor data={server.data} onChange={(d) => setServer({ data: d })} />
+            <DataEditor data={server.data} protocol={protocol} onChange={(d) => setServer({ data: d })} />
             <h4>{t("sim.title")}</h4>
-            <SimulateList rules={server.simulate} onChange={(r) => setServer({ simulate: r })} />
+            <SimulateList rules={server.simulate} protocol={protocol} onChange={(r) => setServer({ simulate: r })} />
             <h4>{t("form.baseFaults")}</h4>
-            <FaultList faults={server.faults} onChange={(f) => setServer({ faults: f })} />
+            <FaultList faults={server.faults} protocol={protocol} onChange={(f) => setServer({ faults: f })} />
           </>
         )}
       </section>
@@ -115,6 +121,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
           <StepEditorItem
             key={i}
             step={step}
+            protocol={protocol}
             index={i}
             count={steps.length}
             hasServer={hasServer}

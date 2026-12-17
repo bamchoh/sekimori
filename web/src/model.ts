@@ -59,8 +59,8 @@ export interface Step {
   repeat?: Scalar;
 }
 
-export type Area = "coils" | "discrete_inputs" | "holding_registers" | "input_registers";
-export const AREAS: Area[] = ["holding_registers", "input_registers", "coils", "discrete_inputs"];
+// An area of the server's values: a Modbus area, or a tag the server file declares.
+export type Area = string;
 
 export interface SimRule {
   action: string;
@@ -81,13 +81,15 @@ export interface ServerConfig {
   protocol?: string;
   listen?: Endpoint;
   unit?: Scalar;
-  data?: Partial<Record<Area, Record<string, Scalar | Scalar[]>>>;
+  data?: Record<Area, Record<string, Scalar | Scalar[]> | Scalar | Scalar[]>;
+  [key: string]: unknown; // the protocol's own keys (Modbus: unit; tag protocols: tags)
   faults?: Fault[];
   simulate?: SimRule[];
   persist?: string;
 }
 
 export interface Scenario {
+  [key: string]: unknown; // the protocol's own keys
   name?: string;
   description?: string;
   protocol?: string;
@@ -98,33 +100,7 @@ export interface Scenario {
   steps?: Step[];
 }
 
-export const FUNCTIONS = [
-  "read_holding_registers",
-  "read_input_registers",
-  "read_coils",
-  "read_discrete_inputs",
-  "write_single_register",
-  "write_multiple_registers",
-  "write_single_coil",
-  "write_multiple_coils",
-] as const;
-
-export const FAULT_ACTIONS = [
-  "delay",
-  "no_response",
-  "exception",
-  "corrupt",
-  "truncate",
-  "bad_checksum",
-  "wrong_transaction_id",
-  "wrong_unit",
-  "wrong_function",
-  "garbage",
-  "duplicate",
-  "split",
-  "disconnect",
-  "close_after_reply",
-] as const;
+// The choices of functions, fault actions and areas come from the protocol (protocols.ts).
 
 // The parameters each action uses, besides the common ones.
 export const FAULT_PARAMS: Record<string, (keyof Fault)[]> = {

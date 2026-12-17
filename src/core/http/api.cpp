@@ -34,9 +34,9 @@ fs::path from_utf8(const std::string& s) {
   return fs::path(std::u8string(s.begin(), s.end()));
 }
 
-json fault_json(const FaultRule& r) {
+json fault_json(const FaultRule& r, const protocol::Protocol& proto) {
   json j{{"action", fault_action_name(r.action)}};
-  if (r.function) j["function"] = *r.function;
+  if (r.function) j["function"] = proto.function_name(*r.function);
   if (r.unit) j["unit"] = *r.unit;
   if (r.skip) j["skip"] = r.skip;
   if (r.count >= 0) j["count"] = r.count;
@@ -106,6 +106,11 @@ Response Api::route(const Request& req) {
                           {"server", server_.running()},
                           {"lang", i18n::code(i18n::current())}});
   }
+  if (p == "/api/protocols" && req.method == "GET") {
+    json list = json::array();
+    for (const auto* proto : protocol::protocols()) list.push_back(proto->describe());
+    return json_response(list);
+  }
   if (p == "/api/files" && req.method == "GET") return files_list();
   if (p.rfind("/api/files/", 0) == 0) {
     std::string rel = p.substr(std::string("/api/files/").size());
@@ -149,7 +154,7 @@ Response Api::route(const Request& req) {
   if (p == "/api/server/faults" && req.method == "PUT") {
     if (!server_.running()) return error(409, tr("the server is not running"));
     try {
-      server_.set_faults(scenario::parse_faults_text(req.body));
+      server_.set_faults(scenario::parse_faults_text(req.body, *server_.config().protocol));
       return server_state();
     } catch (const scenario::ConfigError& e) {
       return error(400, e.what());
@@ -168,33 +173,30 @@ Response Api::route(const Request& req) {
       } catch (const std::exception&) {
         return error(400, tr("{0} must be a number", "address, count"));
       }
-      if (address < 0 || address > 65535 || count < 1 || count > 2000) {
-        return error(400, tr("address must be 0..65535 and count 1..2000"));
+      if (address < 0 || address > 4294967295LL || count < 1 || count > 2000) {
+        return error(400, tr("address must be 0 or more and count 1..2000"));
       }
-      std::string area = get("area", "holding_registers");
-      std::vector<std::uint16_t> values;
-      std::string err = server_.read_memory(area, static_cast<std::uint16_t>(address), static_cast<std::uint32_t>(count), values);
+      auto areas = server_.areas();
+      std::string area = get("area", areas.empty() ? "" : areas.front().name);
+      std::vector<json> values;
+      std::string err = server_.read_memory(area, static_cast<std::uint32_t>(address), static_cast<std::uint32_t>(count), values);
       if (!err.empty()) return error(server_.running() ? 400 : 409, err);
       return json_response({{"area", area}, {"address", address}, {"values", values}});
     }
     if (req.method == "PUT") {
       std::string area;
       long long address = 0;
-      std::vector<std::uint16_t> values;
+      std::vector<json> values;
       try {
         json j = json::parse(req.body);
         area = j.at("area").get<std::string>();
         address = j.at("address").get<long long>();
-        for (const auto& v : j.at("values")) {
-          long long x = v.is_boolean() ? (v.get<bool>() ? 1 : 0) : v.get<long long>();
-          if (x < -32768 || x > 65535) return error(400, tr("{0} must be {1}..{2}", "value", -32768, 65535));
-          values.push_back(static_cast<std::uint16_t>(x));
-        }
+        for (const auto& v : j.at("values")) values.push_back(v);
       } catch (const std::exception&) {
         return error(400, tr("the body must be JSON: {\"area\": ..., \"address\": ..., \"values\": [...]}"));
       }
-      if (address < 0 || address > 65535) return error(400, tr("{0} must be {1}..{2}", "address", 0, 65535));
-      std::string err = server_.write_memory(area, static_cast<std::uint16_t>(address), values);
+      if (address < 0 || address > 4294967295LL) return error(400, tr("{0} must be {1}..{2}", "address", 0, 4294967295LL));
+      std::string err = server_.write_memory(area, static_cast<std::uint32_t>(address), values);
       if (!err.empty()) return error(server_.running() ? 400 : 409, err);
       return json_response({{"written", values.size()}});
     }
@@ -325,15 +327,21 @@ Response Api::file_delete(const std::string& rel) {
 Response Api::server_state() {
   if (!server_.running()) return json_response({{"running", false}});
   json faults = json::array();
-  for (const auto& f : server_.faults()) faults.push_back(fault_json(f));
   const auto cfg = server_.config();
+  for (const auto& f : server_.faults()) faults.push_back(fault_json(f, *cfg.protocol));
+  json areas = json::array();
+  for (const auto& a : server_.areas()) {
+    areas.push_back({{"name", a.name}, {"type", protocol::value_type_name(a.type)}, {"size", a.size}});
+  }
   json j{{"running", true},
-         {"protocol", modbus::mode_name(cfg.mode)},
+         {"protocol", cfg.protocol->name()},
+         {"title", cfg.protocol->title()},
+         {"address_style", cfg.protocol->address_style() == protocol::AddressStyle::Tags ? "tags" : "registers"},
          {"listen", server_.listen_text()},
          {"faults", faults},
+         {"areas", areas},
          {"simulate", cfg.simulate.size()},
          {"persist", cfg.persist}};
-  if (cfg.unit) j["unit"] = *cfg.unit;
   return json_response(j);
 }
 

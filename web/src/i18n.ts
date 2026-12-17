@@ -136,6 +136,10 @@ const ja = {
   "form.anyUnit": "どれでも",
   "form.data": "初期値",
   "form.area": "エリア",
+  "form.tag": "タグ",
+  "form.protocolKeys": "このプロトコルの設定（{0}）は YAML で書いてください。",
+  "form.requestYaml": "要求（YAML）",
+  "form.requestYamlMap": "要求は「キー: 値」の組で書いてください",
   "form.address": "アドレス",
   "form.values": "値（カンマ区切り）",
   "form.addData": "初期値を足す",
@@ -331,6 +335,10 @@ const en: Record<Key, string> = {
   "form.anyUnit": "Any",
   "form.data": "Initial values",
   "form.area": "Area",
+  "form.tag": "Tag",
+  "form.protocolKeys": "Write this protocol's settings ({0}) in the YAML.",
+  "form.requestYaml": "Request (YAML)",
+  "form.requestYamlMap": "The request must be a map (key: value)",
   "form.address": "Address",
   "form.values": "Values (comma separated)",
   "form.addData": "Add initial values",
@@ -397,6 +405,11 @@ const dictionaries: Record<Lang, Record<Key, string>> = { ja, en };
 export function translate(lang: Lang, key: Key, ...args: (string | number)[]): string {
   const text = dictionaries[lang][key] ?? key;
   return text.replace(/\{(\d+)\}/g, (_, n: string) => String(args[Number(n)] ?? ""));
+}
+
+// Whether a key has words (a fault action of a new protocol may not have any yet).
+export function hasKey(key: string): key is Key {
+  return key in ja;
 }
 
 export function initialLang(): Lang {

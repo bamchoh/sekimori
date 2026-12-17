@@ -2,9 +2,12 @@
 // Fault injection: rules that make a server misbehave on purpose, so a client's
 // handling of timeouts and errors can be tested.
 //
-// A rule matches requests (by function code and unit id), and for the matches it
-// selects (skip / count / probability) it changes the response.
+// A rule matches requests (by function and unit, whatever the protocol calls them), and for the
+// matches it selects (skip / count / probability) it changes the response.
 // Only the first rule that selects a request applies.
+//
+// Byte-level actions work the same for every protocol (protocol::send_faulted). The others change
+// the content and are done by each protocol that supports them (Protocol::supports).
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -19,13 +22,13 @@ namespace sekimori {
 enum class FaultAction {
   Delay,               // answer normally, after delay_ms
   NoResponse,          // do not answer
-  Exception,           // answer with exc_code (YAML: exception_code) instead
+  Exception,           // protocol: answer with error code exc_code (YAML: exception_code) instead
   Corrupt,             // XOR one byte of the response with xor_mask
   Truncate,            // send only the first `length` bytes
-  BadChecksum,         // RTU: wrong CRC. TCP: wrong MBAP length
-  WrongTransactionId,  // TCP: transaction id + 1
-  WrongUnit,           // unit id + 1
-  WrongFunction,       // a different function code in the response
+  BadChecksum,         // protocol: a wrong checksum or length field (Modbus RTU: CRC, TCP: MBAP length)
+  WrongTransactionId,  // protocol: the id that pairs a response with its request + 1
+  WrongUnit,           // protocol: unit / station + 1
+  WrongFunction,       // protocol: a different function / service in the response
   Garbage,             // send `data` instead of the response
   Duplicate,           // send the response twice
   Split,               // send the first split_at bytes, wait split_delay_ms, send the rest
@@ -35,12 +38,15 @@ enum class FaultAction {
 
 std::optional<FaultAction> parse_fault_action(const std::string& text);
 const char* fault_action_name(FaultAction action);
+const std::vector<FaultAction>& all_fault_actions();
+// Done by protocol::send_faulted for every protocol.
+bool is_common_fault_action(FaultAction action);
 
 struct FaultRule {
   FaultAction action = FaultAction::Delay;
   // Which requests (unset = any).
-  std::optional<std::uint8_t> function;
-  std::optional<std::uint8_t> unit;
+  std::optional<std::uint32_t> function;
+  std::optional<std::uint32_t> unit;
   // Which of the matching requests: skip the first `skip`, then apply to `count` (-1 = all),
   // each with `probability`.
   int skip = 0;
@@ -48,7 +54,7 @@ struct FaultRule {
   double probability = 1.0;
   // Parameters.
   int delay_ms = 0;  // for every action: wait this long before acting
-  std::uint8_t exc_code = 0x04;
+  std::uint32_t exc_code = 0x04;
   int offset = -1;   // Corrupt: byte index, negative counts from the end
   std::uint8_t xor_mask = 0xFF;
   int length = -1;   // Truncate: bytes to keep (-1 = all but the last)
@@ -65,7 +71,7 @@ class FaultInjector {
   void seed(std::uint32_t s);
 
   // The rule to apply to a request, if any. Counts the match.
-  std::optional<FaultRule> select(std::uint8_t function, std::uint8_t unit);
+  std::optional<FaultRule> select(std::uint32_t function, std::optional<std::uint32_t> unit = std::nullopt);
 
  private:
   struct State {

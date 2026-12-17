@@ -31,6 +31,28 @@ std::optional<FaultAction> parse_fault_action(const std::string& text) {
   return std::nullopt;
 }
 
+const std::vector<FaultAction>& all_fault_actions() {
+  static const std::vector<FaultAction> all = [] {
+    std::vector<FaultAction> v;
+    for (const auto& [a, name] : kActions) v.push_back(a);
+    return v;
+  }();
+  return all;
+}
+
+bool is_common_fault_action(FaultAction a) {
+  switch (a) {
+    case FaultAction::Exception:
+    case FaultAction::BadChecksum:
+    case FaultAction::WrongTransactionId:
+    case FaultAction::WrongUnit:
+    case FaultAction::WrongFunction:
+      return false;
+    default:
+      return true;
+  }
+}
+
 const char* fault_action_name(FaultAction action) {
   for (const auto& [a, name] : kActions) {
     if (a == action) return name;
@@ -56,7 +78,7 @@ void FaultInjector::seed(std::uint32_t s) {
   rng_.seed(s);
 }
 
-std::optional<FaultRule> FaultInjector::select(std::uint8_t function, std::uint8_t unit) {
+std::optional<FaultRule> FaultInjector::select(std::uint32_t function, std::optional<std::uint32_t> unit) {
   std::lock_guard lock(mutex_);
   for (auto& s : rules_) {
     if (s.rule.function && *s.rule.function != function) continue;

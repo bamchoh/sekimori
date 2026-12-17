@@ -1,10 +1,21 @@
 // Editing the rules that change the built-in server's values by themselves.
-import { AREAS, SIM_ACTIONS, type SimRule } from "../model";
+import { SIM_ACTIONS, type SimRule } from "../model";
 import { useT, type Key } from "../i18n";
+import { isBitType, type ProtocolInfo } from "../protocols";
+import { AreaInput } from "./DataEditor";
 import { IconButton, ListInput, NumInput, Select } from "./Fields";
 
-export function SimulateList({ rules, onChange }: { rules: SimRule[] | undefined; onChange: (r: SimRule[] | undefined) => void }) {
+export function SimulateList({
+  rules,
+  protocol,
+  onChange,
+}: {
+  rules: SimRule[] | undefined;
+  protocol: ProtocolInfo;
+  onChange: (r: SimRule[] | undefined) => void;
+}) {
   const { t } = useT();
+  const firstArea = protocol.areas.find((a) => a.name === "holding_registers")?.name ?? protocol.areas[0]?.name;
   const list = rules ?? [];
   const set = (i: number, r: SimRule) => onChange(list.map((x, k) => (k === i ? r : x)));
   const remove = (i: number) => {
@@ -23,13 +34,7 @@ export function SimulateList({ rules, onChange }: { rules: SimRule[] | undefined
               options={SIM_ACTIONS.map((a) => ({ value: a, label: `${a} — ${t(`sim.${a}` as Key)}` }))}
               onChange={(a) => set(i, { ...r, action: a ?? "increment", values: a === "sequence" ? (r.values ?? [0, 1]) : undefined })}
             />
-            <Select
-              label={t("form.area")}
-              value={r.area}
-              options={AREAS.map((a) => ({ value: a, label: a }))}
-              fallback="holding_registers"
-              onChange={(v) => set(i, { ...r, area: v })}
-            />
+            <AreaInput protocol={protocol} value={r.area} fallback="holding_registers" onChange={(v) => set(i, { ...r, area: v })} />
             <NumInput small label={t("form.address")} value={r.address} onChange={(v) => set(i, { ...r, address: v })} />
             <NumInput small label={t("sim.count")} value={r.count} placeholder="1" onChange={(v) => set(i, { ...r, count: v })} />
             <NumInput label={t("sim.every")} value={r.every_ms} placeholder="1000" onChange={(v) => set(i, { ...r, every_ms: v })} />
@@ -37,7 +42,7 @@ export function SimulateList({ rules, onChange }: { rules: SimRule[] | undefined
             {r.action !== "sequence" && (
               <>
                 <NumInput small label={t("sim.min")} value={r.min} placeholder="0" onChange={(v) => set(i, { ...r, min: v })} />
-                <NumInput small label={t("sim.max")} value={r.max} placeholder={r.area === "coils" || r.area === "discrete_inputs" ? "1" : "65535"} onChange={(v) => set(i, { ...r, max: v })} />
+                <NumInput small label={t("sim.max")} value={r.max} placeholder={maxPlaceholder(protocol, r.area ?? "holding_registers")} onChange={(v) => set(i, { ...r, max: v })} />
               </>
             )}
             {counting && (
@@ -53,9 +58,31 @@ export function SimulateList({ rules, onChange }: { rules: SimRule[] | undefined
           </div>
         );
       })}
-      <button type="button" className="add" onClick={() => onChange([...list, { action: "increment", address: 0, every_ms: 1000 }])}>
+      <button
+        type="button"
+        className="add"
+        onClick={() => onChange([...list, { action: "increment", area: firstArea === "holding_registers" ? undefined : firstArea, address: 0, every_ms: 1000 }])}
+      >
         + {t("sim.add")}
       </button>
     </div>
   );
+}
+
+// The default max the program uses (see simulate.hpp), for the placeholder.
+function maxPlaceholder(protocol: ProtocolInfo, area: string): string {
+  const type = protocol.areas.find((a) => a.name === area)?.type;
+  if (type === undefined) return "";
+  if (isBitType(type)) return "1";
+  const max: Record<string, string> = {
+    SINT: "127",
+    INT: "32767",
+    DINT: "2147483647",
+    USINT: "255",
+    UINT: "65535",
+    UDINT: "4294967295",
+    REAL: "100",
+    LREAL: "100",
+  };
+  return max[type] ?? "";
 }

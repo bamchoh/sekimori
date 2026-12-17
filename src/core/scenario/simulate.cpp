@@ -1,11 +1,35 @@
 #include "simulate.hpp"
 
+#include <cmath>
+
+#include "../i18n.hpp"
+
 namespace sekimori::scenario {
+
+using protocol::ValueType;
 
 namespace {
 constexpr const char* kNames[] = {"increment", "decrement", "toggle", "random", "sequence"};
 
-bool is_bits(const std::string& area) { return area == "coils" || area == "discrete_inputs"; }
+// The range of an integer type: [lo, hi]. For an unsigned type read as signed, the signed range.
+void type_range(ValueType t, bool signed_view, double& lo, double& hi) {
+  int bits = protocol::value_bits(t);
+  if (protocol::is_real(t)) {
+    hi = t == ValueType::Real ? 3.4028234e38 : 1.7976931348623157e308;
+    lo = -hi;
+  } else if (bits == 1) {
+    lo = 0;
+    hi = 1;
+  } else if (protocol::is_signed(t) || signed_view) {
+    hi = std::ldexp(1.0, bits - 1) - 1;
+    lo = -hi - 1;
+  } else {
+    lo = 0;
+    hi = std::ldexp(1.0, bits) - 1;
+  }
+}
+
+bool whole(double v) { return std::floor(v) == v; }
 }  // namespace
 
 std::optional<SimAction> parse_sim_action(const std::string& text) {
@@ -17,25 +41,52 @@ std::optional<SimAction> parse_sim_action(const std::string& text) {
 
 const char* sim_action_name(SimAction action) { return kNames[static_cast<int>(action)]; }
 
-long long sim_min(const SimRule& r) { return r.min.value_or(0); }
-long long sim_max(const SimRule& r) { return r.max.value_or(is_bits(r.area) ? 1 : 65535); }
+double sim_min(const SimRule& r, ValueType t) {
+  (void)t;
+  return r.min.value_or(0);
+}
 
-void apply_sim_rule(modbus::DataStore& store, const SimRule& r, std::uint64_t index, std::mt19937& rng) {
-  const long long lo = sim_min(r), hi = sim_max(r);
-  const bool bits = is_bits(r.area);
-  std::vector<bool>* bit_area = r.area == "coils" ? &store.coils : r.area == "discrete_inputs" ? &store.discrete_inputs : nullptr;
-  std::vector<std::uint16_t>* word_area = r.area == "holding_registers" ? &store.holding_registers
-                                         : r.area == "input_registers"  ? &store.input_registers
-                                                                        : nullptr;
-  if (!bit_area && !word_area) return;
-  std::lock_guard lock(store.mutex());
+double sim_max(const SimRule& r, ValueType t) {
+  if (r.max) return *r.max;
+  if (protocol::is_real(t)) return 100;
+  double lo, hi;
+  type_range(t, sim_min(r, t) < 0, lo, hi);
+  return hi;
+}
+
+std::string check_sim_rule(const SimRule& r, const protocol::AreaInfo& a) {
+  if (static_cast<std::uint64_t>(r.address) + r.count > a.size) {
+    return tr("simulate: {0} has {1} values; {2}..{3} is past its end", a.name, a.size, r.address, r.address + r.count - 1);
+  }
+  const ValueType t = a.type;
+  const double lo = sim_min(r, t), hi = sim_max(r, t);
+  if (lo > hi) return tr("simulate: min must not be more than max");
+  double tlo, thi;
+  type_range(t, lo < 0, tlo, thi);
+  if (lo < tlo || hi > thi) {
+    return tr("simulate: {0} is {1}; min and max must be {2}..{3}", a.name, protocol::value_type_name(t), tlo, thi);
+  }
+  if (!protocol::is_real(t)) {
+    bool ok = whole(lo) && whole(hi) && whole(r.step);
+    for (double v : r.values) ok = ok && whole(v);
+    if (!ok) return tr("simulate: {0} is {1}; min, max, step and values must be whole numbers", a.name, protocol::value_type_name(t));
+  }
+  for (double v : r.values) {
+    if (v < tlo || v > thi) return tr("simulate: {0} does not fit {1}", v, protocol::value_type_name(t));
+  }
+  return "";
+}
+
+void apply_sim_rule(protocol::Memory& mem, std::size_t area, const SimRule& r, std::uint64_t index, std::mt19937& rng) {
+  const auto& info = mem.areas()[area];
+  const ValueType t = info.type;
+  const double lo = sim_min(r, t), hi = sim_max(r, t);
+  const bool real = protocol::is_real(t);
+  const bool signed_view = lo < 0;
   for (std::uint32_t k = 0; k < r.count; ++k) {
     std::size_t a = static_cast<std::size_t>(r.address) + k;
-    if (a > 65535) break;
-    long long v;
-    if (bits) v = (*bit_area)[a] ? 1 : 0;
-    else v = lo < 0 ? static_cast<std::int16_t>((*word_area)[a]) : (*word_area)[a];
-
+    if (a >= info.size) break;
+    double v = real ? mem.get_real(area, a) : static_cast<double>(mem.get(area, a, signed_view));
     switch (r.action) {
       case SimAction::Increment:
         v += r.step;
@@ -49,26 +100,34 @@ void apply_sim_rule(modbus::DataStore& store, const SimRule& r, std::uint64_t in
         v = v == hi ? lo : hi;
         break;
       case SimAction::Random:
-        v = std::uniform_int_distribution<long long>(lo, hi)(rng);
+        if (real) {
+          v = std::uniform_real_distribution<double>(lo, hi)(rng);
+        } else {
+          v = static_cast<double>(std::uniform_int_distribution<long long>(static_cast<long long>(lo), static_cast<long long>(hi))(rng));
+        }
         break;
       case SimAction::Sequence:
         if (r.values.empty()) continue;
         v = r.values[index % r.values.size()];
         break;
     }
-    if (bits) (*bit_area)[a] = v != 0;
-    else (*word_area)[a] = static_cast<std::uint16_t>(v);
+    if (real) mem.set_real(area, a, v);
+    else mem.set(area, a, static_cast<std::int64_t>(v));
   }
 }
 
-Simulator::Simulator(asio::io_context& io, std::shared_ptr<modbus::DataStore> store, std::vector<SimRule> rules)
-    : io_(io), store_(std::move(store)) {
-  for (auto& r : rules) rules_.push_back(Running{std::move(r), std::make_unique<asio::steady_timer>(io), {}, 0});
+Simulator::Simulator(asio::io_context& io, std::shared_ptr<protocol::Memory> memory, std::vector<SimRule> rules)
+    : io_(io), store_(std::move(memory)) {
+  for (auto& r : rules) {
+    int area = store_->find(r.area);
+    if (area < 0) continue;
+    rules_.push_back(Running{std::move(r), static_cast<std::size_t>(area), std::make_unique<asio::steady_timer>(io), {}, 0});
+  }
 }
 
-std::shared_ptr<Simulator> Simulator::create(asio::io_context& io, std::shared_ptr<modbus::DataStore> store,
+std::shared_ptr<Simulator> Simulator::create(asio::io_context& io, std::shared_ptr<protocol::Memory> memory,
                                              std::vector<SimRule> rules) {
-  return std::shared_ptr<Simulator>(new Simulator(io, std::move(store), std::move(rules)));
+  return std::shared_ptr<Simulator>(new Simulator(io, std::move(memory), std::move(rules)));
 }
 
 void Simulator::start() {
@@ -90,7 +149,10 @@ void Simulator::schedule(std::size_t i) {
   r.timer->async_wait([self = shared_from_this(), i](const std::error_code& ec) {
     if (ec || self->stopped_) return;
     auto& run = self->rules_[i];
-    apply_sim_rule(*self->store_, run.rule, run.ticks++, self->rng_);
+    {
+      std::lock_guard lock(self->store_->mutex());
+      apply_sim_rule(*self->store_, run.area, run.rule, run.ticks++, self->rng_);
+    }
     // Keep the pace: the next tick is counted from the planned time, not from now,
     // but never schedule in the past after a stall.
     auto now = std::chrono::steady_clock::now();

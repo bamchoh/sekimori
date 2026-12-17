@@ -1,5 +1,6 @@
 // Calls to the sekimori HTTP API (see src/core/http/api.hpp).
 import type { Lang } from "./i18n";
+import type { AreaInfo, ProtocolInfo } from "./protocols";
 
 let currentLang: Lang = "ja";
 export function setApiLang(lang: Lang) {
@@ -71,8 +72,10 @@ export interface RunResult {
 export interface ServerState {
   running: boolean;
   protocol?: string;
+  title?: string;
+  address_style?: "registers" | "tags";
+  areas?: AreaInfo[];
   listen?: string;
-  unit?: number;
   faults?: Record<string, unknown>[];
   simulate?: number;
   persist?: string;
@@ -85,6 +88,7 @@ export interface Memory {
 
 export const api = {
   status: () => call<Status>("GET", "/api/status"),
+  protocols: () => call<ProtocolInfo[]>("GET", "/api/protocols"),
   files: () => call<{ files: FileInfo[] }>("GET", "/api/files"),
   read: (path: string) => call<string>("GET", "/api/files/" + encodePath(path)),
   save: (path: string, text: string) => call<{ saved: string }>("PUT", "/api/files/" + encodePath(path), text),
@@ -98,7 +102,7 @@ export const api = {
   stopServer: () => call<ServerState>("DELETE", "/api/server"),
   setFaults: (yaml: string) => call<ServerState>("PUT", "/api/server/faults", yaml),
   memory: (area: string, address: number, count: number) =>
-    call<Memory>("GET", `/api/server/memory?area=${area}&address=${address}&count=${count}`),
+    call<Memory>("GET", `/api/server/memory?area=${encodeURIComponent(area)}&address=${address}&count=${count}`),
   writeMemory: (area: string, address: number, values: number[]) =>
     call<{ written: number }>("PUT", "/api/server/memory", JSON.stringify({ area, address, values })),
   log: (since: number) => call<{ last: number; entries: LogEntry[] }>("GET", "/api/log?since=" + since),

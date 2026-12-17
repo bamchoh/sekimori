@@ -8,6 +8,7 @@ import { ScenarioForm } from "./components/ScenarioForm";
 import { ResultView, type RunView } from "./components/ResultView";
 import { LogView } from "./components/LogView";
 import { ServerPanel } from "./components/ServerPanel";
+import { KNOWN_PROTOCOLS, ProtocolsContext, type ProtocolInfo } from "./protocols";
 import { ServerFileForm } from "./components/ServerFileForm";
 
 const LOG_LIMIT = 3000;
@@ -41,6 +42,7 @@ export default function App() {
   const [run, setRun] = useState<RunView | null>(null);
   const runId = useRef<number | null>(null);
   const [server, setServer] = useState<ServerState | null>(null);
+  const [protocols, setProtocols] = useState<ProtocolInfo[]>(KNOWN_PROTOCOLS);
   const [log, setLog] = useState<LogEntry[]>([]);
   const lastSeq = useRef(0);
 
@@ -86,6 +88,10 @@ export default function App() {
     loadFiles();
     api.server().then(setServer).catch(() => {});
     api.log(0).then((r) => addLog(r.entries)).catch(() => {});
+    api
+      .protocols()
+      .then((list) => list.length && setProtocols(list))
+      .catch(() => {});
   }, [loadFiles, addLog]);
 
   // Live events. When the socket is down, poll instead.
@@ -297,6 +303,7 @@ export default function App() {
 
   return (
     <LangContext.Provider value={ctx}>
+      <ProtocolsContext.Provider value={protocols}>
       <div className="app">
         <header>
           <h1>
@@ -441,6 +448,7 @@ export default function App() {
           />
         </section>
       </div>
+      </ProtocolsContext.Provider>
     </LangContext.Provider>
   );
 }

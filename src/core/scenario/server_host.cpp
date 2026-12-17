@@ -1,6 +1,5 @@
 #include "server_host.hpp"
 
-#include <algorithm>
 #include <fstream>
 #include <sstream>
 
@@ -8,33 +7,87 @@
 
 namespace sekimori::scenario {
 
-void apply_initial_data(modbus::DataStore& store, const std::vector<InitialData>& data) {
-  std::lock_guard lock(store.mutex());
-  for (const auto& d : data) {
-    for (std::size_t i = 0; i < d.values.size(); ++i) {
-      std::size_t a = d.address + i;
-      if (d.area == "coils") store.coils[a] = d.values[i] != 0;
-      else if (d.area == "discrete_inputs") store.discrete_inputs[a] = d.values[i] != 0;
-      else if (d.area == "holding_registers") store.holding_registers[a] = d.values[i];
-      else store.input_registers[a] = d.values[i];
-    }
+// ---------------------------------------------------------------- ServerInstance
+
+ServerInstance::ServerInstance(asio::io_context& io, const ServerConfig& config, std::shared_ptr<protocol::Memory> memory,
+                               LogSink log)
+    : io_(io), config_(config), memory_(std::move(memory)), faults_(std::make_shared<FaultInjector>()) {
+  faults_->set_rules(config.faults);
+  options_ = config.options ? config.options : config.protocol->parse_server_options(YAML::Node());
+  protocol::ServerSettings s;
+  s.options = options_;
+  s.memory = memory_;
+  s.faults = faults_;
+  server_ = config.protocol->create_server(io, s);
+  server_->set_log(std::move(log));
+}
+
+ServerInstance::~ServerInstance() = default;
+
+std::string ServerInstance::listen_on(const std::string& type, const std::string& host, std::uint16_t port,
+                                      const std::string& role) {
+  auto srv = server_;
+  auto attach = [srv, role](transport::ChannelPtr ch) { srv->attach(ch, role); };
+  if (type == "tcp") {
+    auto l = std::make_unique<transport::TcpListener>(io_);
+    std::string error = l->listen(host, port, attach);
+    if (!error.empty()) return error;
+    listening_.push_back("tcp " + host + ":" + std::to_string(l->port()));
+    tcp_.push_back(std::move(l));
+    return "";
   }
+  if (type == "udp") {
+    auto l = std::make_unique<transport::UdpServer>(io_);
+    std::string error = l->listen(host, port, attach);
+    if (!error.empty()) return error;
+    listening_.push_back("udp " + host + ":" + std::to_string(l->port()));
+    udp_.push_back(std::move(l));
+    return "";
+  }
+  return tr("the server cannot listen on \"{0}\" (tcp, udp or serial)", type);
 }
 
-namespace {
-
-std::vector<bool>* bit_area(modbus::DataStore& s, const std::string& area) {
-  if (area == "coils") return &s.coils;
-  if (area == "discrete_inputs") return &s.discrete_inputs;
-  return nullptr;
+std::string ServerInstance::listen() {
+  const Endpoint& ep = config_.listen;
+  std::string error;
+  if (ep.type == "serial") {
+    auto ch = transport::serial_open(io_, ep.serial, error);
+    if (!ch) return tr("built-in server: {0}", error);
+    server_->attach(ch, "main");
+    listening_.push_back("serial " + ep.serial.port);
+  } else {
+    error = listen_on(ep.type, ep.host, ep.port, "main");
+    if (!error.empty()) return error;
+  }
+  for (const auto& extra : config_.protocol->extra_listeners(*options_)) {
+    error = listen_on(extra.type, ep.type == "serial" ? "0.0.0.0" : ep.host, extra.port, extra.role);
+    if (!error.empty()) return error;
+  }
+  return "";
 }
-std::vector<std::uint16_t>* word_area(modbus::DataStore& s, const std::string& area) {
-  if (area == "holding_registers") return &s.holding_registers;
-  if (area == "input_registers") return &s.input_registers;
-  return nullptr;
+
+void ServerInstance::start_simulate() {
+  if (config_.simulate.empty()) return;
+  simulator_ = Simulator::create(io_, memory_, config_.simulate);
+  simulator_->start();
 }
 
-}  // namespace
+void ServerInstance::attach(transport::ChannelPtr channel, const std::string& role) { server_->attach(std::move(channel), role); }
+
+void ServerInstance::stop() {
+  for (auto& l : tcp_) l->stop();
+  for (auto& l : udp_) l->stop();
+  if (simulator_) simulator_->stop();
+  server_->stop();
+}
+
+std::string ServerInstance::listen_text() const {
+  std::string out;
+  for (const auto& l : listening_) out += (out.empty() ? "" : ", ") + l;
+  return out;
+}
+
+// ---------------------------------------------------------------- ServerHost
 
 bool ServerHost::running() const {
   std::lock_guard lock(mutex_);
@@ -43,17 +96,16 @@ bool ServerHost::running() const {
 
 ServerConfig ServerHost::config() const {
   std::lock_guard lock(mutex_);
-  return config_;
+  return instance_ ? instance_->config() : ServerConfig{};
 }
 
 std::string ServerHost::start(const ServerConfig& config, const std::filesystem::path& base_dir) {
   std::lock_guard lock(mutex_);
   stop_locked();
-  config_ = config;
-  io_ = std::make_unique<asio::io_context>();
-  auto store = std::make_shared<modbus::DataStore>();
-  apply_initial_data(*store, config.data);
+  auto memory = std::make_shared<protocol::Memory>(config.areas());
+  if (std::string err = apply_data(*memory, config.data); !err.empty()) return err;
   persist_path_.clear();
+  persist_name_ = config.persist;
   saved_.clear();
   std::string restored;
   if (!config.persist.empty()) {
@@ -67,13 +119,10 @@ std::string ServerHost::start(const ServerConfig& config, const std::filesystem:
         auto data = parse_data_text(ss.str());
         // The kept values replace the initial ones entirely (a client may have written zeros).
         {
-          std::lock_guard l(store->mutex());
-          std::fill(store->coils.begin(), store->coils.end(), false);
-          std::fill(store->discrete_inputs.begin(), store->discrete_inputs.end(), false);
-          std::fill(store->holding_registers.begin(), store->holding_registers.end(), 0);
-          std::fill(store->input_registers.begin(), store->input_registers.end(), 0);
+          std::lock_guard l(memory->mutex());
+          memory->clear();
         }
-        apply_initial_data(*store, data);
+        if (std::string err = apply_data(*memory, data); !err.empty()) throw ConfigError(err);
         saved_ = ss.str();
         restored = tr("values restored from {0}", config.persist);
       } catch (const ConfigError& e) {
@@ -81,50 +130,23 @@ std::string ServerHost::start(const ServerConfig& config, const std::filesystem:
       }
     }
   }
-  store_ = store;
-  modbus::ServerOptions opt;
-  opt.mode = config.mode;
-  opt.unit = config.unit;
-  server_ = modbus::Server::create(*io_, opt, store);
-  server_->faults().set_rules(config.faults);
-  server_->set_log([this](const LogEntry& e) { log_.add(e); });
-
-  auto srv = server_;
-  std::string error;
-  const Endpoint& ep = config.listen;
-  if (ep.type == "tcp") {
-    tcp_ = std::make_unique<transport::TcpListener>(*io_);
-    error = tcp_->listen(ep.host, ep.port, [srv](transport::ChannelPtr ch) { srv->attach(ch); });
-    port_ = tcp_->port();
-  } else if (ep.type == "udp") {
-    udp_ = std::make_unique<transport::UdpServer>(*io_);
-    error = udp_->listen(ep.host, ep.port, [srv](transport::ChannelPtr ch) { srv->attach(ch); });
-    port_ = udp_->port();
-  } else if (ep.type == "serial") {
-    auto ch = transport::serial_open(*io_, ep.serial, error);
-    if (ch) server_->attach(ch);
-  } else {
-    error = tr("the server cannot listen on \"{0}\" (tcp, udp or serial)", ep.type);
-  }
-  if (!error.empty()) {
-    tcp_.reset();
-    udp_.reset();
-    server_.reset();
-    store_.reset();
+  io_ = std::make_unique<asio::io_context>();
+  instance_ = std::make_unique<ServerInstance>(*io_, config, memory, [this](const LogEntry& e) { log_.add(e); });
+  if (std::string error = instance_->listen(); !error.empty()) {
+    instance_.reset();
     io_.reset();
     return error;
   }
   LogEntry e;
   e.source = "server";
-  e.text = tr("{0} server listening on {1}", modbus::mode_name(config.mode), listen_text_locked());
+  e.text = tr("{0} server listening on {1}", config.protocol->title(), instance_->listen_text());
   log_.add(e);
   if (!restored.empty()) {
     e.text = restored;
     log_.add(e);
   }
   if (!config.simulate.empty()) {
-    simulator_ = Simulator::create(*io_, store, config.simulate);
-    simulator_->start();
+    instance_->start_simulate();
     e.text = tr("{0} simulate rules running", config.simulate.size());
     log_.add(e);
   }
@@ -147,22 +169,15 @@ void ServerHost::stop() {
 void ServerHost::stop_locked() {
   if (!thread_.joinable()) return;
   asio::post(*io_, [this] {
-    if (tcp_) tcp_->stop();
-    if (udp_) udp_->stop();
-    if (simulator_) simulator_->stop();
     if (save_timer_) save_timer_->cancel();
-    server_->stop();
+    instance_->stop();
   });
   // Let the closes run, then stop the loop.
   asio::post(*io_, [io = io_.get()] { asio::post(*io, [io] { io->stop(); }); });
   thread_.join();
   save_values();
-  simulator_.reset();
   save_timer_.reset();
-  tcp_.reset();
-  udp_.reset();
-  server_.reset();
-  store_.reset();
+  instance_.reset();
   io_.reset();
 }
 
@@ -176,8 +191,8 @@ void ServerHost::schedule_save() {
 }
 
 void ServerHost::save_values() {
-  if (persist_path_.empty() || !store_) return;
-  std::string text = data_to_yaml(*store_);
+  if (persist_path_.empty() || !instance_) return;
+  std::string text = data_to_yaml(instance_->memory());
   if (text == saved_) return;
   std::error_code ec;
   if (persist_path_.has_parent_path()) std::filesystem::create_directories(persist_path_.parent_path(), ec);
@@ -190,7 +205,7 @@ void ServerHost::save_values() {
       LogEntry e;
       e.source = "server";
       e.kind = LogKind::Error;
-      e.text = tr("cannot write {0}", config_.persist);
+      e.text = tr("cannot write {0}", persist_name_);
       log_.add(e);
       saved_ = text;  // do not repeat the error every second
       return;
@@ -200,39 +215,59 @@ void ServerHost::save_values() {
   saved_ = text;
 }
 
-std::string ServerHost::read_memory(const std::string& area, std::uint16_t address, std::uint32_t count,
-                                    std::vector<std::uint16_t>& values) const {
+std::vector<protocol::AreaInfo> ServerHost::areas() const {
   std::lock_guard lock(mutex_);
-  if (!store_) return tr("the server is not running");
-  if (count == 0 || address + count > 65536) return tr("address and count must stay within 0..65535");
-  std::lock_guard l(store_->mutex());
-  values.clear();
-  if (auto* bits = bit_area(*store_, area)) {
-    for (std::uint32_t i = 0; i < count; ++i) values.push_back((*bits)[address + i] ? 1 : 0);
-  } else if (auto* words = word_area(*store_, area)) {
-    values.assign(words->begin() + address, words->begin() + address + count);
-  } else {
-    return tr("unknown area \"{0}\" (coils, discrete_inputs, holding_registers, input_registers)", area);
+  return instance_ ? instance_->memory().areas() : std::vector<protocol::AreaInfo>{};
+}
+
+namespace {
+
+std::string area_names(const protocol::Memory& m) {
+  std::string out;
+  for (const auto& a : m.areas()) out += (out.empty() ? "" : ", ") + a.name;
+  return out;
+}
+
+}  // namespace
+
+std::string ServerHost::read_memory(const std::string& area, std::uint32_t address, std::uint32_t count,
+                                    std::vector<nlohmann::json>& values) const {
+  std::lock_guard lock(mutex_);
+  if (!instance_) return tr("the server is not running");
+  auto& mem = instance_->memory();
+  int a = mem.find(area);
+  if (a < 0) return tr("unknown area \"{0}\" ({1})", area, area_names(mem));
+  const auto& info = mem.areas()[static_cast<std::size_t>(a)];
+  if (count == 0 || static_cast<std::uint64_t>(address) + count > info.size) {
+    return tr("{0} has {1} values (0..{2})", info.name, info.size, info.size - 1);
   }
+  std::lock_guard l(mem.mutex());
+  values.clear();
+  for (std::uint32_t i = 0; i < count; ++i) values.push_back(mem.get_json(static_cast<std::size_t>(a), address + i));
   return "";
 }
 
-std::string ServerHost::write_memory(const std::string& area, std::uint16_t address, const std::vector<std::uint16_t>& values) {
+std::string ServerHost::write_memory(const std::string& area, std::uint32_t address, const std::vector<nlohmann::json>& values) {
   std::lock_guard lock(mutex_);
-  if (!store_) return tr("the server is not running");
-  if (values.empty() || address + values.size() > 65536) return tr("address and count must stay within 0..65535");
+  if (!instance_) return tr("the server is not running");
+  auto& mem = instance_->memory();
+  int a = mem.find(area);
+  if (a < 0) return tr("unknown area \"{0}\" ({1})", area, area_names(mem));
+  const auto& info = mem.areas()[static_cast<std::size_t>(a)];
+  if (values.empty() || static_cast<std::uint64_t>(address) + values.size() > info.size) {
+    return tr("{0} has {1} values (0..{2})", info.name, info.size, info.size - 1);
+  }
   {
-    std::lock_guard l(store_->mutex());
-    if (auto* bits = bit_area(*store_, area)) {
-      for (std::size_t i = 0; i < values.size(); ++i) (*bits)[address + i] = values[i] != 0;
-    } else if (auto* words = word_area(*store_, area)) {
-      std::copy(values.begin(), values.end(), words->begin() + address);
-    } else {
-      return tr("unknown area \"{0}\" (coils, discrete_inputs, holding_registers, input_registers)", area);
+    // Check all first, so a bad value writes nothing.
+    protocol::Memory check({{info.name, info.type, 1}});
+    for (const auto& v : values) {
+      if (std::string err = check.set_json(0, 0, v); !err.empty()) return err;
     }
+    std::lock_guard l(mem.mutex());
+    for (std::size_t i = 0; i < values.size(); ++i) mem.set_json(static_cast<std::size_t>(a), address + i, values[i]);
   }
   std::string text;
-  for (auto v : values) text += (text.empty() ? "" : ", ") + std::to_string(v);
+  for (const auto& v : values) text += (text.empty() ? "" : ", ") + v.dump();
   LogEntry e;
   e.source = "server";
   e.text = tr("written from the UI: {0} {1} = [{2}]", area, address, text);
@@ -242,27 +277,21 @@ std::string ServerHost::write_memory(const std::string& area, std::uint16_t addr
 
 std::string ServerHost::listen_text() const {
   std::lock_guard lock(mutex_);
-  return listen_text_locked();
-}
-
-std::string ServerHost::listen_text_locked() const {
-  const Endpoint& ep = config_.listen;
-  if (ep.type == "serial") return "serial " + ep.serial.port;
-  return ep.type + " " + ep.host + ":" + std::to_string(port_ ? port_ : ep.port);
+  return instance_ ? instance_->listen_text() : "";
 }
 
 std::vector<FaultRule> ServerHost::faults() const {
   std::lock_guard lock(mutex_);
-  return server_ ? server_->faults().rules() : std::vector<FaultRule>{};
+  return instance_ ? instance_->faults().rules() : std::vector<FaultRule>{};
 }
 
 void ServerHost::set_faults(std::vector<FaultRule> faults) {
   std::lock_guard lock(mutex_);
-  if (!server_) return;
+  if (!instance_) return;
   LogEntry e;
   e.source = "server";
   e.text = tr("fault rules replaced ({0})", faults.size());
-  server_->faults().set_rules(std::move(faults));
+  instance_->faults().set_rules(std::move(faults));
   log_.add(e);
 }
 

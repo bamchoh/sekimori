@@ -3,23 +3,6 @@
 
 namespace sekimori::modbus {
 
-const char* status_name(Status s) {
-  switch (s) {
-    case Status::Ok: return "ok";
-    case Status::Exception: return "exception";
-    case Status::Timeout: return "timeout";
-    case Status::Error: return "error";
-  }
-  return "?";
-}
-
-std::optional<Status> parse_status(const std::string& text) {
-  for (auto s : {Status::Ok, Status::Exception, Status::Timeout, Status::Error}) {
-    if (text == status_name(s)) return s;
-  }
-  return std::nullopt;
-}
-
 std::shared_ptr<Client> Client::create(asio::io_context& io, transport::ChannelPtr channel, ClientOptions options) {
   auto c = std::shared_ptr<Client>(new Client(io, std::move(channel), options));
   c->start();

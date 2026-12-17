@@ -6,24 +6,11 @@ import { useT } from "../i18n";
 import { clean, type Fault } from "../model";
 import { FaultList } from "./FaultList";
 import { MemoryView } from "./MemoryView";
-
-// The server reports function codes as numbers; the form uses names.
-const FUNCTION_NAMES: Record<number, string> = {
-  1: "read_coils",
-  2: "read_discrete_inputs",
-  3: "read_holding_registers",
-  4: "read_input_registers",
-  5: "write_single_coil",
-  6: "write_single_register",
-  15: "write_multiple_coils",
-  16: "write_multiple_registers",
-};
+import { useProtocol } from "../protocols";
 
 function toFaults(state: ServerState): Fault[] | undefined {
   const list = (state.faults ?? []).map((f) => {
-    const fault = { ...f } as unknown as Fault;
-    if (typeof fault.function === "number") fault.function = FUNCTION_NAMES[fault.function] ?? fault.function;
-    return fault;
+    return { ...f } as unknown as Fault;
   });
   return list.length ? list : undefined;
 }
@@ -31,6 +18,7 @@ function toFaults(state: ServerState): Fault[] | undefined {
 export function ServerPanel(props: { state: ServerState | null; onState: (s: ServerState) => void; onMessage: (text: string, error?: boolean) => void }) {
   const { t } = useT();
   const { state } = props;
+  const protocol = useProtocol(state?.protocol);
   const [draft, setDraft] = useState<Fault[] | undefined>(undefined);
   const [dirty, setDirty] = useState(false);
   const [tab, setTab] = useState<"values" | "faults">("values");
@@ -67,8 +55,7 @@ export function ServerPanel(props: { state: ServerState | null; onState: (s: Ser
         <h2>{t("server.title")}</h2>
         {state?.running ? (
           <span className="badge on">
-            {state.protocol} {state.listen}
-            {state.unit !== undefined ? ` unit ${state.unit}` : ""}
+            {state.title ?? state.protocol} {state.listen}
           </span>
         ) : (
           <span className="badge">{t("server.stopped")}</span>
@@ -91,11 +78,12 @@ export function ServerPanel(props: { state: ServerState | null; onState: (s: Ser
         </div>
       )}
       {state?.running && tab === "values" ? (
-        <MemoryView running />
+        <MemoryView running areas={state.areas ?? []} />
       ) : state?.running ? (
         <div className="pad">
           <FaultList
             faults={draft}
+            protocol={protocol}
             onChange={(f) => {
               setDraft(f);
               setDirty(true);

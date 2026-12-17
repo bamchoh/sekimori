@@ -1,28 +1,31 @@
 // The running server's values, 100 at a time, read again twice a second.
-// A value can be clicked and overwritten.
+// A value can be clicked and overwritten. The areas (or tags) and their types come from the server.
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useT } from "../i18n";
-import { formatWord, parseWord, type WordFormat } from "../memory";
-import { AREAS, type Area } from "../model";
+import { formatValue, hasFormats, isBool, parseValue, type WordFormat } from "../memory";
+import type { AreaInfo } from "../protocols";
 
 const PAGE = 100;
 const COLUMNS = 10;
 
-export function MemoryView({ running }: { running: boolean }) {
+export function MemoryView({ running, areas }: { running: boolean; areas: AreaInfo[] }) {
   const { t } = useT();
-  const [area, setArea] = useState<Area>("holding_registers");
+  const [chosen, setArea] = useState<string>("holding_registers");
+  const info = areas.find((a) => a.name === chosen) ?? areas[0];
+  const area = info?.name ?? "";
+  const size = info?.size ?? 0;
+  const type = info?.type ?? "UINT";
   const [start, setStart] = useState(0);
   const [startText, setStartText] = useState("0");
   const [format, setFormat] = useState<WordFormat>("dec");
   const [values, setValues] = useState<number[]>([]);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<{ index: number; text: string } | null>(null);
-  const bits = area === "coils" || area === "discrete_inputs";
-  const count = Math.min(PAGE, 65536 - start);
+  const count = Math.max(0, Math.min(PAGE, size - start));
 
   useEffect(() => {
-    if (!running) return;
+    if (!running || count === 0) return;
     let alive = true;
     const read = () =>
       api
@@ -42,7 +45,7 @@ export function MemoryView({ running }: { running: boolean }) {
   }, [running, area, start, count, t]);
 
   const go = (address: number) => {
-    const a = Math.max(0, Math.min(65536 - PAGE, address));
+    const a = Math.max(0, Math.min(Math.max(0, size - PAGE), address));
     setStart(a);
     setStartText(String(a));
     setEditing(null);
@@ -50,7 +53,7 @@ export function MemoryView({ running }: { running: boolean }) {
 
   const write = async () => {
     if (!editing) return;
-    const v = parseWord(editing.text, format, bits);
+    const v = parseValue(editing.text, format, type);
     if (v === null) {
       setError(t("mem.badValue", editing.text));
       return;
@@ -73,10 +76,18 @@ export function MemoryView({ running }: { running: boolean }) {
       <div className="row">
         <label className="field">
           <span>{t("mem.area")}</span>
-          <select value={area} onChange={(e) => { setArea(e.target.value as Area); setEditing(null); }}>
-            {AREAS.map((a) => (
-              <option key={a} value={a}>
-                {a}
+          <select
+            value={area}
+            onChange={(e) => {
+              setArea(e.target.value);
+              setEditing(null);
+              setStart(0);
+              setStartText("0");
+            }}
+          >
+            {areas.map((a) => (
+              <option key={a.name} value={a.name}>
+                {a.size > 1 ? `${a.name} (${a.type}[${a.size}])` : `${a.name} (${a.type})`}
               </option>
             ))}
           </select>
@@ -94,10 +105,10 @@ export function MemoryView({ running }: { running: boolean }) {
         <button type="button" className="icon" title={t("mem.prev")} aria-label={t("mem.prev")} disabled={start === 0} onClick={() => go(start - PAGE)}>
           ◀
         </button>
-        <button type="button" className="icon" title={t("mem.next")} aria-label={t("mem.next")} disabled={start + PAGE >= 65536} onClick={() => go(start + PAGE)}>
+        <button type="button" className="icon" title={t("mem.next")} aria-label={t("mem.next")} disabled={start + PAGE >= size} onClick={() => go(start + PAGE)}>
           ▶
         </button>
-        {!bits && (
+        {hasFormats(type) && !isBool(type) && (
           <label className="field">
             <span>{t("mem.format")}</span>
             <select value={format} onChange={(e) => setFormat(e.target.value as WordFormat)}>
@@ -143,9 +154,9 @@ export function MemoryView({ running }: { running: boolean }) {
                       type="button"
                       className="cell"
                       title={`${area} ${start + i}`}
-                      onClick={() => setEditing({ index: i, text: formatWord(values[i], format, bits) })}
+                      onClick={() => setEditing({ index: i, text: formatValue(values[i], format, type) })}
                     >
-                      {formatWord(values[i], format, bits)}
+                      {formatValue(values[i], format, type)}
                     </button>
                   )}
                 </td>

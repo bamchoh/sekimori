@@ -1,18 +1,31 @@
 #include "config.hpp"
 
-#include <yaml-cpp/yaml.h>
+#include <cmath>
+#include <sstream>
 
-#include "../modbus/pdu.hpp"
-#include "yaml_util.hpp"
+#include <yaml-cpp/yaml.h>
 
 namespace sekimori::scenario {
 
 using namespace yaml_util;
 
-Endpoint parse_endpoint(const YAML::Node& node) {
+std::vector<protocol::AreaInfo> ServerConfig::areas() const {
+  if (!options) return protocol->areas(*protocol->parse_server_options(YAML::Node()));
+  return protocol->areas(*options);
+}
+
+const protocol::Protocol& parse_protocol(const YAML::Node& node) {
+  if (!node) return protocol::default_protocol();
+  const auto* p = protocol::find(text(node, "protocol"));
+  if (!p) fail(node, "unknown protocol \"{0}\" ({1})", node.Scalar(), protocol::protocol_names());
+  return *p;
+}
+
+Endpoint parse_endpoint(const YAML::Node& node, std::uint16_t default_port) {
   if (!node.IsMap()) fail(node, "endpoint must be a map (type, host, port, ...)");
   check_keys(node, {"type", "host", "port", "baud_rate", "data_bits", "parity", "stop_bits"});
   Endpoint ep;
+  ep.port = default_port;
   if (node["type"]) ep.type = text(node["type"], "type");
   if (ep.type != "tcp" && ep.type != "udp" && ep.type != "serial" && ep.type != "builtin") {
     fail(node["type"], "type must be tcp, udp, serial or builtin");
@@ -37,7 +50,7 @@ Endpoint parse_endpoint(const YAML::Node& node) {
   return ep;
 }
 
-std::vector<FaultRule> parse_faults(const YAML::Node& node) {
+std::vector<FaultRule> parse_faults(const YAML::Node& node, const protocol::Protocol& proto) {
   std::vector<FaultRule> rules;
   if (!node || node.IsNull()) return rules;
   YAML::Node list = node;
@@ -60,12 +73,15 @@ std::vector<FaultRule> parse_faults(const YAML::Node& node) {
            n["action"].Scalar());
     }
     r.action = *action;
+    if (!proto.supports(r.action)) {
+      fail(n["action"], "{0} does not support the fault {1}", proto.title(), n["action"].Scalar());
+    }
     if (n["function"]) {
-      auto f = modbus::parse_function(text(n["function"], "function"));
+      auto f = proto.parse_function(text(n["function"], "function"));
       if (!f) fail(n["function"], "unknown function \"{0}\"", n["function"].Scalar());
       r.function = *f;
     }
-    if (n["unit"]) r.unit = static_cast<std::uint8_t>(integer_in(n["unit"], "unit", 0, 255));
+    if (n["unit"]) r.unit = static_cast<std::uint32_t>(integer_in(n["unit"], "unit", 0, 4294967295LL));
     if (n["skip"]) r.skip = static_cast<int>(integer_in(n["skip"], "skip", 0, 1000000));
     if (n["count"]) r.count = static_cast<int>(integer_in(n["count"], "count", -1, 1000000));
     if (n["probability"]) {
@@ -77,7 +93,7 @@ std::vector<FaultRule> parse_faults(const YAML::Node& node) {
       if (r.probability < 0 || r.probability > 1) fail(n["probability"], "probability must be 0..1");
     }
     if (n["delay_ms"]) r.delay_ms = static_cast<int>(integer_in(n["delay_ms"], "delay_ms", 0, 3600000));
-    if (n["exception_code"]) r.exc_code = static_cast<std::uint8_t>(integer_in(n["exception_code"], "exception_code", 0, 255));
+    if (n["exception_code"]) r.exc_code = static_cast<std::uint32_t>(integer_in(n["exception_code"], "exception_code", 0, 4294967295LL));
     if (n["offset"]) r.offset = static_cast<int>(integer_in(n["offset"], "offset", -260, 260));
     if (n["xor"]) r.xor_mask = static_cast<std::uint8_t>(integer_in(n["xor"], "xor", 1, 255));
     if (n["length"]) r.length = static_cast<int>(integer_in(n["length"], "length", 0, 260));
@@ -94,26 +110,67 @@ std::vector<FaultRule> parse_faults(const YAML::Node& node) {
   return rules;
 }
 
-ServerConfig parse_server(const YAML::Node& node, modbus::Mode default_mode) {
-  ServerConfig sc;
-  sc.mode = default_mode;
-  if (!node || node.IsNull()) return sc;
-  if (!node.IsMap()) fail(node, "server must be a map");
-  check_keys(node, {"protocol", "listen", "unit", "data", "faults", "simulate", "persist"});
-  if (node["protocol"]) {
-    auto m = modbus::parse_mode(text(node["protocol"], "protocol"));
-    if (!m) fail(node["protocol"], "protocol must be modbus-tcp or modbus-rtu");
-    sc.mode = *m;
+namespace {
+
+// Data and simulate rules must fit the areas the server has.
+void check_server(const YAML::Node& node, const ServerConfig& sc) {
+  auto areas = sc.areas();
+  auto find = [&](const std::string& name) -> const protocol::AreaInfo* {
+    for (const auto& a : areas) {
+      if (a.name == name) return &a;
+    }
+    return nullptr;
+  };
+  auto names = [&] {
+    std::string out;
+    for (const auto& a : areas) out += (out.empty() ? "" : ", ") + a.name;
+    return out;
+  };
+  for (const auto& d : sc.data) {
+    const auto* a = find(d.area);
+    if (!a) fail(node["data"], "unknown area \"{0}\" ({1})", d.area, names());
+    if (static_cast<std::uint64_t>(d.address) + d.values.size() > a->size) {
+      fail(node["data"], "{0} has {1} values; {2} values from {3} run past its end", a->name, a->size, d.values.size(), d.address);
+    }
+    protocol::Memory one({{a->name, a->type, 1}});
+    for (const auto& v : d.values) {
+      std::string err = one.set_json(0, 0, v);
+      if (!err.empty()) fail_text(node["data"], err);
+    }
   }
-  if (node["listen"]) sc.listen = parse_endpoint(node["listen"]);
-  if (node["unit"]) sc.unit = static_cast<std::uint8_t>(integer_in(node["unit"], "unit", 0, 255));
+  for (const auto& r : sc.simulate) {
+    const auto* a = find(r.area);
+    if (!a) fail(node["simulate"], "unknown area \"{0}\" ({1})", r.area, names());
+    std::string err = check_sim_rule(r, *a);
+    if (!err.empty()) fail_text(node["simulate"], err);
+  }
+}
+
+}  // namespace
+
+ServerConfig parse_server(const YAML::Node& node, const protocol::Protocol& default_protocol) {
+  ServerConfig sc;
+  sc.protocol = &default_protocol;
+  if (node && !node.IsNull() && !node.IsMap()) fail(node, "server must be a map");
+  if (node && node.IsMap() && node["protocol"]) sc.protocol = &parse_protocol(node["protocol"]);
+  if (!node || node.IsNull()) {
+    sc.options = sc.protocol->parse_server_options(YAML::Node());
+    return sc;
+  }
+  std::vector<std::string> keys{"protocol", "listen", "data", "faults", "simulate", "persist"};
+  for (const auto& k : sc.protocol->server_keys()) keys.push_back(k);
+  check_keys(node, keys);
+  sc.options = sc.protocol->parse_server_options(node);
+  sc.listen.port = sc.protocol->default_port();
+  if (node["listen"]) sc.listen = parse_endpoint(node["listen"], sc.protocol->default_port());
   sc.data = parse_data(node["data"]);
-  sc.faults = parse_faults(node["faults"]);
+  sc.faults = parse_faults(node["faults"], *sc.protocol);
   sc.simulate = parse_simulate(node["simulate"]);
   if (node["persist"]) {
     sc.persist = text(node["persist"], "persist");
     if (sc.persist.empty()) fail(node["persist"], "persist must be a file name");
   }
+  check_server(node, sc);
   return sc;
 }
 
@@ -123,20 +180,20 @@ std::vector<InitialData> parse_data(const YAML::Node& data) {
     if (!data.IsMap()) fail(data, "data must be a map of areas");
     for (const auto& area : data) {
       std::string name = area.first.as<std::string>();
-      if (name != "coils" && name != "discrete_inputs" && name != "holding_registers" && name != "input_registers") {
-        fail(area.first, "unknown area \"{0}\" (coils, discrete_inputs, holding_registers, input_registers)", name);
+      // A tag with one value may be written as `Counter: 5`.
+      if (area.second.IsScalar() || area.second.IsSequence()) {
+        InitialData d;
+        d.area = name;
+        d.values = number_list(area.second);
+        out.push_back(std::move(d));
+        continue;
       }
       if (!area.second.IsMap()) fail(area.second, "{0} must map addresses to values (0: [1, 2, 3])", name);
       for (const auto& entry : area.second) {
         InitialData d;
         d.area = name;
-        d.address = static_cast<std::uint16_t>(integer_in(entry.first, "address", 0, 65535));
-        if (entry.second.IsSequence()) {
-          for (const auto& v : entry.second) d.values.push_back(word_value(v));
-        } else {
-          d.values.push_back(word_value(entry.second));
-        }
-        if (d.address + d.values.size() > 65536) fail(entry.first, "values run past address 65535");
+        d.address = static_cast<std::uint32_t>(integer_in(entry.first, "address", 0, 4294967295LL));
+        d.values = number_list(entry.second);
         out.push_back(std::move(d));
       }
     }
@@ -156,22 +213,20 @@ std::vector<SimRule> parse_simulate(const YAML::Node& node) {
     auto action = parse_sim_action(text(n["action"], "action"));
     if (!action) fail(n["action"], "unknown action \"{0}\" (increment, decrement, toggle, random, sequence)", n["action"].Scalar());
     r.action = *action;
-    if (n["area"]) {
-      r.area = text(n["area"], "area");
-      if (r.area != "coils" && r.area != "discrete_inputs" && r.area != "holding_registers" && r.area != "input_registers") {
-        fail(n["area"], "unknown area \"{0}\" (coils, discrete_inputs, holding_registers, input_registers)", r.area);
-      }
-    }
-    if (!n["address"]) fail(n, "a simulate rule needs an address");
-    r.address = static_cast<std::uint16_t>(integer_in(n["address"], "address", 0, 65535));
-    if (n["count"]) r.count = static_cast<std::uint32_t>(integer_in(n["count"], "count", 1, 65536));
-    if (r.address + r.count > 65536) fail(n["count"], "values run past address 65535");
+    if (n["area"]) r.area = text(n["area"], "area");
+    if (n["address"]) r.address = static_cast<std::uint32_t>(integer_in(n["address"], "address", 0, 4294967295LL));
+    if (n["count"]) r.count = static_cast<std::uint32_t>(integer_in(n["count"], "count", 1, 16777216));
     if (n["every_ms"]) r.every_ms = static_cast<int>(integer_in(n["every_ms"], "every_ms", 10, 86400000));
-    if (n["step"]) r.step = integer_in(n["step"], "step", 1, 65535);
-    if (n["min"]) r.min = integer_in(n["min"], "min", -32768, 65535);
-    if (n["max"]) r.max = integer_in(n["max"], "max", -32768, 65535);
-    if (sim_min(r) > sim_max(r)) fail(n, "min must not be more than max");
-    if (sim_min(r) < 0 && sim_max(r) > 32767) fail(n, "with a negative min, max must be 32767 or less (signed values)");
+    auto number = [&](const char* key) {
+      auto j = number_value(n[key]);
+      return j.get<double>();
+    };
+    if (n["step"]) {
+      r.step = number("step");
+      if (!(r.step > 0)) fail(n["step"], "step must be more than 0");
+    }
+    if (n["min"]) r.min = number("min");
+    if (n["max"]) r.max = number("max");
     if (n["wrap"]) {
       try {
         r.wrap = n["wrap"].as<bool>();
@@ -180,11 +235,7 @@ std::vector<SimRule> parse_simulate(const YAML::Node& node) {
       }
     }
     if (const auto& v = n["values"]) {
-      if (v.IsSequence()) {
-        for (const auto& x : v) r.values.push_back(word_value(x));
-      } else {
-        r.values.push_back(word_value(v));
-      }
+      for (const auto& x : number_list(v)) r.values.push_back(x.get<double>());
     }
     if (r.action == SimAction::Sequence && r.values.empty()) fail(n, "sequence needs values");
     rules.push_back(std::move(r));
@@ -192,27 +243,43 @@ std::vector<SimRule> parse_simulate(const YAML::Node& node) {
   return rules;
 }
 
-std::string data_to_yaml(modbus::DataStore& store) {
+std::string apply_data(protocol::Memory& memory, const std::vector<InitialData>& data) {
+  std::lock_guard lock(memory.mutex());
+  for (const auto& d : data) {
+    int area = memory.find(d.area);
+    if (area < 0) return tr("unknown area \"{0}\"", d.area);
+    const auto& info = memory.areas()[static_cast<std::size_t>(area)];
+    if (static_cast<std::uint64_t>(d.address) + d.values.size() > info.size) {
+      return tr("{0} has {1} values; {2} values from {3} run past its end", info.name, info.size, d.values.size(), d.address);
+    }
+    for (std::size_t i = 0; i < d.values.size(); ++i) {
+      std::string err = memory.set_json(static_cast<std::size_t>(area), d.address + i, d.values[i]);
+      if (!err.empty()) return err;
+    }
+  }
+  return "";
+}
+
+std::string data_to_yaml(const protocol::Memory& memory) {
   std::string out;
-  auto area = [&out](const char* name, std::size_t size, auto get) {
+  std::lock_guard lock(memory.mutex());
+  for (std::size_t area = 0; area < memory.areas().size(); ++area) {
+    const auto& info = memory.areas()[area];
     std::string lines;
-    for (std::size_t a = 0; a < size;) {
-      if (get(a) == 0) {
+    for (std::size_t a = 0; a < info.size;) {
+      if (memory.is_zero(area, a)) {
         ++a;
         continue;
       }
       std::size_t start = a;
       std::string values;
-      for (; a < size && get(a) != 0; ++a) values += (values.empty() ? "" : ", ") + std::to_string(get(a));
+      for (; a < info.size && !memory.is_zero(area, a); ++a) {
+        values += (values.empty() ? "" : ", ") + memory.get_json(area, a).dump();
+      }
       lines += "  " + std::to_string(start) + ": [" + values + "]\n";
     }
-    if (!lines.empty()) out += std::string(name) + ":\n" + lines;
-  };
-  std::lock_guard lock(store.mutex());
-  area("holding_registers", store.holding_registers.size(), [&](std::size_t a) { return unsigned(store.holding_registers[a]); });
-  area("input_registers", store.input_registers.size(), [&](std::size_t a) { return unsigned(store.input_registers[a]); });
-  area("coils", store.coils.size(), [&](std::size_t a) { return unsigned(store.coils[a]); });
-  area("discrete_inputs", store.discrete_inputs.size(), [&](std::size_t a) { return unsigned(store.discrete_inputs[a]); });
+    if (!lines.empty()) out += info.name + ":\n" + lines;
+  }
   return out;
 }
 
@@ -228,17 +295,17 @@ std::vector<InitialData> parse_data_text(const std::string& yaml) {
 ServerConfig parse_server_text(const std::string& yaml) {
   auto root = load_yaml(yaml);
   try {
-    return parse_server(root, modbus::Mode::Tcp);
+    return parse_server(root, protocol::default_protocol());
   } catch (const YAML::Exception& e) {
     fail_yaml(e);
   }
 }
 
-std::vector<FaultRule> parse_faults_text(const std::string& yaml) {
+std::vector<FaultRule> parse_faults_text(const std::string& yaml, const protocol::Protocol& proto) {
   auto root = load_yaml(yaml);
   try {
-    if (root.IsMap() && root["faults"]) return parse_faults(root["faults"]);
-    return parse_faults(root);
+    if (root.IsMap() && root["faults"]) return parse_faults(root["faults"], proto);
+    return parse_faults(root, proto);
   } catch (const YAML::Exception& e) {
     fail_yaml(e);
   }

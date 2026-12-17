@@ -30,6 +30,10 @@ there). The user decided: no Linux support for users, no opening from a browser.
 - `src/core` never depends on the UI. Everything the UI does goes through `src/core/http/api.*`.
 - Transports (`src/core/transport`) know nothing about protocols. Protocols cut frames themselves
   (`modbus::Framer`).
+- Protocols implement `protocol::Protocol` (`src/core/protocol/protocol.hpp`) and are listed in the
+  registry (`src/core/protocol/protocol.cpp`). Nothing outside a protocol's folder names a protocol:
+  scenarios, the server host, the API and the UI use only the interface and `/api/protocols`.
+  How to add one: `docs/adding-a-protocol.md`; `tests/test_protocol.cpp` is a small example.
 - A channel belongs to one io_context; its handlers run on that thread.
 - Fault behaviour and the client's end states (ok / exception / timeout / error) are documented in
   README.md. Change the README when they change.

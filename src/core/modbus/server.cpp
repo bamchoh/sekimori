@@ -11,16 +11,16 @@ struct Server::Session {
   asio::steady_timer gap;
 };
 
-std::shared_ptr<Server> Server::create(asio::io_context& io, ServerOptions options, std::shared_ptr<DataStore> store,
+std::shared_ptr<Server> Server::create(asio::io_context& io, ServerOptions options, std::shared_ptr<protocol::Memory> store,
                                        std::shared_ptr<FaultInjector> faults) {
   return std::shared_ptr<Server>(new Server(io, options, std::move(store), std::move(faults)));
 }
 
-Server::Server(asio::io_context& io, ServerOptions options, std::shared_ptr<DataStore> store,
+Server::Server(asio::io_context& io, ServerOptions options, std::shared_ptr<protocol::Memory> store,
                std::shared_ptr<FaultInjector> faults)
     : io_(io),
       options_(options),
-      store_(store ? std::move(store) : std::make_shared<DataStore>()),
+      store_(store ? std::move(store) : std::make_shared<protocol::Memory>(memory_areas())),
       faults_(faults ? std::move(faults) : std::make_shared<FaultInjector>()) {}
 
 void Server::log(LogKind kind, const std::string& peer, Bytes data, std::string text) {
@@ -34,7 +34,7 @@ void Server::log(LogKind kind, const std::string& peer, Bytes data, std::string 
   log_(e);
 }
 
-void Server::attach(transport::ChannelPtr channel) {
+void Server::attach(transport::ChannelPtr channel, const std::string&) {
   auto s = std::make_shared<Session>(io_, channel, options_.mode);
   asio::post(io_, [self = shared_from_this(), s] { self->sessions_.insert(s); });
   std::weak_ptr<Server> weak = shared_from_this();
@@ -113,102 +113,39 @@ void Server::on_frame(const std::shared_ptr<Session>& s, const Bytes& frame) {
   respond(s, *adu, std::move(response));
 }
 
-void Server::send_later(const std::shared_ptr<Session>& s, int delay_ms, std::function<void()> action) {
-  if (delay_ms <= 0) {
-    action();
-    return;
-  }
-  auto timer = std::make_shared<asio::steady_timer>(io_, std::chrono::milliseconds(delay_ms));
-  timer->async_wait([timer, s, action = std::move(action)](std::error_code ec) {
-    if (!ec && s->channel->is_open()) action();
-  });
-}
-
 void Server::respond(const std::shared_ptr<Session>& s, const Adu& request, Bytes pdu) {
   auto rule = faults_->select(request.pdu[0], request.unit);
   Adu response{request.transaction_id, 0, request.unit, std::move(pdu)};
   auto ch = s->channel;
-  if (!rule) {
-    ch->send(build_adu(options_.mode, response));
-    return;
-  }
-  const FaultRule r = *rule;
-  log(LogKind::Fault, ch->peer(), {}, fault_action_name(r.action));
-
-  switch (r.action) {
-    case FaultAction::NoResponse:
-      return;
-    case FaultAction::Disconnect:
-      send_later(s, r.delay_ms, [ch] { ch->abort(); });
-      return;
-    case FaultAction::Exception:
-      response.pdu = {static_cast<std::uint8_t>(request.pdu[0] | 0x80), r.exc_code};
-      break;
-    case FaultAction::WrongTransactionId:
-      response.transaction_id = static_cast<std::uint16_t>(response.transaction_id + 1);
-      break;
-    case FaultAction::WrongUnit:
-      response.unit = static_cast<std::uint8_t>(response.unit + 1);
-      break;
-    case FaultAction::WrongFunction:
-      response.pdu[0] = static_cast<std::uint8_t>(((response.pdu[0] & 0x7F) % 0x7F) + 1) | (response.pdu[0] & 0x80);
-      break;
-    default:
-      break;
-  }
-
-  Bytes bytes = build_adu(options_.mode, response);
-  switch (r.action) {
-    case FaultAction::Corrupt:
-      bytes = corrupt_bytes(std::move(bytes), r.offset, r.xor_mask);
-      break;
-    case FaultAction::Truncate:
-      bytes = truncate_bytes(std::move(bytes), r.length);
-      break;
-    case FaultAction::BadChecksum:
-      if (options_.mode == Mode::Rtu) {
-        bytes.back() ^= 0xFF;
-      } else {
-        bytes[5] = static_cast<std::uint8_t>(bytes[5] + 1);  // MBAP length one too long
-      }
-      break;
-    case FaultAction::Garbage:
-      bytes = r.data;
-      break;
-    default:
-      break;
-  }
-
-  switch (r.action) {
-    case FaultAction::Duplicate:
-      send_later(s, r.delay_ms, [ch, bytes] {
-        ch->send(bytes);
-        ch->send(bytes);
-      });
-      return;
-    case FaultAction::Split: {
-      std::size_t at = static_cast<std::size_t>(std::max(0, r.split_at));
-      if (at > bytes.size()) at = bytes.size();
-      Bytes first(bytes.begin(), bytes.begin() + static_cast<long>(at));
-      Bytes rest(bytes.begin() + static_cast<long>(at), bytes.end());
-      auto self = shared_from_this();
-      int split_delay = r.split_delay_ms;
-      send_later(s, r.delay_ms, [self, s, ch, first, rest, split_delay] {
-        ch->send(first);
-        self->send_later(s, split_delay, [ch, rest] { ch->send(rest); });
-      });
-      return;
+  if (rule) {
+    log(LogKind::Fault, ch->peer(), {}, fault_action_name(rule->action));
+    // Modbus's own actions change the response; the byte-level ones are common (send_faulted).
+    switch (rule->action) {
+      case FaultAction::Exception:
+        response.pdu = {static_cast<std::uint8_t>(request.pdu[0] | 0x80), static_cast<std::uint8_t>(rule->exc_code)};
+        break;
+      case FaultAction::WrongTransactionId:
+        response.transaction_id = static_cast<std::uint16_t>(response.transaction_id + 1);
+        break;
+      case FaultAction::WrongUnit:
+        response.unit = static_cast<std::uint8_t>(response.unit + 1);
+        break;
+      case FaultAction::WrongFunction:
+        response.pdu[0] = static_cast<std::uint8_t>(((response.pdu[0] & 0x7F) % 0x7F) + 1) | (response.pdu[0] & 0x80);
+        break;
+      default:
+        break;
     }
-    case FaultAction::CloseAfterReply:
-      send_later(s, r.delay_ms, [ch, bytes] {
-        ch->send(bytes);
-        ch->close();
-      });
-      return;
-    default:
-      send_later(s, r.delay_ms, [ch, bytes] { ch->send(bytes); });
-      return;
   }
+  Bytes bytes = build_adu(options_.mode, response);
+  if (rule && rule->action == FaultAction::BadChecksum) {
+    if (options_.mode == Mode::Rtu) {
+      bytes.back() ^= 0xFF;
+    } else {
+      bytes[5] = static_cast<std::uint8_t>(bytes[5] + 1);  // MBAP length one too long
+    }
+  }
+  protocol::send_faulted(io_, ch, std::move(bytes), rule);
 }
 
 }  // namespace sekimori::modbus
