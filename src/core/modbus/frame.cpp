@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "../i18n.hpp"
 #include "frame.hpp"
 
@@ -6,10 +8,37 @@ namespace sekimori::modbus {
 std::optional<Mode> parse_mode(const std::string& text) {
   if (text == "modbus-tcp" || text == "tcp") return Mode::Tcp;
   if (text == "modbus-rtu" || text == "rtu") return Mode::Rtu;
+  if (text == "modbus-ascii" || text == "ascii") return Mode::Ascii;
   return std::nullopt;
 }
 
-const char* mode_name(Mode mode) { return mode == Mode::Tcp ? "modbus-tcp" : "modbus-rtu"; }
+const char* mode_name(Mode mode) {
+  switch (mode) {
+    case Mode::Tcp: return "modbus-tcp";
+    case Mode::Rtu: return "modbus-rtu";
+    case Mode::Ascii: return "modbus-ascii";
+  }
+  return "modbus-tcp";
+}
+
+std::uint8_t lrc(const std::uint8_t* data, std::size_t size) {
+  std::uint8_t sum = 0;
+  for (std::size_t i = 0; i < size; ++i) sum = static_cast<std::uint8_t>(sum + data[i]);
+  return static_cast<std::uint8_t>(-sum);
+}
+
+namespace {
+
+constexpr std::size_t kMaxAsciiFrame = 513;  // ':' + 2 * (1 + 253 + 1) + CR LF
+
+int hex_digit(std::uint8_t c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  return -1;
+}
+
+}  // namespace
 
 std::uint16_t crc16(const std::uint8_t* data, std::size_t size) {
   std::uint16_t crc = 0xFFFF;
@@ -29,6 +58,18 @@ Bytes build_adu(Mode mode, const Adu& adu) {
            static_cast<std::uint8_t>(len >> 8),                static_cast<std::uint8_t>(len),
            adu.unit};
     out.insert(out.end(), adu.pdu.begin(), adu.pdu.end());
+  } else if (mode == Mode::Ascii) {
+    Bytes raw{adu.unit};
+    raw.insert(raw.end(), adu.pdu.begin(), adu.pdu.end());
+    raw.push_back(lrc(raw.data(), raw.size()));
+    static const char* digits = "0123456789ABCDEF";
+    out.push_back(':');
+    for (auto b : raw) {
+      out.push_back(static_cast<std::uint8_t>(digits[b >> 4]));
+      out.push_back(static_cast<std::uint8_t>(digits[b & 0x0F]));
+    }
+    out.push_back('\r');
+    out.push_back('\n');
   } else {
     out.push_back(adu.unit);
     out.insert(out.end(), adu.pdu.begin(), adu.pdu.end());
@@ -55,6 +96,41 @@ std::optional<Adu> parse_adu(Mode mode, const Bytes& f, std::string& error) {
     }
     adu.unit = f[6];
     adu.pdu.assign(f.begin() + 7, f.end());
+    return adu;
+  }
+  if (mode == Mode::Ascii) {
+    // ':' hex... CR LF (an LF alone is taken too)
+    std::size_t end = f.size();
+    if (end > 0 && f[end - 1] == '\n') --end;
+    if (end > 0 && f[end - 1] == '\r') --end;
+    if (f.empty() || f[0] != ':' || end == f.size()) {
+      error = tr("an ASCII frame starts with ':' and ends with CR LF");
+      return std::nullopt;
+    }
+    std::size_t digits = end - 1;
+    if (digits % 2 != 0) {
+      error = tr("an odd number of hex digits in an ASCII frame");
+      return std::nullopt;
+    }
+    Bytes raw;
+    for (std::size_t i = 1; i < end; i += 2) {
+      int hi = hex_digit(f[i]), lo = hex_digit(f[i + 1]);
+      if (hi < 0 || lo < 0) {
+        error = tr("not a hex digit in an ASCII frame");
+        return std::nullopt;
+      }
+      raw.push_back(static_cast<std::uint8_t>(hi << 4 | lo));
+    }
+    if (raw.size() < 3) {
+      error = tr("ASCII frame too short ({0} bytes)", raw.size());
+      return std::nullopt;
+    }
+    if (lrc(raw.data(), raw.size() - 1) != raw.back()) {
+      error = tr("LRC mismatch");
+      return std::nullopt;
+    }
+    adu.unit = raw[0];
+    adu.pdu.assign(raw.begin() + 1, raw.end() - 1);
     return adu;
   }
   if (f.size() < 4) {
@@ -109,7 +185,48 @@ long Framer::rtu_frame_length() const {
   return -1;
 }
 
+void Framer::cut_ascii(Output& out) {
+  for (;;) {
+    // Bytes before ':' are noise.
+    auto start = std::find(buffer_.begin(), buffer_.end(), static_cast<std::uint8_t>(':'));
+    if (start != buffer_.begin()) {
+      Bytes noise(buffer_.begin(), start);
+      bool blank = std::all_of(noise.begin(), noise.end(), [](std::uint8_t c) { return c == '\r' || c == '\n' || c == ' '; });
+      if (!blank) out.errors.push_back(tr("bytes outside an ASCII frame discarded: {0}", to_hex(noise)));
+      buffer_.erase(buffer_.begin(), start);
+    }
+    if (buffer_.empty()) return;
+    auto lf = std::find(buffer_.begin() + 1, buffer_.end(), static_cast<std::uint8_t>('\n'));
+    auto again = std::find(buffer_.begin() + 1, lf, static_cast<std::uint8_t>(':'));
+    if (again != lf) {
+      // A new frame began before this one ended.
+      out.errors.push_back(tr("an ASCII frame cut short, discarded {0}", to_hex(Bytes(buffer_.begin(), again))));
+      buffer_.erase(buffer_.begin(), again);
+      continue;
+    }
+    if (lf == buffer_.end()) {
+      if (buffer_.size() > kMaxAsciiFrame) {
+        out.errors.push_back(tr("an ASCII frame without an end, discarded {0}", to_hex(buffer_)));
+        buffer_.clear();
+      }
+      return;
+    }
+    Bytes frame(buffer_.begin(), lf + 1);
+    buffer_.erase(buffer_.begin(), lf + 1);
+    std::string error;
+    if (!parse_adu(Mode::Ascii, frame, error)) {
+      out.errors.push_back(tr("{0}, discarded {1}", error, to_hex(frame)));
+      continue;
+    }
+    out.frames.push_back(std::move(frame));
+  }
+}
+
 void Framer::cut(Output& out) {
+  if (mode_ == Mode::Ascii) {
+    cut_ascii(out);
+    return;
+  }
   while (!buffer_.empty()) {
     if (mode_ == Mode::Tcp) {
       if (buffer_.size() < 6) return;

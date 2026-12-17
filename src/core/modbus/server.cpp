@@ -103,7 +103,7 @@ void Server::on_frame(const std::shared_ptr<Session>& s, const Bytes& frame) {
     log(LogKind::Error, s->channel->peer(), {}, tr("empty PDU, no response"));
     return;
   }
-  bool broadcast = options_.mode == Mode::Rtu && adu->unit == 0;
+  bool broadcast = options_.mode != Mode::Tcp && adu->unit == 0;
   if (!broadcast && options_.unit && *options_.unit != adu->unit) {
     log(LogKind::Info, s->channel->peer(), {}, tr("unit {0} is not ours, no response", adu->unit));
     return;
@@ -141,6 +141,10 @@ void Server::respond(const std::shared_ptr<Session>& s, const Adu& request, Byte
   if (rule && rule->action == FaultAction::BadChecksum) {
     if (options_.mode == Mode::Rtu) {
       bytes.back() ^= 0xFF;
+    } else if (options_.mode == Mode::Ascii) {
+      // The LRC's last hex digit, changed to another digit.
+      std::uint8_t& c = bytes[bytes.size() - 3];
+      c = c == '0' ? '1' : '0';
     } else {
       bytes[5] = static_cast<std::uint8_t>(bytes[5] + 1);  // MBAP length one too long
     }
