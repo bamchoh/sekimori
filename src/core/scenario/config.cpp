@@ -231,6 +231,8 @@ ServerConfig parse_server(const YAML::Node& node, const protocol::Protocol& defa
   sc.listen.port = sc.protocol->default_port();
   if (node["listen"]) {
     sc.listen = parse_endpoint(node["listen"], *sc.protocol);
+  } else if (!runs_over(*sc.protocol, sc.listen.type) && runs_over(*sc.protocol, "udp")) {
+    sc.listen.type = "udp";  // a UDP-only protocol (BACnet/IP)
   } else if (!runs_over(*sc.protocol, sc.listen.type)) {
     fail(node, "listen is missing ({0} runs over {1})", sc.protocol->title(), join(sc.protocol->transports()));
   }

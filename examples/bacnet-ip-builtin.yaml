@@ -1,0 +1,101 @@
+# BACnet/IP against the built-in server, with no port.
+# Run: sekimori-cli run examples/bacnet-ip-builtin.yaml
+name: BACnet/IP - normal and abnormal cases
+protocol: bacnet-ip
+target: { type: builtin }
+timeout_ms: 300
+
+server:
+  device_instance: 1001
+  device_name: Test device
+  objects:
+    - { type: AI, instance: 0, name: Room temperature, units: degrees-celsius, value: 21.5 }
+    - { type: AO, instance: 0, name: Valve, units: percent, relinquish_default: 10 }
+    - { type: AV, instance: 1, name: Setpoint, value: 22 }
+    - { type: BI, instance: 0, name: Alarm, value: 1 }
+    - { type: BO, instance: 2, name: Fan }
+    - { type: MSV, instance: 0, name: Mode, states: [Off, Auto, On], value: 2 }
+
+steps:
+  - name: Who-Is gets an I-Am (device, max APDU, segmentation, vendor)
+    request: { command: who_is }
+    expect: { status: ok, values: [1001, 1476, 3, 0], max_ms: 100 }
+
+  - name: the bytes on the wire (BVLC 81 0A, NPDU 01 00, ComplexACK 30, REAL 44)
+    request: { read: AI0 }
+    expect: { response: "81 0A 00 17 01 00 30 01 0C 0C 00 00 00 00 19 55 3E 44 41 AC 00 00 3F" }
+
+  - name: ReadProperty
+    request: { read: AI0.object-name }
+    expect: { values: ["Room temperature"] }
+  - request: { read: AI0.units }
+    expect: { values: [62] }
+  - request: { read: BI0 }
+    expect: { values: [1] }
+  - request: { read: "MSV0.state-text[2]" }
+    expect: { values: [Auto] }
+  - request: { read: "DEV1001.object-list[0]" }
+    expect: { values: [7] }
+  - request: { read: DEV4194303.object-name }
+    expect: { values: ["Test device"] }
+
+  - name: ReadPropertyMultiple
+    request: { read: [AI0, AI0.status-flags, AV1, MSV0] }
+    expect: { values: [21.5, "0000", 22, 2] }
+
+  - name: WriteProperty, then read back
+    request: { write: AV1, value: 23.5 }
+  - request: { read: AV1 }
+    expect: { values: [23.5] }
+  - request: { write: MSV0, value: 3 }
+  - request: { read: MSV0 }
+    expect: { values: [3] }
+
+  - name: a commandable output by priority (8 wins over 16; relinquished, the default comes back)
+    request: { write: AO0, value: 50, priority: 16 }
+  - request: { write: AO0, value: 75, priority: 8 }
+  - request: { read: AO0 }
+    expect: { values: [75] }
+  - request: { read: "AO0.priority-array[8]" }
+    expect: { values: [75] }
+  - request: { write: AO0, value: null, priority: 8 }
+  - request: { read: AO0 }
+    expect: { values: [50] }
+  - request: { write: AO0, value: null, priority: 16 }
+  - request: { read: AO0 }
+    expect: { values: [10] }
+
+  - name: the device refuses (errors, a reject)
+    request: { read: AI7 }
+    expect: { status: exception, exception: 31 }
+  - request: { read: AI0.number-of-states }
+    expect: { status: exception, exception: 32 }
+  - request: { write: AI0, value: 30 }
+    expect: { status: exception, exception: 40 }
+  - request: { write: MSV0, value: 4 }
+    expect: { status: exception, exception: 37 }
+  - request: { write: AV1, value: 1, type: unsigned }
+    expect: { status: exception, exception: 9 }
+  - request: { raw: "1F" }
+    expect: { status: exception, exception: 9 }
+
+  - name: an input can be written while out of service
+    request: { write: AI0.out-of-service, value: true }
+  - request: { write: AI0, value: 30 }
+  - request: { read: AI0.status-flags }
+    expect: { values: ["0001"] }
+
+  - name: the device answers with an error on purpose
+    request: { read: AV1 }
+    faults: [ { action: exception, exception_code: 31, function: read_property } ]
+    expect: { status: exception, exception: 31 }
+
+  - name: no answer is a timeout
+    request: { read: AV1 }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }
+
+  - name: an answer for another invoke ID is not taken
+    request: { read: AV1 }
+    faults: [ { action: wrong_transaction_id } ]
+    expect: { status: timeout }
