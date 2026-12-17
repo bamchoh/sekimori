@@ -51,3 +51,27 @@ export function tagsFromRows(rows: TagRow[]): Record<string, string> | undefined
 export function newTagName(rows: TagRow[]): string {
   for (let i = 1; ; ++i) if (!rows.some((r) => r.name === `Tag${i}`)) return `Tag${i}`;
 }
+
+// The values view of a running tag server: every tag in one list; an array shows a few values
+// until it is opened, then its elements, TAG_PAGE at a time.
+export const TAG_PREVIEW = 4;
+export const TAG_PAGE = 100;
+
+// How many values to read for a tag of `size` elements (open: the array is unfolded; shown: how
+// many of its elements are listed).
+export function tagReadCount(size: number, open: boolean, shown: number): number {
+  if (size <= 1) return Math.max(0, size);
+  return Math.min(size, open ? Math.max(1, shown) : TAG_PREVIEW);
+}
+
+// "1, 2, 3, 4, …" for a folded array.
+export function tagPreview(values: string[], size: number): string {
+  const head = values.slice(0, Math.min(values.length, TAG_PREVIEW)).join(", ");
+  return size > TAG_PREVIEW ? `${head}, …` : head;
+}
+
+// The tags whose name has the text in it (case ignored); all of them for "".
+export function filterTags<T extends { name: string }>(tags: T[], text: string): T[] {
+  const s = text.trim().toLowerCase();
+  return s === "" ? tags : tags.filter((t) => t.name.toLowerCase().includes(s));
+}
