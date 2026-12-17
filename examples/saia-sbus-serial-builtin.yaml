@@ -1,0 +1,31 @@
+# SAIA S-Bus in the serial data mode (B5h frames, C5h escapes) against the built-in server.
+# Run: sekimori-cli run examples/saia-sbus-serial-builtin.yaml
+name: SAIA S-Bus (serial data mode) - normal and abnormal cases
+protocol: saia-sbus
+target: { type: builtin }
+station: 1
+framing: serial
+timeout_ms: 300
+
+server:
+  data:
+    R: { 20: [-1245380608, 100, 200] }
+
+steps:
+  - name: read registers; the first value holds B5h and C5h, sent escaped
+    request: { read: R20, count: 3 }
+    expect: { status: ok, values: [-1245380608, 100, 200] }
+
+  - name: the request on the wire is the one checked on a real meter
+    request: { raw: "06 08 00 14" }
+    expect: { status: ok }
+
+  - name: write and read back
+    request: { write: R30, values: [181, 197] }
+  - request: { read: R30, count: 2 }
+    expect: { values: [181, 197] }
+
+  - name: a bad CRC in the answer is an error
+    request: { read: R20 }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }

@@ -1,0 +1,15 @@
+# A Saia PCD for a device under test (e.g. an HMI or a SCADA), on S-Bus. Here it listens on UDP
+# port 5050 (Ether-S-Bus). The same server answers the serial data mode (B5h frames) on a COM port:
+#   listen: { type: serial, port: COM3, baud_rate: 38400, data_bits: 8, parity: none, stop_bits: 1 }
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-saia-sbus.yaml
+protocol: saia-sbus
+listen: { type: udp, host: 0.0.0.0, port: 5050 }
+station: 10
+data:
+  R: { 0: [100, 200, 300] }
+  F: { 0: [1, 0, 1] }
+faults:
+  # reads of R50..R59 are refused with NAK 1
+  - { action: exception, function: read_registers, area: R, address: 50..59, exception_code: 1 }
+simulate:
+  - { action: increment, area: R, address: 0, every_ms: 1000 }
