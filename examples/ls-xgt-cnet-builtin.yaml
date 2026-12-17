@@ -1,0 +1,61 @@
+# LS ELECTRIC XGT dedicated protocol on a serial line (Cnet) against the built-in server, with no
+# port. Run: sekimori-cli run examples/ls-xgt-cnet-builtin.yaml
+name: LS ELECTRIC XGT (Cnet) - normal and abnormal cases
+protocol: ls-xgt-cnet
+target: { type: builtin }
+station: 1
+sum_check: on    # lowercase commands (r, w) with the BCC
+timeout_ms: 300
+
+server:
+  station: 1
+  data:
+    D: { 0: [100, 65535] }
+    M: { 10: [0x0005] }
+
+steps:
+  - name: read words (individual read, SS)
+    request: { read: "%DW0", count: 2 }
+    expect: { status: ok, values: [100, 65535], max_ms: 100 }
+
+  - name: the answer on the wire (ACK, station, command, type, blocks, length, value, ETX, BCC)
+    request: { read: "%DW0" }
+    expect: { response: "06 30 31 72 53 53 30 31 30 32 30 30 36 34 03 30 46" }
+
+  - name: write then read back, several variables in one request
+    request: { write: ["%DW10", "%DW20"], values: [16, 300] }
+  - request: { read: ["%DW10", "%DW20"] }
+    expect: { values: [16, 300] }
+
+  - name: bits are counted from bit 0 of word 0 (%MX160 is M10 bit 0)
+    request: { read: ["%MX160", "%MX161", "%MX162"] }
+    expect: { values: [1, 0, 1] }
+
+  - name: continuous write and read (SB)
+    request: { write_continuous: "%DW40", values: [1, 2, 3] }
+  - request: { read_continuous: "%DW40", count: 4 }
+    expect: { values: [1, 2, 3, 0] }
+
+  - name: a device the CPU does not have (NAK 1132)
+    request: { raw: "RSS0106%YW100" }
+    expect: { status: exception, exception: 0x1132 }
+
+  - name: the CPU answers an error on purpose
+    request: { read: "%DW0" }
+    faults: [ { action: exception, exception_code: 0x0011, function: read } ]
+    expect: { status: exception, exception: 0x0011 }
+
+  - name: no answer is a timeout
+    request: { read: "%DW0" }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }
+
+  - name: an answer from another station is an error
+    request: { read: "%DW0" }
+    faults: [ { action: wrong_unit } ]
+    expect: { status: error }
+
+  - name: a bad BCC in the answer is an error
+    request: { read: "%DW0" }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }
