@@ -1,0 +1,17 @@
+# An LS ELECTRIC XGT CPU with a Cnet (serial) port, for a device under test (e.g. an HMI), on the
+# XGT dedicated protocol. Here it listens on TCP, as through a serial-to-Ethernet gateway.
+# For a COM port:
+#   listen: { type: serial, port: COM3, baud_rate: 9600, data_bits: 8, parity: none, stop_bits: 1 }
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-ls-xgt-cnet.yaml
+protocol: ls-xgt-cnet
+listen: { type: tcp, host: 0.0.0.0, port: 10001 }
+station: 1
+bit_index: decimal   # %MX160 = M10 bit 0; hex: %MX100 = M10 bit 0
+data:
+  D: { 0: [100, 200, 300] }
+  M: { 0: [0x00FF] }
+faults:
+  # writes to D10 are refused with NAK 7132
+  - { action: exception, area: D, address: 10, function: write, exception_code: 0x7132 }
+simulate:
+  - { action: increment, area: D, address: 0, every_ms: 1000 }

@@ -15,6 +15,7 @@
 #include "../compoway_f/protocol.hpp"
 #include "../df1/protocol.hpp"
 #include "../ads/protocol.hpp"
+#include "../xgt/protocol.hpp"
 #include "../yaml_util.hpp"
 
 namespace sekimori::protocol {
@@ -88,6 +89,8 @@ Registry& registry() {
     reg.add(compoway_f::make_protocol());
     reg.add(df1::make_protocol());
     reg.add(ads::make_protocol());
+    reg.add(xgt::make_protocol());
+    reg.add(xgt::make_cnet_protocol());
     return reg;
   }();
   return r;

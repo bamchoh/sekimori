@@ -1,0 +1,67 @@
+# LS ELECTRIC XGT dedicated protocol over Ethernet (FEnet) against the built-in server, with no
+# network port. Run: sekimori-cli run examples/ls-xgt-builtin.yaml
+name: LS ELECTRIC XGT (FEnet) - normal and abnormal cases
+protocol: ls-xgt
+target: { type: builtin }
+timeout_ms: 300
+
+server:
+  cpu: xgk
+  data:
+    D: { 0: [100, 65535] }
+    M: { 10: [0x0005] }
+
+steps:
+  - name: read words (individual read)
+    request: { read: "%DW0", count: 2 }
+    expect: { status: ok, values: [100, 65535], max_ms: 100 }
+
+  - name: the answer on the wire (header, then 55h, data type, error status, blocks, length, data)
+    request: { read: "%DW0" }
+    expect: { response: "4C 53 49 53 2D 58 47 54 00 00 01 01 A0 11 02 00 0E 00 00 1E 55 00 02 00 00 00 00 00 01 00 02 00 64 00" }
+
+  - name: write then read back, several variables in one request
+    request: { write: ["%DW10", "%DW20"], values: [16, 300] }
+  - request: { read: ["%DW10", "%DW20"] }
+    expect: { values: [16, 300] }
+
+  - name: bits are counted from bit 0 of word 0 (%MX160 is M10 bit 0)
+    request: { read: ["%MX160", "%MX161", "%MX162"] }
+    expect: { values: [1, 0, 1] }
+
+  - name: a double word is two words, low word first
+    request: { write: "%DD50", value: 70000 }
+  - request: { read: "%DW100", count: 2 }
+    expect: { values: [4464, 1] }
+
+  - name: continuous read and write, in bytes
+    request: { write_continuous: "%DB400", values: [1, 2, 3] }
+  - request: { read_continuous: "%DB400", count: 4 }
+    expect: { values: [1, 2, 3, 0] }
+
+  - name: the CPU status
+    request: { command: status }
+    expect: { status: ok }
+
+  - name: a device the CPU does not have (NAK 0003)
+    request: { raw: "54 00 02 00 00 00 01 00 06 00 25 59 57 31 30 30" }
+    expect: { status: exception, exception: 3 }
+
+  - name: past the end of the device (NAK 0004)
+    request: { raw: "54 00 02 00 00 00 01 00 06 00 25 5A 57 32 35 36" }  # %ZW256
+    expect: { status: exception, exception: 4 }
+
+  - name: the CPU answers an error on purpose
+    request: { read: "%DW0" }
+    faults: [ { action: exception, exception_code: 0x1201, function: read } ]
+    expect: { status: exception, exception: 0x1201 }
+
+  - name: no answer is a timeout
+    request: { read: "%DW0" }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }
+
+  - name: a bad BCC in the answer is an error
+    request: { read: "%DW0" }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }
