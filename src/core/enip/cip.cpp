@@ -25,6 +25,7 @@ const ServiceName kServices[] = {
     {service::multiple_service, "multiple_service"},
     {service::get_attributes_all, "get_attributes_all"},
     {service::get_attribute_single, "get_attribute_single"},
+    {service::set_attribute_single, "set_attribute_single"},
     {service::get_instance_attribute_list, "get_instance_attribute_list"},
     {service::forward_open, "forward_open"},
     {service::large_forward_open, "large_forward_open"},
@@ -294,6 +295,23 @@ std::string status_text(std::uint8_t general, const std::vector<std::uint16_t>& 
     out += " (" + tr("extended status {0}", std::string("0x") + buf);
     if (e == status::ext_range) out += ": " + tr("past the end of the tag");
     if (e == status::ext_type) out += ": " + tr("the type does not match");
+    if (general == status::connection_failure) {
+      switch (e) {
+        case 0x0100: out += ": " + tr("connection in use or duplicate Forward Open"); break;
+        case 0x0103: out += ": " + tr("transport class and trigger not supported"); break;
+        case 0x0106: out += ": " + tr("ownership conflict"); break;
+        case 0x0107: out += ": " + tr("connection not found"); break;
+        case 0x0108: out += ": " + tr("invalid network connection parameter"); break;
+        case 0x0109: out += ": " + tr("invalid connection size"); break;
+        case 0x0110: out += ": " + tr("target for connection not configured"); break;
+        case 0x0111: out += ": " + tr("RPI not supported"); break;
+        case 0x0117: out += ": " + tr("invalid connection point"); break;
+        case 0x0119: out += ": " + tr("non-listen only connection not opened"); break;
+        case 0x0203: out += ": " + tr("connection timed out"); break;
+        case 0x0315: out += ": " + tr("invalid segment in connection path"); break;
+        default: break;
+      }
+    }
     out += ")";
   }
   return out;

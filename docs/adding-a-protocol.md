@@ -160,6 +160,11 @@ the server listens on besides the main endpoint (same host), each with a `role`.
 `attach` gets that role. A client opens them with `settings.open_channel(spec, callback)`: to the
 target's host, or to the built-in server when the target is `builtin`.
 
+A server that must send first on an extra UDP listener (before the peer has sent anything)
+calls `settings.open_peer(role, host, port, error)`: it gets a channel from that listener to the
+address, attached as that role. EtherNet/IP sends its I/O data to the scanner this way. A session
+whose bytes come every few milliseconds can keep them out of the log (`ServerBase::log_traffic`).
+
 ## How EtherNet/IP fits
 
 `src/core/enip` is the tag protocol example (`tests/test_enip.cpp`, `examples/enip-builtin.yaml`).
@@ -168,7 +173,7 @@ target's host, or to the built-in server when the target is `builtin`.
 |---|---|
 | explicit messaging, TCP 44818 | the main channel; `default_port()` 44818 |
 | RegisterSession, Forward Open | the client's handshake (`protocol::RequestClient`); the server answers them on the main channel |
-| implicit I/O, UDP 2222 | not done; it would be `extra_listeners()` → `{ role: "io", type: "udp", port: 2222 }` |
+| implicit I/O, UDP 2222 (adapter side, `src/core/enip/io.*`) | `extra_listeners()` → `{ role: "io", type: "udp", port: 2222 }` when the server file declares `assemblies:`; the server sends first with `settings.open_peer("io", host, port)`, and turns off the byte log of that role (`ServerBase::log_traffic`) |
 | tags (`Speed`, `Counts[3]`) and their CIP types | `address_style()` Tags; `areas()` from `tags:` |
 | `request: { read: Speed, count: 1 }` / `{ write: Speed, value: 1.5 }` | `parse_request` |
 | CIP general status | `exc_code`, so `expect: { exception: 5 }` works |

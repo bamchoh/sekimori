@@ -128,11 +128,14 @@ class ServerBase : public Server, public std::enable_shared_from_this<ServerBase
       auto self = weak.lock();
       auto s = ws.lock();
       if (!self || !s) return;
-      self->log(LogKind::Rx, s->peer, {}, data);
+      if (self->log_traffic(*s)) self->log(LogKind::Rx, s->peer, {}, data);
       self->on_data(s, data);
     };
-    ev.on_sent = [weak, peer = s->peer](const Bytes& data) {
-      if (auto self = weak.lock()) self->log(LogKind::Tx, peer, {}, data);
+    ev.on_sent = [weak, ws, peer = s->peer](const Bytes& data) {
+      auto self = weak.lock();
+      if (!self) return;
+      auto s = ws.lock();
+      if (!s || self->log_traffic(*s)) self->log(LogKind::Tx, peer, {}, data);
     };
     ev.on_closed = [weak, ws, peer = s->peer](const std::string& reason) {
       auto self = weak.lock();
@@ -160,6 +163,8 @@ class ServerBase : public Server, public std::enable_shared_from_this<ServerBase
   // A channel was attached (before any data) / closed (before its session is dropped).
   virtual void on_attached(const SessionPtr&) {}
   virtual void on_closed(const SessionPtr&) {}
+  // Whether every byte on this session is logged (false for cyclic data, like EtherNet/IP I/O).
+  virtual bool log_traffic(const SessionT&) const { return true; }
 
   // The whole frames in data: a datagram is one frame (checked against the cutter's measure),
   // a stream is cut. Errors are logged; on a broken stream the buffered bytes are dropped, so

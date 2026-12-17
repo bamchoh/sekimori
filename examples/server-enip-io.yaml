@@ -1,0 +1,35 @@
+# An EtherNet/IP adapter with I/O (implicit messaging) for a scanner (a PLC, a test program) to
+# connect to: it opens a class 1 connection with Forward Open, then both sides send their
+# assemblies every RPI over UDP 2222.
+#
+#   input  (T->O, sent by this server):     assembly 100 = Status, Counter, Temperature (12 bytes)
+#   output (O->T, written by the scanner):  assembly 150 = Command, Setpoint (8 bytes)
+#   configuration:                          assembly 151 (any; its data is not used)
+#   input only / listen only:               O->T connection points 198 / 199
+#
+# In the scanner (RSLogix / Studio 5000 "Generic Ethernet Module", data format SINT):
+# input 100 size 12, output 150 size 8, configuration 151 size 0.
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-enip-io.yaml
+protocol: enip
+listen: { type: tcp, host: 0.0.0.0, port: 44818 }
+identity: { vendor: 1, device_type: 0x0C, product_code: 0x0001, product_name: "sekimori adapter" }
+tags:
+  Status: DINT
+  Counter: DINT
+  Temperature: REAL
+  Command: DINT
+  Setpoint: REAL
+assemblies:
+  100: [Status, Counter, Temperature]
+  150: [Command, Setpoint]
+io: { port: 2222, run_idle: true }
+data:
+  Status: 1
+  Temperature: 21.5
+simulate:
+  # Counter counts up every 100 ms: the scanner sees the input change
+  - { action: increment, area: Counter, every_ms: 100 }
+faults:
+  # From the 200th T->O packet, 50 are not sent: the scanner's connection times out
+  # (with an RPI of 10 ms and a timeout of 4 x RPI)
+  - { function: io, unit: 100, action: no_response, skip: 200, count: 50 }
