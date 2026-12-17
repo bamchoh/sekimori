@@ -22,7 +22,7 @@ describe("YAML", () => {
     const text = toYaml(NEW_SCENARIO);
     const back = fromYaml(text);
     expect(back.steps).toEqual(NEW_SCENARIO.steps);
-    expect(back.server?.data?.holding_registers?.[0]).toEqual([1, 2, 3]);
+    expect((back.server?.data?.holding_registers as Record<string, unknown> | undefined)?.[0]).toEqual([1, 2, 3]);
     expect(text).toContain("target: { type: builtin }");
     expect(text).toContain("request: { function: read_holding_registers, address: 0, count: 3 }");
     expect(text).toContain("holding_registers: { 0: [ 1, 2, 3 ] }");

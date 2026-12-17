@@ -1,0 +1,87 @@
+// What the program says about each protocol (GET /api/protocols), so the forms offer the right
+// choices: functions and fault actions for fault rules, areas for data and simulate, the request
+// form, and the protocol's own keys. A new protocol in the C++ code shows up here by itself.
+import { createContext, useContext } from "react";
+
+export interface AreaInfo {
+  name: string;
+  type: string; // BOOL, INT, UINT, DINT, REAL, ...
+  size: number;
+}
+
+export interface ProtocolInfo {
+  name: string;
+  title: string;
+  default_port: number;
+  address_style: "registers" | "tags";
+  functions: string[];
+  fault_actions: string[];
+  client_keys: string[];
+  server_keys: string[];
+  request_form: string; // "modbus", or "yaml" (a text box)
+  areas: AreaInfo[]; // fixed areas of a register protocol; [] for tags (the server file declares them)
+}
+
+const MODBUS_AREAS: AreaInfo[] = [
+  { name: "coils", type: "BOOL", size: 65536 },
+  { name: "discrete_inputs", type: "BOOL", size: 65536 },
+  { name: "holding_registers", type: "UINT", size: 65536 },
+  { name: "input_registers", type: "UINT", size: 65536 },
+];
+
+const modbus = (name: string, title: string): ProtocolInfo => ({
+  name,
+  title,
+  default_port: 502,
+  address_style: "registers",
+  functions: [
+    "read_coils",
+    "read_discrete_inputs",
+    "read_holding_registers",
+    "read_input_registers",
+    "write_single_coil",
+    "write_single_register",
+    "write_multiple_coils",
+    "write_multiple_registers",
+  ],
+  fault_actions: [
+    "delay",
+    "no_response",
+    "exception",
+    "corrupt",
+    "truncate",
+    "bad_checksum",
+    "wrong_transaction_id",
+    "wrong_unit",
+    "wrong_function",
+    "garbage",
+    "duplicate",
+    "split",
+    "disconnect",
+    "close_after_reply",
+  ],
+  client_keys: ["unit"],
+  server_keys: ["unit"],
+  request_form: "modbus",
+  areas: MODBUS_AREAS,
+});
+
+// Used until the program answers (and in tests).
+export const KNOWN_PROTOCOLS: ProtocolInfo[] = [modbus("modbus-tcp", "Modbus TCP"), modbus("modbus-rtu", "Modbus RTU")];
+
+export const ProtocolsContext = createContext<ProtocolInfo[]>(KNOWN_PROTOCOLS);
+
+export function useProtocols(): ProtocolInfo[] {
+  return useContext(ProtocolsContext);
+}
+
+// The protocol by name; the first one (the default) when the name is missing or unknown.
+export function findProtocol(list: ProtocolInfo[], name: string | undefined): ProtocolInfo {
+  return list.find((p) => p.name === name) ?? list[0] ?? KNOWN_PROTOCOLS[0];
+}
+
+export function useProtocol(name: string | undefined): ProtocolInfo {
+  return findProtocol(useProtocols(), name);
+}
+
+export const isBitType = (type: string | undefined) => type === "BOOL";

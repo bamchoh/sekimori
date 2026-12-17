@@ -1,6 +1,7 @@
 // Editing a list of fault rules.
-import { FAULT_ACTIONS, FAULT_PARAMS, FUNCTIONS, type Fault } from "../model";
-import { useT, type Key } from "../i18n";
+import { FAULT_PARAMS, type Fault } from "../model";
+import { hasKey, useT, type Key } from "../i18n";
+import type { ProtocolInfo } from "../protocols";
 import { IconButton, NumInput, Select, TextInput } from "./Fields";
 
 const PARAM_LABEL: Partial<Record<keyof Fault, Key>> = {
@@ -13,7 +14,16 @@ const PARAM_LABEL: Partial<Record<keyof Fault, Key>> = {
   split_delay_ms: "fault.splitDelay",
 };
 
-export function FaultList({ faults, onChange }: { faults: Fault[] | undefined; onChange: (f: Fault[] | undefined) => void }) {
+// The actions and functions offered are the protocol's.
+export function FaultList({
+  faults,
+  protocol,
+  onChange,
+}: {
+  faults: Fault[] | undefined;
+  protocol: ProtocolInfo;
+  onChange: (f: Fault[] | undefined) => void;
+}) {
   const { t } = useT();
   const list = faults ?? [];
   const set = (i: number, f: Fault) => onChange(list.map((x, k) => (k === i ? f : x)));
@@ -28,13 +38,16 @@ export function FaultList({ faults, onChange }: { faults: Fault[] | undefined; o
           <Select
             label={t("fault.action")}
             value={f.action}
-            options={FAULT_ACTIONS.map((a) => ({ value: a, label: `${a} — ${t(`fault.${a}.title` as Key)}` }))}
+            options={protocol.fault_actions.map((a) => {
+              const key = `fault.${a}.title`;
+              return { value: a, label: hasKey(key) ? `${a} — ${t(key)}` : a };
+            })}
             onChange={(a) => set(i, { ...f, action: a ?? "delay" })}
           />
           <Select
             label={t("fault.function")}
             value={f.function === undefined ? undefined : String(f.function)}
-            options={FUNCTIONS.map((fn) => ({ value: fn, label: fn }))}
+            options={protocol.functions.map((fn) => ({ value: fn, label: fn }))}
             empty={t("form.any")}
             onChange={(v) => set(i, { ...f, function: v })}
           />

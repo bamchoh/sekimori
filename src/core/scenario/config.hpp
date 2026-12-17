@@ -1,27 +1,22 @@
 #pragma once
 // Settings read from YAML files: where to connect or listen, the built-in server, fault rules.
+// Protocol-neutral: a protocol reads its own keys (protocol::Protocol).
 #include <cstdint>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
-#include "../fault.hpp"
-#include "../modbus/frame.hpp"
-#include "../transport/serial.hpp"
-#include "simulate.hpp"
+#include <nlohmann/json.hpp>
 
-namespace YAML {
-class Node;
-}
+#include "../fault.hpp"
+#include "../protocol/protocol.hpp"
+#include "../transport/serial.hpp"
+#include "../yaml_util.hpp"
+#include "simulate.hpp"
 
 namespace sekimori::scenario {
 
-// A mistake in a file. The message says where ("line 12: ...").
-class ConfigError : public std::runtime_error {
- public:
-  using std::runtime_error::runtime_error;
-};
+using sekimori::ConfigError;
 
 struct Endpoint {
   std::string type = "tcp";  // tcp | udp | serial | builtin
@@ -30,36 +25,45 @@ struct Endpoint {
   transport::SerialSettings serial;
 };
 
+// `data:` — area: { address: [values] }. Checked against the areas when the config is read.
 struct InitialData {
-  std::string area;  // coils | discrete_inputs | holding_registers | input_registers
-  std::uint16_t address = 0;
-  std::vector<std::uint16_t> values;
+  std::string area;
+  std::uint32_t address = 0;
+  std::vector<nlohmann::json> values;
 };
 
 struct ServerConfig {
-  modbus::Mode mode = modbus::Mode::Tcp;
+  const protocol::Protocol* protocol = &protocol::default_protocol();
+  protocol::OptionsPtr options;  // the protocol's own keys (Modbus: unit)
   Endpoint listen;
-  std::optional<std::uint8_t> unit;
   std::vector<InitialData> data;
   std::vector<FaultRule> faults;
   std::vector<SimRule> simulate;
   // Where the values are kept between runs ("" = not kept). Relative to the workspace.
   std::string persist;
+
+  // The areas the server holds (from the protocol and its options).
+  std::vector<protocol::AreaInfo> areas() const;
 };
 
-Endpoint parse_endpoint(const YAML::Node& node);
-std::vector<FaultRule> parse_faults(const YAML::Node& node);
-ServerConfig parse_server(const YAML::Node& node, modbus::Mode default_mode);
+// The protocol named by `protocol:` (default modbus-tcp). Throws ConfigError.
+const protocol::Protocol& parse_protocol(const YAML::Node& node);
+Endpoint parse_endpoint(const YAML::Node& node, std::uint16_t default_port = 502);
+std::vector<FaultRule> parse_faults(const YAML::Node& node, const protocol::Protocol& protocol);
+ServerConfig parse_server(const YAML::Node& node, const protocol::Protocol& default_protocol);
 std::vector<InitialData> parse_data(const YAML::Node& node);
 std::vector<SimRule> parse_simulate(const YAML::Node& node);
 
-// The values of a store as the YAML of `data:` (non-zero runs only), and back.
-std::string data_to_yaml(modbus::DataStore& store);
+// Puts `data` into memory. Returns an error ("" when all fit).
+std::string apply_data(protocol::Memory& memory, const std::vector<InitialData>& data);
+
+// The values of a memory as the YAML of `data:` (non-zero runs only), and back.
+std::string data_to_yaml(const protocol::Memory& memory);
 std::vector<InitialData> parse_data_text(const std::string& yaml);
 
-// A whole server file (for `sekimori serve`).
+// A whole server file (for "Start as server").
 ServerConfig parse_server_text(const std::string& yaml);
-// A fault list on its own (for the HTTP API).
-std::vector<FaultRule> parse_faults_text(const std::string& yaml);
+// A fault list on its own (for the HTTP API), for a server of this protocol.
+std::vector<FaultRule> parse_faults_text(const std::string& yaml, const protocol::Protocol& protocol);
 
 }  // namespace sekimori::scenario

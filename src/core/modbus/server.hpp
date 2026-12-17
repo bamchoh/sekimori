@@ -10,6 +10,7 @@
 
 #include "../fault.hpp"
 #include "../log.hpp"
+#include "../protocol/protocol.hpp"
 #include "../transport/channel.hpp"
 #include "frame.hpp"
 #include "pdu.hpp"
@@ -22,33 +23,33 @@ struct ServerOptions {
   int rtu_gap_ms = 20;               // RTU: a gap this long ends a frame of unknown length
 };
 
-class Server : public std::enable_shared_from_this<Server> {
+class Server : public protocol::Server, public std::enable_shared_from_this<Server> {
  public:
+  // memory: laid out as memory_areas() (made when null).
   static std::shared_ptr<Server> create(asio::io_context& io, ServerOptions options,
-                                        std::shared_ptr<DataStore> store = nullptr,
+                                        std::shared_ptr<protocol::Memory> memory = nullptr,
                                         std::shared_ptr<FaultInjector> faults = nullptr);
 
-  void attach(transport::ChannelPtr channel);
+  void attach(transport::ChannelPtr channel, const std::string& role = "main") override;
   // Closes every attached channel.
-  void stop();
+  void stop() override;
 
-  void set_log(LogSink sink) { log_ = std::move(sink); }
-  DataStore& store() { return *store_; }
+  void set_log(LogSink sink) override { log_ = std::move(sink); }
+  protocol::Memory& memory() { return *store_; }
   FaultInjector& faults() { return *faults_; }
   std::size_t channel_count() const { return sessions_.size(); }
 
  private:
   struct Session;
-  Server(asio::io_context& io, ServerOptions options, std::shared_ptr<DataStore> store,
+  Server(asio::io_context& io, ServerOptions options, std::shared_ptr<protocol::Memory> store,
          std::shared_ptr<FaultInjector> faults);
   void on_frame(const std::shared_ptr<Session>& s, const Bytes& frame);
   void respond(const std::shared_ptr<Session>& s, const Adu& request, Bytes response_pdu);
-  void send_later(const std::shared_ptr<Session>& s, int delay_ms, std::function<void()> action);
   void log(LogKind kind, const std::string& peer, Bytes data, std::string text);
 
   asio::io_context& io_;
   ServerOptions options_;
-  std::shared_ptr<DataStore> store_;
+  std::shared_ptr<protocol::Memory> store_;
   std::shared_ptr<FaultInjector> faults_;
   std::set<std::shared_ptr<Session>> sessions_;
   LogSink log_;

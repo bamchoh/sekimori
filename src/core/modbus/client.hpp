@@ -19,15 +19,16 @@
 #include <asio.hpp>
 
 #include "../log.hpp"
+#include "../protocol/protocol.hpp"
 #include "../transport/channel.hpp"
 #include "frame.hpp"
 #include "pdu.hpp"
 
 namespace sekimori::modbus {
 
-enum class Status { Ok, Exception, Timeout, Error };
-const char* status_name(Status s);
-std::optional<Status> parse_status(const std::string& text);
+using protocol::Status;
+using protocol::status_name;
+using protocol::parse_status;
 
 struct Result {
   Status status = Status::Error;

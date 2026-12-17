@@ -201,10 +201,15 @@ std::optional<ResponseData> decode_response(const Request& r, const Bytes& pdu, 
   return out;
 }
 
-DataStore::DataStore()
-    : coils(65536, false), discrete_inputs(65536, false), holding_registers(65536, 0), input_registers(65536, 0) {}
+std::vector<protocol::AreaInfo> memory_areas() {
+  using protocol::ValueType;
+  return {{"coils", ValueType::Bool, 65536},
+          {"discrete_inputs", ValueType::Bool, 65536},
+          {"holding_registers", ValueType::UInt, 65536},
+          {"input_registers", ValueType::UInt, 65536}};
+}
 
-Bytes process_request(DataStore& store, const Bytes& req) {
+Bytes process_request(protocol::Memory& store, const Bytes& req) {
   if (req.empty()) return exception_pdu(0, exc_code::illegal_function);
   std::uint8_t f = req[0];
   auto bad_value = [&] { return exception_pdu(f, exc_code::illegal_data_value); };
@@ -218,8 +223,9 @@ Bytes process_request(DataStore& store, const Bytes& req) {
       std::uint16_t addr = be16(req, 1), qty = be16(req, 3);
       if (qty < 1 || qty > 2000) return bad_value();
       if (addr + qty > 65536) return bad_address();
-      auto& area = f == fc::read_coils ? store.coils : store.discrete_inputs;
-      std::vector<bool> bits(area.begin() + addr, area.begin() + addr + qty);
+      std::size_t a = f == fc::read_coils ? area::coils : area::discrete_inputs;
+      std::vector<bool> bits;
+      for (std::size_t i = 0; i < qty; ++i) bits.push_back(store.get(a, addr + i) != 0);
       Bytes packed = pack_bits(bits);
       Bytes out{f, static_cast<std::uint8_t>(packed.size())};
       out.insert(out.end(), packed.begin(), packed.end());
@@ -231,21 +237,21 @@ Bytes process_request(DataStore& store, const Bytes& req) {
       std::uint16_t addr = be16(req, 1), qty = be16(req, 3);
       if (qty < 1 || qty > 125) return bad_value();
       if (addr + qty > 65536) return bad_address();
-      auto& area = f == fc::read_holding_registers ? store.holding_registers : store.input_registers;
+      std::size_t a = f == fc::read_holding_registers ? area::holding_registers : area::input_registers;
       Bytes out{f, static_cast<std::uint8_t>(qty * 2)};
-      for (std::size_t i = 0; i < qty; ++i) put16(out, area[addr + i]);
+      for (std::size_t i = 0; i < qty; ++i) put16(out, static_cast<std::uint16_t>(store.get(a, addr + i)));
       return out;
     }
     case fc::write_single_coil: {
       if (req.size() != 5) return bad_value();
       std::uint16_t addr = be16(req, 1), value = be16(req, 3);
       if (value != 0xFF00 && value != 0x0000) return bad_value();
-      store.coils[addr] = value == 0xFF00;
+      store.set(area::coils, addr, value == 0xFF00 ? 1 : 0);
       return req;
     }
     case fc::write_single_register: {
       if (req.size() != 5) return bad_value();
-      store.holding_registers[be16(req, 1)] = be16(req, 3);
+      store.set(area::holding_registers, be16(req, 1), be16(req, 3));
       return req;
     }
     case fc::write_multiple_coils: {
@@ -254,7 +260,7 @@ Bytes process_request(DataStore& store, const Bytes& req) {
       std::size_t bytes = req[5];
       if (qty < 1 || qty > 1968 || bytes != (qty + 7u) / 8u || req.size() != 6 + bytes) return bad_value();
       if (addr + qty > 65536) return bad_address();
-      for (std::size_t i = 0; i < qty; ++i) store.coils[addr + i] = (req[6 + i / 8] >> (i % 8)) & 1;
+      for (std::size_t i = 0; i < qty; ++i) store.set(area::coils, addr + i, (req[6 + i / 8] >> (i % 8)) & 1);
       return Bytes(req.begin(), req.begin() + 5);
     }
     case fc::write_multiple_registers: {
@@ -263,7 +269,7 @@ Bytes process_request(DataStore& store, const Bytes& req) {
       std::size_t bytes = req[5];
       if (qty < 1 || qty > 123 || bytes != qty * 2u || req.size() != 6 + bytes) return bad_value();
       if (addr + qty > 65536) return bad_address();
-      for (std::size_t i = 0; i < qty; ++i) store.holding_registers[addr + i] = be16(req, 6 + i * 2);
+      for (std::size_t i = 0; i < qty; ++i) store.set(area::holding_registers, addr + i, be16(req, 6 + i * 2));
       return Bytes(req.begin(), req.begin() + 5);
     }
   }

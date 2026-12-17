@@ -1,15 +1,16 @@
 #include "scenario.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <sstream>
 
-#include "../modbus/server.hpp"
+#include "../i18n.hpp"
 #include "../transport/loopback.hpp"
 #include "../transport/tcp.hpp"
 #include "../transport/udp.hpp"
+#include "../yaml_util.hpp"
 #include "server_host.hpp"
-#include "../i18n.hpp"
-#include "yaml_util.hpp"
 
 namespace sekimori::scenario {
 
@@ -19,68 +20,21 @@ using namespace yaml_util;
 
 namespace {
 
-std::vector<std::uint16_t> word_list(const YAML::Node& node) {
-  std::vector<std::uint16_t> out;
-  if (node.IsSequence()) {
-    for (const auto& v : node) out.push_back(word_value(v));
-  } else {
-    out.push_back(word_value(node));
-  }
-  return out;
-}
-
-modbus::Request parse_request(const YAML::Node& n) {
-  if (!n.IsMap()) fail(n, "request must be a map (function, address, count / value / values) or { raw: \"hex\" }");
-  check_keys(n, {"function", "address", "count", "value", "values", "raw"});
-  modbus::Request r;
-  if (n["raw"]) {
-    auto bytes = parse_hex(text(n["raw"], "raw"));
-    if (!bytes || bytes->empty()) fail(n["raw"], "raw must be hex bytes of the PDU (\"03 00 00 00 01\")");
-    r.raw_pdu = *bytes;
-    r.function = (*bytes)[0];
-    return r;
-  }
-  if (!n["function"]) fail(n, "request needs function (or raw)");
-  auto f = modbus::parse_function(text(n["function"], "function"));
-  if (!f) fail(n["function"], "unknown function \"{0}\"", n["function"].Scalar());
-  r.function = *f;
-  if (n["address"]) r.address = static_cast<std::uint16_t>(integer_in(n["address"], "address", 0, 65535));
-  if (n["count"]) r.count = static_cast<std::uint16_t>(integer_in(n["count"], "count", 0, 65535));
-  std::vector<std::uint16_t> values;
-  if (n["value"]) values = word_list(n["value"]);
-  if (n["values"]) values = word_list(n["values"]);
-  switch (r.function) {
-    case modbus::fc::write_single_coil:
-    case modbus::fc::write_multiple_coils:
-      for (auto v : values) r.bits.push_back(v != 0);
-      break;
-    case modbus::fc::write_single_register:
-    case modbus::fc::write_multiple_registers:
-      r.words = values;
-      break;
-    default:
-      if (!values.empty()) fail(n, "this function takes no values");
-  }
-  std::string error;
-  if (!modbus::encode_request(r, error)) fail_text(n, error);
-  return r;
-}
-
 Expect parse_expect(const YAML::Node& n) {
   Expect e;
   if (!n || n.IsNull()) return e;
   if (!n.IsMap()) fail(n, "expect must be a map");
   check_keys(n, {"status", "exception", "values", "response", "max_ms", "min_ms"});
   if (n["status"]) {
-    auto s = modbus::parse_status(text(n["status"], "status"));
+    auto s = protocol::parse_status(text(n["status"], "status"));
     if (!s) fail(n["status"], "status must be ok, exception, timeout or error");
     e.status = *s;
   }
   if (n["exception"]) {
-    e.exc_code = static_cast<std::uint8_t>(integer_in(n["exception"], "exception", 0, 255));
-    if (!e.status) e.status = modbus::Status::Exception;
+    e.exc_code = static_cast<std::uint32_t>(integer_in(n["exception"], "exception", 0, 4294967295LL));
+    if (!e.status) e.status = protocol::Status::Exception;
   }
-  if (n["values"]) e.values = word_list(n["values"]);
+  if (n["values"]) e.values = number_list(n["values"]);
   if (n["response"]) {
     auto bytes = parse_hex(text(n["response"], "response"));
     if (!bytes) fail(n["response"], "response must be hex bytes");
@@ -91,7 +45,7 @@ Expect parse_expect(const YAML::Node& n) {
   return e;
 }
 
-Step parse_step(const YAML::Node& n, std::size_t index) {
+Step parse_step(const YAML::Node& n, std::size_t index, const Scenario& sc) {
   if (!n.IsMap()) fail(n, "a step must be a map");
   check_keys(n, {"name", "request", "expect", "faults", "wait_ms", "reconnect", "repeat"});
   Step s;
@@ -99,8 +53,8 @@ Step parse_step(const YAML::Node& n, std::size_t index) {
   s.name = n["name"] ? text(n["name"], "name") : tr("step {0}", index + 1);
   if (n["wait_ms"]) s.wait_ms = static_cast<int>(integer_in(n["wait_ms"], "wait_ms", 0, 3600000));
   if (n["reconnect"]) s.reconnect = n["reconnect"].as<bool>(false);
-  if (n["request"]) s.request = parse_request(n["request"]);
-  if (n["faults"]) s.faults = parse_faults(n["faults"]);
+  if (n["request"]) s.request = sc.protocol->parse_request(n["request"], *sc.client_options);
+  if (n["faults"]) s.faults = parse_faults(n["faults"], *sc.protocol);
   if (n["expect"]) {
     if (!s.request) fail(n["expect"], "expect needs a request in the same step");
     s.expect = parse_expect(n["expect"]);
@@ -118,7 +72,10 @@ ServerConfig server_from_text(const std::string& yaml) {
   Scenario sc = parse_scenario(yaml);
   if (!sc.server) throw ConfigError(tr("this scenario has no server: section to start"));
   ServerConfig cfg = *sc.server;
-  if (cfg.listen.type == "builtin") cfg.listen = Endpoint{};
+  if (cfg.listen.type == "builtin") {
+    cfg.listen = Endpoint{};
+    cfg.listen.port = cfg.protocol->default_port();
+  }
   return cfg;
 }
 
@@ -126,22 +83,20 @@ Scenario parse_scenario(const std::string& yaml) {
   YAML::Node root = load_yaml(yaml);
   try {
     if (!root.IsMap()) throw ConfigError(tr("a scenario must be a map (name, target, steps, ...)"));
-    check_keys(root, {"name", "description", "protocol", "target", "unit", "timeout_ms", "server", "steps"});
     Scenario sc;
+    sc.protocol = &parse_protocol(root["protocol"]);
+    std::vector<std::string> keys{"name", "description", "protocol", "target", "timeout_ms", "server", "steps"};
+    for (const auto& k : sc.protocol->client_keys()) keys.push_back(k);
+    check_keys(root, keys);
     sc.name = root["name"] ? text(root["name"], "name") : "scenario";
     if (root["description"]) sc.description = text(root["description"], "description");
-    if (root["protocol"]) {
-      auto m = modbus::parse_mode(text(root["protocol"], "protocol"));
-      if (!m) fail(root["protocol"], "protocol must be modbus-tcp or modbus-rtu");
-      sc.mode = *m;
-    }
+    sc.client_options = sc.protocol->parse_client_options(root);
     if (!root["target"]) fail(root, "target is missing (type: builtin, tcp, udp or serial)");
-    sc.target = parse_endpoint(root["target"]);
-    if (root["unit"]) sc.unit = static_cast<std::uint8_t>(integer_in(root["unit"], "unit", 0, 255));
+    sc.target = parse_endpoint(root["target"], sc.protocol->default_port());
     if (root["timeout_ms"]) sc.timeout_ms = static_cast<int>(integer_in(root["timeout_ms"], "timeout_ms", 1, 3600000));
     if (root["server"] || sc.target.type == "builtin") {
-      sc.server = parse_server(root["server"], sc.mode);
-      if (sc.server->mode != sc.mode) fail(root["server"], "server protocol differs from the scenario protocol");
+      sc.server = parse_server(root["server"], *sc.protocol);
+      if (sc.server->protocol != sc.protocol) fail(root["server"], "server protocol differs from the scenario protocol");
       if (!sc.server->persist.empty()) fail(root["server"]["persist"], "persist is for server files (sekimori serve), not scenarios");
       if (!root["server"] || !root["server"]["listen"]) {
         sc.server->listen = sc.target;  // a built-in server listens where the client connects
@@ -149,7 +104,7 @@ Scenario parse_scenario(const std::string& yaml) {
     }
     if (!root["steps"] || !root["steps"].IsSequence()) fail(root, "steps must be a list");
     std::size_t i = 0;
-    for (const auto& n : root["steps"]) sc.steps.push_back(parse_step(n, i++));
+    for (const auto& n : root["steps"]) sc.steps.push_back(parse_step(n, i++, sc));
     for (const auto& s : sc.steps) {
       if (s.faults && !sc.server) fail_line(s.line, tr("faults need the built-in server (add server:)"));
     }
@@ -165,17 +120,23 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// Numbers compare by value (1 == 1.0); a REAL read back is compared at float precision.
+bool values_equal(const nlohmann::json& got, const nlohmann::json& want) {
+  if (got == want) return true;
+  if (!got.is_number() || !want.is_number()) return false;
+  double g = got.get<double>(), w = want.get<double>();
+  return g == w || std::abs(g - w) <= 1e-6 * std::max(std::abs(g), std::abs(w));
+}
+
 class Runner {
  public:
   Runner(const Scenario& sc, const RunOptions& options)
-      : sc_(sc), options_(options), cancel_(options.cancel), guard_(asio::make_work_guard(io_)), listener_(io_), udp_server_(io_) {}
+      : sc_(sc), options_(options), cancel_(options.cancel), guard_(asio::make_work_guard(io_)) {}
 
   ~Runner() {
     if (client_) client_->close();
-    if (simulator_) simulator_->stop();
+    client_.reset();
     if (server_) server_->stop();
-    listener_.stop();
-    udp_server_.stop();
     io_.run_for(std::chrono::milliseconds(50));
   }
 
@@ -231,32 +192,35 @@ class Runner {
   std::string start_server() {
     if (!sc_.server) return "";
     const ServerConfig& cfg = *sc_.server;
-    auto store = std::make_shared<modbus::DataStore>();
-    apply_initial_data(*store, cfg.data);
-    modbus::ServerOptions opt;
-    opt.mode = cfg.mode;
-    opt.unit = cfg.unit;
-    server_ = modbus::Server::create(io_, opt, store);
-    server_->faults().set_rules(cfg.faults);
-    server_->set_log([this](const LogEntry& e) { log(e); });
-    if (!cfg.simulate.empty()) {
-      simulator_ = Simulator::create(io_, store, cfg.simulate);
-      simulator_->start();
-    }
-
+    auto memory = std::make_shared<protocol::Memory>(cfg.areas());
+    if (std::string err = apply_data(*memory, cfg.data); !err.empty()) return tr("built-in server: {0}", err);
+    server_ = std::make_unique<ServerInstance>(io_, cfg, memory, [this](const LogEntry& e) { log(e); });
+    server_->start_simulate();
     if (sc_.target.type == "builtin") return "";
-    const Endpoint& ep = cfg.listen;
-    auto srv = server_;
-    if (ep.type == "tcp") return listener_.listen(ep.host, ep.port, [srv](transport::ChannelPtr ch) { srv->attach(ch); });
-    if (ep.type == "udp") return udp_server_.listen(ep.host, ep.port, [srv](transport::ChannelPtr ch) { srv->attach(ch); });
-    if (ep.type == "serial") {
-      std::string error;
-      auto ch = transport::serial_open(io_, ep.serial, error);
-      if (!ch) return tr("built-in server: {0}", error);
-      server_->attach(ch);
-      return "";
+    return server_->listen();
+  }
+
+  // An extra channel the protocol asks for: at the target's host, or to the built-in server.
+  void open_extra(const protocol::ChannelSpec& spec, std::function<void(transport::ChannelPtr, const std::string&)> done) {
+    const Endpoint& t = sc_.target;
+    if (t.type == "builtin") {
+      auto [server_end, client_end] = transport::make_loopback_pair(io_, spec.type == "udp");
+      server_->attach(server_end, spec.role);
+      done(client_end, "");
+      return;
     }
-    return tr("built-in server cannot listen on {0}", ep.type);
+    if (t.type == "serial") {
+      done(nullptr, tr("{0} cannot open a {1} channel on a serial target", sc_.protocol->title(), spec.type));
+      return;
+    }
+    if (spec.type == "udp") {
+      std::string error;
+      auto ch = transport::udp_open(io_, t.host, spec.port, error);
+      done(ch, error);
+      return;
+    }
+    transport::tcp_connect(io_, t.host, spec.port, std::chrono::milliseconds(sc_.timeout_ms + 2000),
+                           [done](transport::ChannelPtr c, const std::string& e) { done(std::move(c), e); });
   }
 
   std::string connect() {
@@ -265,7 +229,7 @@ class Runner {
     const Endpoint& t = sc_.target;
     if (t.type == "builtin") {
       auto [server_end, client_end] = transport::make_loopback_pair(io_);
-      server_->attach(server_end);
+      server_->attach(server_end, "main");
       ch = client_end;
     } else if (t.type == "tcp") {
       bool done = false;
@@ -283,13 +247,17 @@ class Runner {
       ch = transport::serial_open(io_, t.serial, error);
     }
     if (!ch) return error.empty() ? tr("cannot connect") : error;
-    modbus::ClientOptions opt;
-    opt.mode = sc_.mode;
-    opt.unit = sc_.unit;
-    opt.timeout_ms = sc_.timeout_ms;
-    client_ = modbus::Client::create(io_, ch, opt);
+    protocol::ClientSettings settings;
+    settings.options = sc_.client_options;
+    settings.timeout_ms = sc_.timeout_ms;
+    settings.open_channel = [this](const protocol::ChannelSpec& spec,
+                                   std::function<void(transport::ChannelPtr, const std::string&)> done) {
+      open_extra(spec, std::move(done));
+    };
+    std::string peer = ch->peer();
+    client_ = sc_.protocol->create_client(io_, ch, settings);
     client_->set_log([this](const LogEntry& e) { log(e); });
-    info(tr("connected to {0}", ch->peer()));
+    info(tr("connected to {0}", peer));
     return "";
   }
 
@@ -329,8 +297,8 @@ class Runner {
     for (int it = 1; it <= step.repeat; ++it) {
       if (cancel_ && *cancel_) break;
       info(step.name + (step.repeat > 1 ? " #" + std::to_string(it) : ""));
-      std::optional<modbus::Result> got;
-      client_->request(*step.request, [&](modbus::Result r) { got = std::move(r); });
+      std::optional<protocol::Result> got;
+      client_->request(step.request, [&](protocol::Result r) { got = std::move(r); });
       run_until([&] { return got.has_value(); }, std::chrono::milliseconds(sc_.timeout_ms + 5000));
       StepResult sr;
       sr.name = step.name;
@@ -348,27 +316,25 @@ class Runner {
     if (step.faults && server_) server_->faults().set_rules(sc_.server->faults);
   }
 
-  std::vector<std::string> judge(const Step& step, const modbus::Result& r) {
+  std::vector<std::string> judge(const Step& step, const protocol::Result& r) {
     std::vector<std::string> reasons;
     const Expect& e = step.expect;
-    auto want = e.status.value_or(modbus::Status::Ok);
+    auto want = e.status.value_or(protocol::Status::Ok);
     if (r.status != want) {
       reasons.push_back(r.message.empty()
-                            ? tr("status is {0}, expected {1}", modbus::status_name(r.status), modbus::status_name(want))
-                            : tr("status is {0}, expected {1} ({2})", modbus::status_name(r.status), modbus::status_name(want), r.message));
+                            ? tr("status is {0}, expected {1}", protocol::status_name(r.status), protocol::status_name(want))
+                            : tr("status is {0}, expected {1} ({2})", protocol::status_name(r.status), protocol::status_name(want), r.message));
     }
-    if (e.exc_code && r.status == modbus::Status::Exception && r.exc_code != *e.exc_code) {
+    if (e.exc_code && r.status == protocol::Status::Exception && r.exc_code != *e.exc_code) {
       reasons.push_back(tr("exception code {0}, expected {1}", r.exc_code, *e.exc_code));
     }
-    if (e.values && r.status == modbus::Status::Ok) {
-      std::vector<std::uint16_t> got = r.words;
-      if (got.empty()) {
-        for (bool b : r.bits) got.push_back(b ? 1 : 0);
-      }
-      if (got != *e.values) {
+    if (e.values && r.status == protocol::Status::Ok) {
+      bool same = r.values.size() == e.values->size();
+      for (std::size_t i = 0; same && i < e.values->size(); ++i) same = values_equal(r.values[i], (*e.values)[i]);
+      if (!same) {
         std::string g, w;
-        for (auto v : got) g += (g.empty() ? "" : ", ") + std::to_string(v);
-        for (auto v : *e.values) w += (w.empty() ? "" : ", ") + std::to_string(v);
+        for (const auto& v : r.values) g += (g.empty() ? "" : ", ") + v.dump();
+        for (const auto& v : *e.values) w += (w.empty() ? "" : ", ") + v.dump();
         reasons.push_back(tr("values [{0}], expected [{1}]", g, w));
       }
     }
@@ -394,11 +360,8 @@ class Runner {
   const std::atomic<bool>* cancel_;
   asio::io_context io_;
   asio::executor_work_guard<asio::io_context::executor_type> guard_;
-  transport::TcpListener listener_;
-  transport::UdpServer udp_server_;
-  std::shared_ptr<modbus::Server> server_;
-  std::shared_ptr<Simulator> simulator_;
-  std::shared_ptr<modbus::Client> client_;
+  std::unique_ptr<ServerInstance> server_;
+  std::shared_ptr<protocol::Client> client_;
   RunResult result_;
 };
 
@@ -424,18 +387,13 @@ nlohmann::json to_json(const StepResult& s) {
   nlohmann::json j{{"name", s.name}, {"index", s.index}, {"iteration", s.iteration}, {"passed", s.passed}, {"reasons", s.reasons}};
   if (s.result) {
     const auto& res = *s.result;
-    j["status"] = modbus::status_name(res.status);
+    j["status"] = protocol::status_name(res.status);
     j["message"] = res.message;
     j["elapsed_ms"] = res.elapsed_ms;
     j["request"] = to_hex(res.request);
     j["response"] = to_hex(res.response);
-    if (res.status == modbus::Status::Exception) j["exception_code"] = res.exc_code;
-    if (!res.words.empty()) j["values"] = res.words;
-    if (!res.bits.empty()) {
-      std::vector<int> bits;
-      for (bool b : res.bits) bits.push_back(b ? 1 : 0);
-      j["values"] = bits;
-    }
+    if (res.status == protocol::Status::Exception) j["exception_code"] = res.exc_code;
+    if (!res.values.empty()) j["values"] = res.values;
   }
   return j;
 }
@@ -465,7 +423,7 @@ std::string to_text(const RunResult& r) {
     out << (s.passed ? "  PASS " : "  FAIL ") << s.index << ". " << s.name;
     if (s.iteration > 1) out << " #" << s.iteration;
     if (s.result) {
-      out << "  [" << modbus::status_name(s.result->status) << ", " << static_cast<int>(s.result->elapsed_ms) << " ms]";
+      out << "  [" << protocol::status_name(s.result->status) << ", " << static_cast<int>(s.result->elapsed_ms) << " ms]";
     }
     out << "\n";
     for (const auto& reason : s.reasons) out << "         " << reason << "\n";

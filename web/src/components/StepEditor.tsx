@@ -1,11 +1,44 @@
 // One step of a scenario: what to send, faults for this step, what should come back.
-import { FUNCTIONS, STATUSES, isWrite, stepKind, type Expect, type Request, type Step, type StepKind } from "../model";
+import { useState } from "react";
+import YAML from "yaml";
+import { STATUSES, isWrite as isModbusWrite, stepKind, type Expect, type Request, type Step, type StepKind } from "../model";
 import { useT } from "../i18n";
+import type { ProtocolInfo } from "../protocols";
 import { IconButton, ListInput, NumInput, Select, TextInput } from "./Fields";
 import { FaultList } from "./FaultList";
 
+// A request the form has no fields for (a protocol whose request_form is "yaml"): its YAML.
+function YamlRequest(props: { value: Request | undefined; onChange: (r: Request) => void }) {
+  const { t } = useT();
+  const text = props.value === undefined ? "" : YAML.stringify(props.value).trimEnd();
+  const [error, setError] = useState("");
+  return (
+    <label className="field wide">
+      <span>{t("form.requestYaml")}</span>
+      <textarea
+        className="mono"
+        rows={Math.max(2, text.split("\n").length)}
+        defaultValue={text}
+        key={text}
+        onBlur={(e) => {
+          try {
+            const v: unknown = YAML.parse(e.target.value);
+            if (v === null || typeof v !== "object" || Array.isArray(v)) throw new Error(t("form.requestYamlMap"));
+            setError("");
+            props.onChange(v as Request);
+          } catch (err) {
+            setError((err as Error).message);
+          }
+        }}
+      />
+      {error && <span className="error-text">{error}</span>}
+    </label>
+  );
+}
+
 export function StepEditor(props: {
   step: Step;
+  protocol: ProtocolInfo;
   index: number;
   count: number;
   hasServer: boolean;
@@ -22,12 +55,15 @@ export function StepEditor(props: {
   const exp: Expect = step.expect ?? {};
   const setReq = (r: Request) => props.onChange({ ...step, request: r });
   const setExp = (e: Expect) => props.onChange({ ...step, expect: e });
-  const useRaw = req.raw !== undefined;
+  const modbusForm = props.protocol.request_form === "modbus";
+  const isWrite = (fn: Request["function"]) => modbusForm && isModbusWrite(fn);
+  const useRaw = modbusForm && req.raw !== undefined;
+  const newRequest = (): Request => (modbusForm ? { function: "read_holding_registers", address: 0, count: 1 } : {});
 
   const setKind = (k: StepKind | undefined) => {
     if (k === "wait") props.onChange({ name: step.name, wait_ms: step.wait_ms ?? 100 });
-    else if (k === "reconnect") props.onChange({ ...step, reconnect: true, request: step.request ?? { function: "read_holding_registers", address: 0, count: 1 } });
-    else props.onChange({ ...step, reconnect: undefined, request: step.request ?? { function: "read_holding_registers", address: 0, count: 1 } });
+    else if (k === "reconnect") props.onChange({ ...step, reconnect: true, request: step.request ?? newRequest() });
+    else props.onChange({ ...step, reconnect: undefined, request: step.request ?? newRequest() });
   };
 
   const fn = req.function === undefined ? undefined : String(req.function);
@@ -69,24 +105,26 @@ export function StepEditor(props: {
       ) : (
         <>
           <div className="row">
-            <label className="field check">
-              <input
-                type="checkbox"
-                checked={useRaw}
-                onChange={(e) =>
-                  setReq(e.target.checked ? { raw: "03 00 00 00 01" } : { function: "read_holding_registers", address: 0, count: 1 })
-                }
-              />
-              <span>{t("form.useRaw")}</span>
-            </label>
-            {useRaw ? (
+            {modbusForm && (
+              <label className="field check">
+                <input
+                  type="checkbox"
+                  checked={useRaw}
+                  onChange={(e) => setReq(e.target.checked ? { raw: "03 00 00 00 01" } : newRequest())}
+                />
+                <span>{t("form.useRaw")}</span>
+              </label>
+            )}
+            {!modbusForm ? (
+              <YamlRequest value={step.request} onChange={setReq} />
+            ) : useRaw ? (
               <TextInput wide mono label={t("form.raw")} value={req.raw} onChange={(v) => setReq({ raw: v ?? "" })} />
             ) : (
               <>
                 <Select
                   label={t("form.function")}
                   value={fn}
-                  options={FUNCTIONS.map((f) => ({ value: f, label: f }))}
+                  options={props.protocol.functions.map((f) => ({ value: f, label: f }))}
                   onChange={(v) => setReq({ ...req, function: v })}
                 />
                 <NumInput label={t("form.address")} value={req.address} onChange={(v) => setReq({ ...req, address: v })} />
@@ -107,7 +145,7 @@ export function StepEditor(props: {
               <summary>
                 {t("form.stepFaults")} {step.faults?.length ? `(${step.faults.length})` : ""}
               </summary>
-              <FaultList faults={step.faults} onChange={(f) => props.onChange({ ...step, faults: f })} />
+              <FaultList faults={step.faults} protocol={props.protocol} onChange={(f) => props.onChange({ ...step, faults: f })} />
             </details>
           )}
 

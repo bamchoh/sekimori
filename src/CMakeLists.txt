@@ -12,6 +12,9 @@ add_library(sekimori_core STATIC
   core/modbus/frame.cpp
   core/modbus/server.cpp
   core/modbus/client.cpp
+  core/modbus/protocol.cpp
+  core/protocol/memory.cpp
+  core/protocol/protocol.cpp
   core/scenario/config.cpp
   core/scenario/scenario.cpp
   core/scenario/server_host.cpp
@@ -21,9 +24,9 @@ add_library(sekimori_core STATIC
   core/http/websocket.cpp
 )
 target_include_directories(sekimori_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core)
+# yaml-cpp is public: a protocol (also one defined in a test) reads its own YAML keys.
 target_link_libraries(sekimori_core
-  PUBLIC sekimori_asio nlohmann_json::nlohmann_json
-  PRIVATE ${SEKIMORI_YAML})
+  PUBLIC sekimori_asio nlohmann_json::nlohmann_json ${SEKIMORI_YAML})
 
 # The browser UI (web/, React + Vite) is built into one HTML file and embedded.
 set(SEKIMORI_WEB_CPP ${CMAKE_CURRENT_BINARY_DIR}/web_index.cpp)

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../bytes.hpp"
+#include "../protocol/memory.hpp"
 
 namespace sekimori::modbus {
 
@@ -59,20 +60,17 @@ struct ResponseData {
 // when it does not fit (wrong function code, wrong length, write echo differs, ...).
 std::optional<ResponseData> decode_response(const Request& request, const Bytes& pdu, std::string& error);
 
-// The memory a server answers from. Each area has 65536 entries.
-class DataStore {
- public:
-  DataStore();
-  std::mutex& mutex() { return mutex_; }
-  // Callers hold mutex() around these.
-  std::vector<bool> coils, discrete_inputs;
-  std::vector<std::uint16_t> holding_registers, input_registers;
+// The areas a Modbus server holds, in this order (the indexes below), 65536 entries each.
+namespace area {
+inline constexpr std::size_t coils = 0;
+inline constexpr std::size_t discrete_inputs = 1;
+inline constexpr std::size_t holding_registers = 2;
+inline constexpr std::size_t input_registers = 3;
+}  // namespace area
+std::vector<protocol::AreaInfo> memory_areas();
 
- private:
-  std::mutex mutex_;
-};
-
-// Answers a request PDU. Returns the response PDU (normal or exception).
-Bytes process_request(DataStore& store, const Bytes& request_pdu);
+// Answers a request PDU from memory laid out as memory_areas(). Returns the response PDU
+// (normal or exception).
+Bytes process_request(protocol::Memory& memory, const Bytes& request_pdu);
 
 }  // namespace sekimori::modbus
