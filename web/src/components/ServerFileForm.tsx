@@ -30,12 +30,12 @@ export function ServerFileForm(props: { value: ServerConfig; onChange: (s: Serve
             value={s.protocol}
             options={protocols.map((p) => ({ value: p.name, label: p.title }))}
             fallback={protocols[0]?.name}
-            onChange={(v) => set({ protocol: v, listen: fitEndpoint(s.listen, protocol.transports, findProtocol(protocols, v).transports, false, true) })}
+            onChange={(v) => set({ protocol: v, listen: fitEndpoint(s.listen, protocol, findProtocol(protocols, v), false, true) })}
           />
           <NumberKeys server keys={protocol.server_keys} values={s} onChange={(k, v) => set({ [k]: v })} />
         </div>
         {ownKeys.length > 0 && <p className="note">{t("form.protocolKeys", ownKeys.join(", "))}</p>}
-        <EndpointEditor allowBuiltin={false} transports={protocol.transports} value={s.listen} onChange={(e) => set({ listen: e })} />
+        <EndpointEditor allowBuiltin={false} transports={protocol.transports} defaultPort={protocol.default_port} value={s.listen} onChange={(e) => set({ listen: e })} />
       </section>
       {protocol.server_keys.includes("tags") && (
         <section className="card">
