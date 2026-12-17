@@ -1,9 +1,10 @@
 // A tag protocol's tags (EtherNet/IP: `tags: { Speed: REAL, Counts: "DINT[10]" }`), one row each.
+// Structures (`types:`) are written in the YAML; their names are offered as tag types here.
 import { useT } from "../i18n";
-import { TAG_TYPES, newTagName, tagRows, tagsFromRows, type TagRow } from "../tags";
+import { newTagName, tagTypeChoices, tagRows, tagsFromRows, type TagRow } from "../tags";
 import { Field, IconButton, TrashIcon, NumInput, Select } from "./Fields";
 
-export function TagsEditor(props: { tags: unknown; onChange: (tags: Record<string, string> | undefined) => void }) {
+export function TagsEditor(props: { tags: unknown; types?: unknown; onChange: (tags: Record<string, string> | undefined) => void }) {
   const { t } = useT();
   const rows = tagRows(props.tags);
   const set = (next: TagRow[]) => props.onChange(tagsFromRows(next));
@@ -27,7 +28,7 @@ export function TagsEditor(props: { tags: unknown; onChange: (tags: Record<strin
           <Select
             label={t("form.tagType")}
             value={r.type}
-            options={(TAG_TYPES as readonly string[]).includes(r.type) ? TAG_TYPES.map((v) => ({ value: v, label: v })) : [r.type, ...TAG_TYPES].map((v) => ({ value: v, label: v }))}
+            options={tagTypeChoices(r.type, props.types).map((v) => ({ value: v, label: v }))}
             onChange={(v) => update(i, { type: v ?? "DINT" })}
           />
           <NumInput

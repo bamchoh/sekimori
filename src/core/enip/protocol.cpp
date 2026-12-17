@@ -36,9 +36,9 @@ struct ClientConfig : protocol::Options {
   bool connected = false;
 };
 
-// Server key `tags`: { Name: TYPE, Name: "TYPE[n]" }, one area each.
+// Server keys: `types` (structures), `tags` ({ Name: TYPE, Name: "TYPE[n]" }) and `identity`.
 struct ServerConfig : protocol::Options {
-  std::vector<protocol::AreaInfo> tags;
+  std::shared_ptr<Controller> controller = std::make_shared<Controller>();
 };
 
 struct Step : protocol::Request {
@@ -52,7 +52,11 @@ struct Step : protocol::Request {
 
 class Server : public protocol::Server, public std::enable_shared_from_this<Server> {
  public:
-  Server(asio::io_context& io, protocol::ServerSettings s) : io_(io), s_(std::move(s)) {}
+  Server(asio::io_context& io, protocol::ServerSettings s) : io_(io), s_(std::move(s)) {
+    if (const auto* o = dynamic_cast<const ServerConfig*>(s_.options.get())) controller_ = o->controller;
+    if (!controller_) controller_ = std::make_shared<Controller>();
+    if (controller_->udts.empty()) controller_->add_udt("", {});
+  }
 
   void attach(transport::ChannelPtr ch, const std::string&) override {
     auto session = std::make_shared<Session>();
@@ -143,7 +147,7 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
       case encap::nop:
         return;
       case encap::list_identity:
-        r.data = identity_item(identity_, 44818);
+        r.data = identity_item(controller_->identity, 44818);
         reply(s, r);
         return;
       case encap::list_services: {
@@ -231,9 +235,9 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
       } else if (to_cm && mr->service == service::forward_close) {
         out = forward_close(s, *mr);
       } else {
-        out = process(*s_.memory, identity_, *mr, connected ? kConnectedReply : kUnconnectedReply);
+        out = process(*s_.memory, *controller_, *mr, connected ? kConnectedReply : kUnconnectedReply);
       }
-      rule = s_.faults->select(fault_request(*s_.memory, *mr));
+      rule = s_.faults->select(fault_request(*s_.memory, *controller_, *mr));
     }
     if (rule) {
       log(LogKind::Fault, peer, {}, fault_action_name(rule->action));
@@ -325,7 +329,7 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
 
   asio::io_context& io_;
   protocol::ServerSettings s_;
-  Identity identity_;
+  std::shared_ptr<Controller> controller_;
   std::uint32_t next_handle_ = 0x10000001;
   std::uint32_t next_connection_ = 0x20000001;
   std::set<std::shared_ptr<Session>> sessions_;
@@ -571,7 +575,23 @@ class Client : public protocol::RequestClient {
     }
     if (step.reads_tag) {
       const Bytes& d = reply->data;
-      auto type = d.size() >= 2 ? type_of_code(static_cast<std::uint16_t>(le16(d, 0))) : std::nullopt;
+      std::uint16_t code = d.size() >= 2 ? static_cast<std::uint16_t>(le16(d, 0)) : 0;
+      if (code == kStructType && d.size() >= 4) {
+        // A structure: STRING values as text, any other structure as its bytes.
+        std::uint16_t handle = static_cast<std::uint16_t>(le16(d, 2));
+        if (handle == kStringHandle && (d.size() - 4) % 88 == 0) {
+          for (std::size_t at = 4; at < d.size(); at += 88) {
+            std::size_t len = std::min<std::size_t>(le32(d, at), 82);
+            r.values.push_back(std::string(d.begin() + static_cast<long>(at + 4), d.begin() + static_cast<long>(at + 4 + len)));
+          }
+        } else {
+          for (std::size_t at = 4; at < d.size(); ++at) r.values.push_back(d[at]);
+        }
+        r.status = protocol::Status::Ok;
+        complete(std::move(r));
+        return;
+      }
+      auto type = code == kDword ? std::optional<protocol::ValueType>(protocol::ValueType::UDInt) : type_of_code(code);
       if (!type) {
         r.message = tr("the reply has no elementary type code");
         complete(std::move(r));
@@ -657,7 +677,7 @@ class EnipProtocol : public protocol::Protocol {
   protocol::AddressStyle address_style() const override { return protocol::AddressStyle::Tags; }
 
   std::vector<std::string> client_keys() const override { return {"slot", "connected"}; }
-  std::vector<std::string> server_keys() const override { return {"tags"}; }
+  std::vector<std::string> server_keys() const override { return {"tags", "types", "identity"}; }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();
@@ -672,38 +692,65 @@ class EnipProtocol : public protocol::Protocol {
 
   protocol::OptionsPtr parse_server_options(const YAML::Node& node) const override {
     auto o = std::make_shared<ServerConfig>();
-    if (!node || !node.IsMap() || !node["tags"]) return o;
-    const auto& tags = node["tags"];
-    if (!tags.IsMap()) fail(tags, "tags must be a map of names and types ({ Speed: REAL, Counts: \"DINT[10]\" })");
-    for (const auto& kv : tags) {
-      std::string name = kv.first.as<std::string>();
-      if (name.empty() || name.find_first_of("[] \t") != std::string::npos) fail(kv.first, "\"{0}\" is not a tag name (Speed, Counts[3], Program:Main.Count)", name);
-      std::string type = text(kv.second, "type");
-      std::uint32_t size = 1;
-      if (auto b = type.find('['); b != std::string::npos) {
-        std::string n = type.substr(b + 1, type.find(']') == std::string::npos ? std::string::npos : type.find(']') - b - 1);
-        if (n.empty() || n.size() > 6 || n.find_first_not_of("0123456789") != std::string::npos || std::stoul(n) == 0 ||
-            std::stoul(n) > 65536) {
-          fail(kv.second, "a tag's array size must be 1..65536 (\"DINT[10]\")");
-        }
-        size = static_cast<std::uint32_t>(std::stoul(n));
-        type = type.substr(0, b);
+    Controller& c = *o->controller;
+    c.add_udt("", {});
+    if (!node || !node.IsMap()) return o;
+    if (const auto& types = node["types"]) {
+      if (!types.IsMap()) fail(types, "types must be a map of structures ({ Motor: { Speed: REAL, Run: BOOL } })");
+      for (const auto& kv : types) {
+        std::string name = kv.first.as<std::string>();
+        if (!kv.second.IsMap()) fail(kv.second, "types must be a map of structures ({ Motor: { Speed: REAL, Run: BOOL } })");
+        std::vector<Controller::MemberDecl> members;
+        for (const auto& m : kv.second) members.push_back({m.first.as<std::string>(), text(m.second, "type")});
+        std::string error = c.add_udt(name, members);
+        if (!error.empty()) fail_text(kv.first, error);
       }
-      auto t = protocol::parse_value_type(type);
-      if (!t) fail(kv.second, "unknown type \"{0}\" (BOOL, SINT, INT, DINT, LINT, USINT, UINT, UDINT, ULINT, REAL, LREAL)", type);
-      o->tags.push_back({name, *t, size});
+    }
+    if (const auto& tags = node["tags"]) {
+      if (!tags.IsMap()) fail(tags, "tags must be a map of names and types ({ Speed: REAL, Counts: \"DINT[10]\" })");
+      for (const auto& kv : tags) {
+        std::string error = c.add_tag(kv.first.as<std::string>(), text(kv.second, "type"));
+        if (!error.empty()) fail_text(kv.second, error);
+      }
+    }
+    if (const auto& id = node["identity"]) {
+      if (!id.IsMap()) fail(id, "identity must be a map: vendor, device_type, product_code, revision, serial, product_name, status");
+      check_keys(id, {"vendor", "device_type", "product_code", "revision", "serial", "product_name", "status"});
+      Identity& d = c.identity;
+      if (id["vendor"]) d.vendor = static_cast<std::uint16_t>(integer_in(id["vendor"], "vendor", 0, 0xFFFF));
+      if (id["device_type"]) d.device_type = static_cast<std::uint16_t>(integer_in(id["device_type"], "device_type", 0, 0xFFFF));
+      if (id["product_code"]) d.product_code = static_cast<std::uint16_t>(integer_in(id["product_code"], "product_code", 0, 0xFFFF));
+      if (id["status"]) d.status = static_cast<std::uint16_t>(integer_in(id["status"], "status", 0, 0xFFFF));
+      if (id["serial"]) d.serial = static_cast<std::uint32_t>(integer_in(id["serial"], "serial", 0, 0xFFFFFFFF));
+      if (id["revision"]) {
+        std::string r = text(id["revision"], "revision");
+        auto dot = r.find('.');
+        try {
+          if (dot == std::string::npos) throw std::invalid_argument("");
+          int major = std::stoi(r.substr(0, dot)), minor = std::stoi(r.substr(dot + 1));
+          if (major < 0 || major > 255 || minor < 0 || minor > 255) throw std::out_of_range("");
+          d.major = static_cast<std::uint8_t>(major);
+          d.minor = static_cast<std::uint8_t>(minor);
+        } catch (...) {
+          fail(id["revision"], "revision must be major.minor (32.11)");
+        }
+      }
+      if (id["product_name"]) {
+        d.product_name = text(id["product_name"], "product_name");
+        if (d.product_name.size() > 32) fail(id["product_name"], "product_name is at most 32 characters");
+      }
     }
     return o;
   }
 
   std::vector<protocol::AreaInfo> areas(const protocol::Options& o) const override {
     const auto* c = dynamic_cast<const ServerConfig*>(&o);
-    return c ? c->tags : std::vector<protocol::AreaInfo>{};
+    return c ? c->controller->areas() : std::vector<protocol::AreaInfo>{};
   }
 
   protocol::RequestPtr parse_request(const YAML::Node& n, const protocol::Options&) const override {
-    if (!n.IsMap()) fail(n, "request must be a map: read, write, identity, list_identity or raw");
-    check_keys(n, {"read", "write", "count", "type", "value", "values", "identity", "list_identity", "raw"});
+    if (!n.IsMap()) fail(n, "request must be a map: read, write, write_bit, identity, list_identity or raw");
+    check_keys(n, {"read", "write", "write_bit", "bit", "count", "type", "value", "values", "identity", "list_identity", "raw"});
     auto step = std::make_shared<Step>();
     MrRequest& m = step->message;
     if (n["raw"]) {
@@ -730,6 +777,51 @@ class EnipProtocol : public protocol::Protocol {
       step->reads_tag = true;
       return step;
     }
+    if (n["write_bit"]) {
+      // Read Modify Write: one bit of an integer tag (or of a BOOL array's DWORD) set or cleared.
+      m.service = service::read_modify_write;
+      m.path = symbolic_path(tag_text(n["write_bit"], "write_bit"));
+      if (!n["bit"] || !n["value"]) fail(n, "write_bit needs bit and value ({ write_bit: Flags, bit: 3, value: 1 })");
+      std::string tname = n["type"] ? text(n["type"], "type") : "DINT";
+      std::size_t size;
+      if (tname == "DWORD" || tname == "dword") {
+        size = 4;
+      } else {
+        auto t = protocol::parse_value_type(tname);
+        if (!t || protocol::is_real(*t) || *t == protocol::ValueType::Bool) fail(n["type"], "write_bit takes an integer type or DWORD");
+        size = type_size(*t);
+      }
+      auto bit = static_cast<std::uint32_t>(integer_in(n["bit"], "bit", 0, static_cast<long long>(size * 8 - 1)));
+      bool on = integer_in(n["value"], "value", 0, 1) == 1;
+      put16(m.data, static_cast<std::uint32_t>(size));
+      for (std::size_t k = 0; k < size; ++k) m.data.push_back(on && bit / 8 == k ? static_cast<std::uint8_t>(1u << (bit % 8)) : 0);
+      for (std::size_t k = 0; k < size; ++k) m.data.push_back(!on && bit / 8 == k ? static_cast<std::uint8_t>(~(1u << (bit % 8))) : 0xFF);
+      return step;
+    }
+    if (n["write"] && n["type"] && text(n["type"], "type") == "STRING") {
+      // STRING values: the ASCIISTRING82 structure (LEN, DATA[82]) for each text.
+      m.service = service::write_tag;
+      m.path = symbolic_path(tag_text(n["write"], "write"));
+      const auto& v = n["values"] ? n["values"] : n["value"];
+      if (!v) fail(n, "write needs value or values");
+      std::vector<std::string> texts;
+      if (v.IsSequence()) {
+        for (const auto& x : v) texts.push_back(text(x, "value"));
+      } else {
+        texts.push_back(text(v, "value"));
+      }
+      put16(m.data, kStructType);
+      put16(m.data, kStringHandle);
+      put16(m.data, static_cast<std::uint32_t>(texts.size()));
+      for (const auto& t : texts) {
+        if (t.size() > 82) fail(v, "a STRING holds at most 82 characters");
+        put32(m.data, static_cast<std::uint32_t>(t.size()));
+        Bytes data(84, 0);
+        std::copy(t.begin(), t.end(), data.begin());
+        m.data.insert(m.data.end(), data.begin(), data.end());
+      }
+      return step;
+    }
     if (n["write"]) {
       m.service = service::write_tag;
       m.path = symbolic_path(tag_text(n["write"], "write"));
@@ -737,7 +829,10 @@ class EnipProtocol : public protocol::Protocol {
       auto values = number_list(n["values"] ? n["values"] : n["value"]);
       if (values.empty()) fail(n, "write needs value or values");
       protocol::ValueType type = protocol::ValueType::DInt;
-      if (n["type"]) {
+      bool dword = n["type"] && (text(n["type"], "type") == "DWORD" || text(n["type"], "type") == "dword");
+      if (dword) {
+        type = protocol::ValueType::UDInt;
+      } else if (n["type"]) {
         auto t = protocol::parse_value_type(text(n["type"], "type"));
         if (!t) fail(n["type"], "unknown type \"{0}\" (BOOL, SINT, INT, DINT, LINT, USINT, UINT, UDINT, ULINT, REAL, LREAL)", n["type"].Scalar());
         type = *t;
@@ -746,7 +841,7 @@ class EnipProtocol : public protocol::Protocol {
           if (!v.is_number_integer()) type = protocol::ValueType::Real;
         }
       }
-      put16(m.data, type_code(type));
+      put16(m.data, dword ? kDword : type_code(type));
       put16(m.data, static_cast<std::uint32_t>(values.size()));
       protocol::Memory one({{"v", type, static_cast<std::uint32_t>(values.size())}});
       for (std::size_t i = 0; i < values.size(); ++i) {
@@ -756,7 +851,7 @@ class EnipProtocol : public protocol::Protocol {
       }
       return step;
     }
-    fail(n, "request needs read, write, identity, list_identity or raw");
+    fail(n, "request needs read, write, write_bit, identity, list_identity or raw");
   }
 
   std::optional<std::uint32_t> parse_function(const std::string& text) const override {

@@ -111,7 +111,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
             {protocol.server_keys.includes("tags") && (
               <>
                 <h4>{t("form.tags")}</h4>
-                <TagsEditor tags={server.tags} onChange={(tags) => setServer({ tags })} />
+                <TagsEditor tags={server.tags} types={server.types} onChange={(tags) => setServer({ tags })} />
               </>
             )}
             <h4>{t("form.data")}</h4>

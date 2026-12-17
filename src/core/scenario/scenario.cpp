@@ -34,7 +34,26 @@ Expect parse_expect(const YAML::Node& n) {
     e.exc_code = static_cast<std::uint32_t>(integer_in(n["exception"], "exception", 0, 4294967295LL));
     if (!e.status) e.status = protocol::Status::Exception;
   }
-  if (n["values"]) e.values = number_list(n["values"]);
+  if (n["values"]) {
+    // A value that is not a number is text (a STRING tag reads back as text); quoted text stays text.
+    auto one = [](const YAML::Node& v) -> nlohmann::json {
+      if (v.IsScalar() && v.Tag() != "!") {
+        try {
+          return number_value(v);
+        } catch (const std::exception&) {
+        }
+      }
+      if (v.IsScalar()) return v.Scalar();
+      return number_value(v);
+    };
+    std::vector<nlohmann::json> vals;
+    if (n["values"].IsSequence()) {
+      for (const auto& v : n["values"]) vals.push_back(one(v));
+    } else {
+      vals.push_back(one(n["values"]));
+    }
+    e.values = vals;
+  }
   if (n["response"]) {
     auto bytes = parse_hex(text(n["response"], "response"));
     if (!bytes) fail(n["response"], "response must be hex bytes");
