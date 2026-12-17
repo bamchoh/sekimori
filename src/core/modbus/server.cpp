@@ -1,3 +1,4 @@
+#include "../i18n.hpp"
 #include "server.hpp"
 
 namespace sekimori::modbus {
@@ -39,7 +40,7 @@ void Server::attach(transport::ChannelPtr channel) {
   std::weak_ptr<Server> weak = shared_from_this();
   std::weak_ptr<Session> ws = s;
   std::string peer = channel->peer();
-  log(LogKind::Info, peer, {}, "connected");
+  log(LogKind::Info, peer, {}, tr("connected"));
   transport::ChannelEvents ev;
   ev.on_data = [weak, ws](const Bytes& data) {
     auto self = weak.lock();
@@ -73,7 +74,7 @@ void Server::attach(transport::ChannelPtr channel) {
   ev.on_closed = [weak, ws, peer](const std::string& reason) {
     auto self = weak.lock();
     if (!self) return;
-    self->log(LogKind::Info, peer, {}, "disconnected: " + reason);
+    self->log(LogKind::Info, peer, {}, tr("disconnected: {0}", reason));
     if (auto s = ws.lock()) {
       s->gap.cancel();
       self->sessions_.erase(s);
@@ -91,20 +92,20 @@ void Server::on_frame(const std::shared_ptr<Session>& s, const Bytes& frame) {
   std::string error;
   auto adu = parse_adu(options_.mode, frame, error);
   if (!adu) {
-    log(LogKind::Error, s->channel->peer(), {}, error + ", no response");
+    log(LogKind::Error, s->channel->peer(), {}, tr("{0}, no response", error));
     return;
   }
   if (options_.mode == Mode::Tcp && adu->protocol_id != 0) {
-    log(LogKind::Error, s->channel->peer(), {}, "protocol id is not 0, no response");
+    log(LogKind::Error, s->channel->peer(), {}, tr("protocol id is not 0, no response"));
     return;
   }
   if (adu->pdu.empty()) {
-    log(LogKind::Error, s->channel->peer(), {}, "empty PDU, no response");
+    log(LogKind::Error, s->channel->peer(), {}, tr("empty PDU, no response"));
     return;
   }
   bool broadcast = options_.mode == Mode::Rtu && adu->unit == 0;
   if (!broadcast && options_.unit && *options_.unit != adu->unit) {
-    log(LogKind::Info, s->channel->peer(), {}, "unit " + std::to_string(adu->unit) + " is not ours, no response");
+    log(LogKind::Info, s->channel->peer(), {}, tr("unit {0} is not ours, no response", adu->unit));
     return;
   }
   Bytes response = process_request(*store_, adu->pdu);

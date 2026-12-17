@@ -8,6 +8,7 @@
 #include "../transport/tcp.hpp"
 #include "../transport/udp.hpp"
 #include "server_host.hpp"
+#include "../i18n.hpp"
 #include "yaml_util.hpp"
 
 namespace sekimori::scenario {
@@ -41,7 +42,7 @@ modbus::Request parse_request(const YAML::Node& n) {
   }
   if (!n["function"]) fail(n, "request needs function (or raw)");
   auto f = modbus::parse_function(text(n["function"], "function"));
-  if (!f) fail(n["function"], "unknown function \"" + n["function"].Scalar() + "\"");
+  if (!f) fail(n["function"], "unknown function \"{0}\"", n["function"].Scalar());
   r.function = *f;
   if (n["address"]) r.address = static_cast<std::uint16_t>(integer_in(n["address"], "address", 0, 65535));
   if (n["count"]) r.count = static_cast<std::uint16_t>(integer_in(n["count"], "count", 0, 65535));
@@ -61,7 +62,7 @@ modbus::Request parse_request(const YAML::Node& n) {
       if (!values.empty()) fail(n, "this function takes no values");
   }
   std::string error;
-  if (!modbus::encode_request(r, error)) fail(n, error);
+  if (!modbus::encode_request(r, error)) fail_text(n, error);
   return r;
 }
 
@@ -95,7 +96,7 @@ Step parse_step(const YAML::Node& n, std::size_t index) {
   check_keys(n, {"name", "request", "expect", "faults", "wait_ms", "reconnect", "repeat"});
   Step s;
   s.line = n.Mark().line + 1;
-  s.name = n["name"] ? text(n["name"], "name") : "step " + std::to_string(index + 1);
+  s.name = n["name"] ? text(n["name"], "name") : tr("step {0}", index + 1);
   if (n["wait_ms"]) s.wait_ms = static_cast<int>(integer_in(n["wait_ms"], "wait_ms", 0, 3600000));
   if (n["reconnect"]) s.reconnect = n["reconnect"].as<bool>(false);
   if (n["request"]) s.request = parse_request(n["request"]);
@@ -114,7 +115,7 @@ Step parse_step(const YAML::Node& n, std::size_t index) {
 Scenario parse_scenario(const std::string& yaml) {
   YAML::Node root = load_yaml(yaml);
   try {
-    if (!root.IsMap()) throw ConfigError("a scenario must be a map (name, target, steps, ...)");
+    if (!root.IsMap()) throw ConfigError(tr("a scenario must be a map (name, target, steps, ...)"));
     check_keys(root, {"name", "description", "protocol", "target", "unit", "timeout_ms", "server", "steps"});
     Scenario sc;
     sc.name = root["name"] ? text(root["name"], "name") : "scenario";
@@ -139,11 +140,11 @@ Scenario parse_scenario(const std::string& yaml) {
     std::size_t i = 0;
     for (const auto& n : root["steps"]) sc.steps.push_back(parse_step(n, i++));
     for (const auto& s : sc.steps) {
-      if (s.faults && !sc.server) throw ConfigError("line " + std::to_string(s.line) + ": faults need the built-in server (add server:)");
+      if (s.faults && !sc.server) fail_line(s.line, tr("faults need the built-in server (add server:)"));
     }
     return sc;
   } catch (const YAML::Exception& e) {
-    throw ConfigError("line " + std::to_string(e.mark.line + 1) + ": " + e.msg);
+    fail_yaml(e);
   }
 }
 
@@ -155,8 +156,8 @@ using Clock = std::chrono::steady_clock;
 
 class Runner {
  public:
-  Runner(const Scenario& sc, const LogSink& sink, const std::atomic<bool>* cancel)
-      : sc_(sc), sink_(sink), cancel_(cancel), guard_(asio::make_work_guard(io_)), listener_(io_), udp_server_(io_) {}
+  Runner(const Scenario& sc, const RunOptions& options)
+      : sc_(sc), options_(options), cancel_(options.cancel), guard_(asio::make_work_guard(io_)), listener_(io_), udp_server_(io_) {}
 
   ~Runner() {
     if (client_) client_->close();
@@ -176,7 +177,7 @@ class Runner {
     } else {
       for (std::size_t i = 0; i < sc_.steps.size(); ++i) {
         if (cancel_ && *cancel_) {
-          result_.error = "cancelled";
+          result_.error = tr("cancelled");
           break;
         }
         run_step(sc_.steps[i], static_cast<int>(i + 1));
@@ -191,7 +192,7 @@ class Runner {
  private:
   void log(const LogEntry& e) {
     result_.log.push_back(e);
-    if (sink_) sink_(e);
+    if (options_.log) options_.log(e);
   }
   void info(const std::string& text) {
     LogEntry e;
@@ -235,11 +236,11 @@ class Runner {
     if (ep.type == "serial") {
       std::string error;
       auto ch = transport::serial_open(io_, ep.serial, error);
-      if (!ch) return "built-in server: " + error;
+      if (!ch) return tr("built-in server: {0}", error);
       server_->attach(ch);
       return "";
     }
-    return "built-in server cannot listen on " + ep.type;
+    return tr("built-in server cannot listen on {0}", ep.type);
   }
 
   std::string connect() {
@@ -259,30 +260,30 @@ class Runner {
                                done = true;
                              });
       run_until([&] { return done; }, std::chrono::milliseconds(sc_.timeout_ms + 5000));
-      if (!done) error = "connect did not finish";
+      if (!done) error = tr("connect did not finish");
     } else if (t.type == "udp") {
       ch = transport::udp_open(io_, t.host, t.port, error);
     } else if (t.type == "serial") {
       ch = transport::serial_open(io_, t.serial, error);
     }
-    if (!ch) return error.empty() ? "cannot connect" : error;
+    if (!ch) return error.empty() ? tr("cannot connect") : error;
     modbus::ClientOptions opt;
     opt.mode = sc_.mode;
     opt.unit = sc_.unit;
     opt.timeout_ms = sc_.timeout_ms;
     client_ = modbus::Client::create(io_, ch, opt);
     client_->set_log([this](const LogEntry& e) { log(e); });
-    info("connected to " + ch->peer());
+    info(tr("connected to {0}", ch->peer()));
     return "";
   }
 
   void run_step(const Step& step, int index) {
     if (step.wait_ms > 0) {
-      info(step.name + ": wait " + std::to_string(step.wait_ms) + " ms");
+      info(tr("{0}: wait {1} ms", step.name, step.wait_ms));
       run_for(step.wait_ms);
     }
     if (step.reconnect) {
-      info(step.name + ": reconnect");
+      info(tr("{0}: reconnect", step.name));
       if (client_) client_->close();
       run_for(20);
       std::string error = connect();
@@ -292,8 +293,8 @@ class Runner {
         sr.index = index;
         sr.iteration = 1;
         sr.passed = error.empty();
-        if (!error.empty()) sr.reasons.push_back("reconnect failed: " + error);
-        result_.steps.push_back(std::move(sr));
+        if (!error.empty()) sr.reasons.push_back(tr("reconnect failed: {0}", error));
+        add_step(std::move(sr));
         if (!error.empty()) return;
       }
     }
@@ -304,7 +305,7 @@ class Runner {
         sr.index = index;
         sr.iteration = 1;
         sr.passed = true;
-        result_.steps.push_back(std::move(sr));
+        add_step(std::move(sr));
       }
       return;
     }
@@ -320,13 +321,13 @@ class Runner {
       sr.index = index;
       sr.iteration = it;
       if (!got) {
-        sr.reasons.push_back("the client did not finish the request");
+        sr.reasons.push_back(tr("the client did not finish the request"));
       } else {
         sr.reasons = judge(step, *got);
         sr.result = std::move(got);
       }
       sr.passed = sr.reasons.empty();
-      result_.steps.push_back(std::move(sr));
+      add_step(std::move(sr));
     }
     if (step.faults && server_) server_->faults().set_rules(sc_.server->faults);
   }
@@ -336,11 +337,12 @@ class Runner {
     const Expect& e = step.expect;
     auto want = e.status.value_or(modbus::Status::Ok);
     if (r.status != want) {
-      reasons.push_back(std::string("status is ") + modbus::status_name(r.status) + ", expected " + modbus::status_name(want) +
-                        (r.message.empty() ? "" : " (" + r.message + ")"));
+      reasons.push_back(r.message.empty()
+                            ? tr("status is {0}, expected {1}", modbus::status_name(r.status), modbus::status_name(want))
+                            : tr("status is {0}, expected {1} ({2})", modbus::status_name(r.status), modbus::status_name(want), r.message));
     }
     if (e.exc_code && r.status == modbus::Status::Exception && r.exc_code != *e.exc_code) {
-      reasons.push_back("exception code " + std::to_string(r.exc_code) + ", expected " + std::to_string(*e.exc_code));
+      reasons.push_back(tr("exception code {0}, expected {1}", r.exc_code, *e.exc_code));
     }
     if (e.values && r.status == modbus::Status::Ok) {
       std::vector<std::uint16_t> got = r.words;
@@ -351,23 +353,28 @@ class Runner {
         std::string g, w;
         for (auto v : got) g += (g.empty() ? "" : ", ") + std::to_string(v);
         for (auto v : *e.values) w += (w.empty() ? "" : ", ") + std::to_string(v);
-        reasons.push_back("values [" + g + "], expected [" + w + "]");
+        reasons.push_back(tr("values [{0}], expected [{1}]", g, w));
       }
     }
     if (e.response && r.response != *e.response) {
-      reasons.push_back("response " + to_hex(r.response) + ", expected " + to_hex(*e.response));
+      reasons.push_back(tr("response {0}, expected {1}", to_hex(r.response), to_hex(*e.response)));
     }
     if (e.max_ms && r.elapsed_ms > *e.max_ms) {
-      reasons.push_back("took " + std::to_string(static_cast<int>(r.elapsed_ms)) + " ms, limit " + std::to_string(static_cast<int>(*e.max_ms)) + " ms");
+      reasons.push_back(tr("took {0} ms, limit {1} ms", r.elapsed_ms, *e.max_ms));
     }
     if (e.min_ms && r.elapsed_ms < *e.min_ms) {
-      reasons.push_back("took " + std::to_string(static_cast<int>(r.elapsed_ms)) + " ms, at least " + std::to_string(static_cast<int>(*e.min_ms)) + " ms expected");
+      reasons.push_back(tr("took {0} ms, at least {1} ms expected", r.elapsed_ms, *e.min_ms));
     }
     return reasons;
   }
 
+  void add_step(StepResult sr) {
+    if (options_.on_step) options_.on_step(sr);
+    result_.steps.emplace_back(std::move(sr));
+  }
+
   const Scenario& sc_;
-  const LogSink& sink_;
+  const RunOptions& options_;
   const std::atomic<bool>* cancel_;
   asio::io_context io_;
   asio::executor_work_guard<asio::io_context::executor_type> guard_;
@@ -380,8 +387,8 @@ class Runner {
 
 }  // namespace
 
-RunResult run_scenario(const Scenario& scenario, const LogSink& log, const std::atomic<bool>* cancel) {
-  Runner runner(scenario, log, cancel);
+RunResult run_scenario(const Scenario& scenario, const RunOptions& options) {
+  Runner runner(scenario, options);
   return runner.run();
 }
 
@@ -396,27 +403,29 @@ nlohmann::json to_json(const LogEntry& e) {
           {"text", e.text}};
 }
 
+nlohmann::json to_json(const StepResult& s) {
+  nlohmann::json j{{"name", s.name}, {"index", s.index}, {"iteration", s.iteration}, {"passed", s.passed}, {"reasons", s.reasons}};
+  if (s.result) {
+    const auto& res = *s.result;
+    j["status"] = modbus::status_name(res.status);
+    j["message"] = res.message;
+    j["elapsed_ms"] = res.elapsed_ms;
+    j["request"] = to_hex(res.request);
+    j["response"] = to_hex(res.response);
+    if (res.status == modbus::Status::Exception) j["exception_code"] = res.exc_code;
+    if (!res.words.empty()) j["values"] = res.words;
+    if (!res.bits.empty()) {
+      std::vector<int> bits;
+      for (bool b : res.bits) bits.push_back(b ? 1 : 0);
+      j["values"] = bits;
+    }
+  }
+  return j;
+}
+
 nlohmann::json to_json(const RunResult& r) {
   nlohmann::json steps = nlohmann::json::array();
-  for (const auto& s : r.steps) {
-    nlohmann::json j{{"name", s.name}, {"index", s.index}, {"iteration", s.iteration}, {"passed", s.passed}, {"reasons", s.reasons}};
-    if (s.result) {
-      const auto& res = *s.result;
-      j["status"] = modbus::status_name(res.status);
-      j["message"] = res.message;
-      j["elapsed_ms"] = res.elapsed_ms;
-      j["request"] = to_hex(res.request);
-      j["response"] = to_hex(res.response);
-      if (res.status == modbus::Status::Exception) j["exception_code"] = res.exc_code;
-      if (!res.words.empty()) j["values"] = res.words;
-      if (!res.bits.empty()) {
-        std::vector<int> bits;
-        for (bool b : res.bits) bits.push_back(b ? 1 : 0);
-        j["values"] = bits;
-      }
-    }
-    steps.push_back(std::move(j));
-  }
+  for (const auto& s : r.steps) steps.push_back(to_json(s));
   nlohmann::json log = nlohmann::json::array();
   for (const auto& e : r.log) log.push_back(to_json(e));
   int passed = 0;
@@ -432,7 +441,7 @@ nlohmann::json to_json(const RunResult& r) {
 
 std::string to_text(const RunResult& r) {
   std::ostringstream out;
-  out << "Scenario: " << r.name << "\n";
+  out << tr("Scenario: {0}", r.name) << "\n";
   int passed = 0;
   for (const auto& s : r.steps) {
     passed += s.passed ? 1 : 0;
@@ -445,7 +454,9 @@ std::string to_text(const RunResult& r) {
     for (const auto& reason : s.reasons) out << "         " << reason << "\n";
   }
   if (!r.error.empty()) out << "  ERROR " << r.error << "\n";
-  out << (r.passed ? "PASSED" : "FAILED") << ": " << passed << "/" << r.steps.size() << " steps passed\n";
+  out << (r.passed ? tr("PASSED: {0}/{1} steps passed", passed, r.steps.size())
+                   : tr("FAILED: {0}/{1} steps passed", passed, r.steps.size()))
+      << "\n";
   return out.str();
 }
 

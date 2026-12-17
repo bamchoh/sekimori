@@ -1,0 +1,107 @@
+// Small labelled inputs used by the forms.
+import type { ReactNode } from "react";
+import { fromList, fromScalar, toList, toScalar, type Scalar } from "../model";
+
+export function Field({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
+  return (
+    <label className={wide ? "field wide" : "field"}>
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+export function TextInput(props: {
+  label: string;
+  value: string | undefined;
+  onChange: (v: string | undefined) => void;
+  placeholder?: string;
+  wide?: boolean;
+  mono?: boolean;
+}) {
+  return (
+    <Field label={props.label} wide={props.wide}>
+      <input
+        type="text"
+        className={props.mono ? "mono" : undefined}
+        value={props.value ?? ""}
+        placeholder={props.placeholder}
+        onChange={(e) => props.onChange(e.target.value === "" ? undefined : e.target.value)}
+      />
+    </Field>
+  );
+}
+
+// A number, or text the server will check (hex "0x10" is fine).
+export function NumInput(props: {
+  label: string;
+  value: Scalar | undefined;
+  onChange: (v: Scalar | undefined) => void;
+  placeholder?: string;
+  small?: boolean;
+}) {
+  return (
+    <Field label={props.label}>
+      <input
+        type="text"
+        inputMode="numeric"
+        className={props.small ? "num small" : "num"}
+        value={fromScalar(props.value)}
+        placeholder={props.placeholder}
+        onChange={(e) => props.onChange(toScalar(e.target.value))}
+      />
+    </Field>
+  );
+}
+
+export function ListInput(props: {
+  label: string;
+  value: Scalar | Scalar[] | undefined;
+  onChange: (v: Scalar[] | undefined) => void;
+  placeholder?: string;
+}) {
+  return (
+    <Field label={props.label} wide>
+      <input
+        type="text"
+        className="mono"
+        defaultValue={fromList(props.value)}
+        key={fromList(props.value)}
+        placeholder={props.placeholder}
+        onBlur={(e) => props.onChange(toList(e.target.value))}
+      />
+    </Field>
+  );
+}
+
+export function Select<V extends string>(props: {
+  label: string;
+  value: V | undefined;
+  options: { value: V; label: string }[];
+  onChange: (v: V | undefined) => void;
+  empty?: string;
+}) {
+  return (
+    <Field label={props.label}>
+      <select
+        value={props.value ?? ""}
+        onChange={(e) => props.onChange(e.target.value === "" ? undefined : (e.target.value as V))}
+      >
+        {props.empty !== undefined && <option value="">{props.empty}</option>}
+        {props.options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+export function IconButton(props: { title: string; onClick: () => void; children: ReactNode; disabled?: boolean }) {
+  return (
+    <button type="button" className="icon" title={props.title} aria-label={props.title} onClick={props.onClick} disabled={props.disabled}>
+      {props.children}
+    </button>
+  );
+}

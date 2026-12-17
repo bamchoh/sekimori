@@ -1,3 +1,4 @@
+#include "../i18n.hpp"
 #include "tcp.hpp"
 
 #include "stream_channel.hpp"
@@ -35,20 +36,20 @@ void tcp_connect(asio::io_context& io, const std::string& host, std::uint16_t po
     std::error_code ignored;
     st->resolver.cancel();
     st->socket.close(ignored);
-    st->finish(nullptr, "connect timed out");
+    st->finish(nullptr, tr("connect timed out"));
   });
   st->resolver.async_resolve(host, std::to_string(port),
                              [st](std::error_code ec, asio::ip::tcp::resolver::results_type results) {
                                if (st->finished) return;
                                if (ec) {
-                                 st->finish(nullptr, "cannot resolve host: " + ec.message());
+                                 st->finish(nullptr, tr("cannot resolve host: {0}", ec.message()));
                                  return;
                                }
                                asio::async_connect(st->socket, results,
                                                    [st](std::error_code ec2, const asio::ip::tcp::endpoint& ep) {
                                                      if (st->finished) return;
                                                      if (ec2) {
-                                                       st->finish(nullptr, "connect failed: " + ec2.message());
+                                                       st->finish(nullptr, tr("connect failed: {0}", ec2.message()));
                                                        return;
                                                      }
                                                      std::error_code ignored;
@@ -67,7 +68,7 @@ TcpListener::~TcpListener() { stop(); }
 std::string TcpListener::listen(const std::string& host, std::uint16_t port, std::function<void(ChannelPtr)> on_accept) {
   std::error_code ec;
   auto address = asio::ip::make_address(host.empty() ? "0.0.0.0" : host, ec);
-  if (ec) return "bad listen address \"" + host + "\": " + ec.message();
+  if (ec) return tr("bad listen address \"{0}\": {1}", host, ec.message());
   asio::ip::tcp::endpoint ep(address, port);
   acceptor_.open(ep.protocol(), ec);
   if (!ec) acceptor_.set_option(asio::socket_base::reuse_address(true), ec);
@@ -76,7 +77,7 @@ std::string TcpListener::listen(const std::string& host, std::uint16_t port, std
   if (ec) {
     std::error_code ignored;
     acceptor_.close(ignored);
-    return "cannot listen on " + endpoint_text(ep) + ": " + ec.message();
+    return tr("cannot listen on {0}: {1}", endpoint_text(ep), ec.message());
   }
   port_ = acceptor_.local_endpoint().port();
   on_accept_ = std::move(on_accept);

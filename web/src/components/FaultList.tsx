@@ -1,0 +1,69 @@
+// Editing a list of fault rules.
+import { FAULT_ACTIONS, FAULT_PARAMS, FUNCTIONS, type Fault } from "../model";
+import { useT, type Key } from "../i18n";
+import { IconButton, NumInput, Select, TextInput } from "./Fields";
+
+const PARAM_LABEL: Partial<Record<keyof Fault, Key>> = {
+  exception_code: "fault.exceptionCode",
+  offset: "fault.offset",
+  xor: "fault.xor",
+  length: "fault.length",
+  data: "fault.data",
+  split_at: "fault.splitAt",
+  split_delay_ms: "fault.splitDelay",
+};
+
+export function FaultList({ faults, onChange }: { faults: Fault[] | undefined; onChange: (f: Fault[] | undefined) => void }) {
+  const { t } = useT();
+  const list = faults ?? [];
+  const set = (i: number, f: Fault) => onChange(list.map((x, k) => (k === i ? f : x)));
+  const remove = (i: number) => {
+    const next = list.filter((_, k) => k !== i);
+    onChange(next.length ? next : undefined);
+  };
+  return (
+    <div className="fault-list">
+      {list.map((f, i) => (
+        <div className="fault" key={i}>
+          <Select
+            label={t("fault.action")}
+            value={f.action}
+            options={FAULT_ACTIONS.map((a) => ({ value: a, label: `${a} — ${t(`fault.${a}.title` as Key)}` }))}
+            onChange={(a) => set(i, { ...f, action: a ?? "delay" })}
+          />
+          <Select
+            label={t("fault.function")}
+            value={f.function === undefined ? undefined : String(f.function)}
+            options={FUNCTIONS.map((fn) => ({ value: fn, label: fn }))}
+            empty={t("form.any")}
+            onChange={(v) => set(i, { ...f, function: v })}
+          />
+          <NumInput small label={t("fault.unit")} value={f.unit} onChange={(v) => set(i, { ...f, unit: v })} />
+          <NumInput small label={t("fault.delay")} value={f.delay_ms} onChange={(v) => set(i, { ...f, delay_ms: v })} />
+          <NumInput small label={t("fault.skip")} value={f.skip} onChange={(v) => set(i, { ...f, skip: v })} />
+          <NumInput small label={t("fault.count")} value={f.count} onChange={(v) => set(i, { ...f, count: v })} />
+          <NumInput small label={t("fault.probability")} value={f.probability} onChange={(v) => set(i, { ...f, probability: v })} />
+          {(FAULT_PARAMS[f.action] ?? []).map((p) =>
+            p === "data" ? (
+              <TextInput key={p} mono label={t(PARAM_LABEL[p]!)} value={f.data} onChange={(v) => set(i, { ...f, data: v })} />
+            ) : (
+              <NumInput
+                key={p}
+                small
+                label={t(PARAM_LABEL[p]!)}
+                value={f[p] as string | number | undefined}
+                onChange={(v) => set(i, { ...f, [p]: v })}
+              />
+            ),
+          )}
+          <IconButton title={t("form.remove")} onClick={() => remove(i)}>
+            ✕
+          </IconButton>
+        </div>
+      ))}
+      <button type="button" className="add" onClick={() => onChange([...list, { action: "no_response" }])}>
+        + {t("form.addFault")}
+      </button>
+    </div>
+  );
+}

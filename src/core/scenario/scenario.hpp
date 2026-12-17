@@ -18,6 +18,7 @@
 //       request: { function: read_holding_registers, address: 0, count: 1 }
 //       expect: { status: timeout }
 #include <atomic>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -82,11 +83,17 @@ struct RunResult {
   double elapsed_ms = 0;
 };
 
-// Runs a scenario to the end. log (optional) also receives each entry as it happens.
-// cancel (optional) stops the run between steps.
-RunResult run_scenario(const Scenario& scenario, const LogSink& log = {}, const std::atomic<bool>* cancel = nullptr);
+struct RunOptions {
+  LogSink log;                                      // each log entry as it happens
+  std::function<void(const StepResult&)> on_step;  // each step result as it is judged
+  const std::atomic<bool>* cancel = nullptr;        // stops the run between requests
+};
+
+// Runs a scenario to the end (or until cancelled).
+RunResult run_scenario(const Scenario& scenario, const RunOptions& options = {});
 
 nlohmann::json to_json(const RunResult& r);
+nlohmann::json to_json(const StepResult& s);
 nlohmann::json to_json(const LogEntry& e);
 std::string to_text(const RunResult& r);
 

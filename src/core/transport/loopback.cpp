@@ -1,3 +1,4 @@
+#include "../i18n.hpp"
 #include "loopback.hpp"
 
 #include <atomic>
@@ -35,8 +36,8 @@ class LoopbackChannel : public Channel, public std::enable_shared_from_this<Loop
   void abort() override {
     auto self = shared_from_this();
     asio::post(io_, [self] {
-      if (auto other = self->other_.lock()) other->finish("closed by the other side");
-      self->finish("closed by this side");
+      if (auto other = self->other_.lock()) other->finish(tr("closed by the other side"));
+      self->finish(tr("closed by this side"));
     });
   }
   bool is_open() const override { return open_; }

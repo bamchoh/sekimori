@@ -150,6 +150,22 @@ void serve(asio::ip::tcp::socket socket, std::shared_ptr<Handler> handler) {
       res = error_response(500, e.what());
     }
   }
+  if (res.websocket) {
+    auto key = req.headers.find("sec-websocket-key");
+    auto upgrade = req.headers.find("upgrade");
+    if (key == req.headers.end() || upgrade == req.headers.end() || lower(upgrade->second) != "websocket") {
+      write_response(socket, error_response(400, "expected a WebSocket upgrade"));
+      return;
+    }
+    std::string head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                       "Sec-WebSocket-Accept: " + websocket_accept(key->second) + "\r\n\r\n";
+    asio::write(socket, asio::buffer(head), ec);
+    if (ec) return;
+    WebSocket ws(socket);
+    res.websocket(ws);
+    socket.shutdown(asio::ip::tcp::socket::shutdown_both, ec);
+    return;
+  }
   write_response(socket, res);
   socket.shutdown(asio::ip::tcp::socket::shutdown_both, ec);
 }

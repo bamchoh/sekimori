@@ -54,14 +54,15 @@ std::vector<FaultRule> parse_faults(const YAML::Node& node) {
     FaultRule r;
     auto action = parse_fault_action(text(n["action"], "action"));
     if (!action) {
-      fail(n["action"], "unknown action \"" + n["action"].Scalar() +
-                            "\" (delay, no_response, exception, corrupt, truncate, bad_checksum, wrong_transaction_id, "
-                            "wrong_unit, wrong_function, garbage, duplicate, split, disconnect, close_after_reply)");
+      fail(n["action"],
+           "unknown action \"{0}\" (delay, no_response, exception, corrupt, truncate, bad_checksum, "
+           "wrong_transaction_id, wrong_unit, wrong_function, garbage, duplicate, split, disconnect, close_after_reply)",
+           n["action"].Scalar());
     }
     r.action = *action;
     if (n["function"]) {
       auto f = modbus::parse_function(text(n["function"], "function"));
-      if (!f) fail(n["function"], "unknown function \"" + n["function"].Scalar() + "\"");
+      if (!f) fail(n["function"], "unknown function \"{0}\"", n["function"].Scalar());
       r.function = *f;
     }
     if (n["unit"]) r.unit = static_cast<std::uint8_t>(integer_in(n["unit"], "unit", 0, 255));
@@ -111,9 +112,9 @@ ServerConfig parse_server(const YAML::Node& node, modbus::Mode default_mode) {
     for (const auto& area : data) {
       std::string name = area.first.as<std::string>();
       if (name != "coils" && name != "discrete_inputs" && name != "holding_registers" && name != "input_registers") {
-        fail(area.first, "unknown area \"" + name + "\" (coils, discrete_inputs, holding_registers, input_registers)");
+        fail(area.first, "unknown area \"{0}\" (coils, discrete_inputs, holding_registers, input_registers)", name);
       }
-      if (!area.second.IsMap()) fail(area.second, name + " must map addresses to values (0: [1, 2, 3])");
+      if (!area.second.IsMap()) fail(area.second, "{0} must map addresses to values (0: [1, 2, 3])", name);
       for (const auto& entry : area.second) {
         InitialData d;
         d.area = name;
@@ -137,7 +138,7 @@ ServerConfig parse_server_text(const std::string& yaml) {
   try {
     return parse_server(root, modbus::Mode::Tcp);
   } catch (const YAML::Exception& e) {
-    throw ConfigError("line " + std::to_string(e.mark.line + 1) + ": " + e.msg);
+    fail_yaml(e);
   }
 }
 
@@ -147,7 +148,7 @@ std::vector<FaultRule> parse_faults_text(const std::string& yaml) {
     if (root.IsMap() && root["faults"]) return parse_faults(root["faults"]);
     return parse_faults(root);
   } catch (const YAML::Exception& e) {
-    throw ConfigError("line " + std::to_string(e.mark.line + 1) + ": " + e.msg);
+    fail_yaml(e);
   }
 }
 

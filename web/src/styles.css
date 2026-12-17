@@ -1,0 +1,582 @@
+:root {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --line: #d9dce1;
+  --text: #1d2228;
+  --muted: #6b7380;
+  --accent: #1f6feb;
+  --accent-soft: #e7f0ff;
+  --pass: #1a7f37;
+  --pass-soft: #e6f4ea;
+  --fail: #c62828;
+  --fail-soft: #fdecea;
+  --warn: #9a6700;
+  --code: #0f1720;
+  --code-text: #d6dde6;
+  font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+.mono,
+textarea.yaml {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "BIZ UDGothic", monospace;
+}
+.muted {
+  color: var(--muted);
+}
+.pad {
+  padding: 8px 12px;
+}
+.error-text {
+  color: var(--fail);
+}
+
+button {
+  font: inherit;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+button.danger {
+  border-color: var(--fail);
+  color: var(--fail);
+}
+button.icon {
+  padding: 2px 6px;
+  min-width: 26px;
+}
+button.add {
+  margin: 6px 0;
+  border-style: dashed;
+  color: var(--accent);
+}
+input,
+select,
+textarea {
+  font: inherit;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--text);
+}
+input:focus,
+select:focus,
+textarea:focus,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.app {
+  display: grid;
+  height: 100vh;
+  grid-template-columns: 230px minmax(420px, 1fr) minmax(360px, 34%);
+  grid-template-rows: auto minmax(0, 1fr) 220px;
+  grid-template-areas:
+    "head head head"
+    "files editor side"
+    "files bottom bottom";
+}
+
+header {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  background: #1d2733;
+  color: #e9eef4;
+}
+header h1 {
+  font-size: 17px;
+  margin: 0;
+  letter-spacing: 0.04em;
+}
+header .muted {
+  color: #9fb0c2;
+}
+header .workspace {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40vw;
+  font-size: 12px;
+}
+header .lang {
+  margin-left: auto;
+  display: flex;
+}
+header .lang button {
+  background: transparent;
+  color: #c8d3df;
+  border-color: #4a5868;
+  border-radius: 0;
+}
+header .lang button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+header .lang button:last-child {
+  border-radius: 0 4px 4px 0;
+}
+header .lang button.selected {
+  background: #e9eef4;
+  color: #1d2733;
+}
+
+.badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #e3e6ea;
+  color: var(--muted);
+  white-space: nowrap;
+}
+header .badge {
+  background: #2e3a48;
+  color: #9fb0c2;
+}
+.badge.on {
+  background: var(--pass-soft);
+  color: var(--pass);
+}
+header .badge.on {
+  background: #1f3d2a;
+  color: #7ee2a0;
+}
+.badge.err,
+header .badge.err {
+  background: var(--fail);
+  color: #fff;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: #fafbfc;
+}
+.panel-head > * {
+  flex-shrink: 0;
+}
+.panel-head h2 {
+  flex-shrink: 1;
+  font-size: 13px;
+  margin: 0;
+  margin-right: auto;
+  font-weight: 600;
+}
+
+/* Files */
+.files {
+  grid-area: files;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  overflow: auto;
+}
+.file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+}
+.files ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.files li {
+  display: flex;
+  align-items: center;
+}
+.files li button.file {
+  flex: 1;
+  text-align: left;
+  border: none;
+  border-radius: 0;
+  padding: 5px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+}
+.files li button.icon {
+  border: none;
+  visibility: hidden;
+  background: transparent;
+  color: var(--muted);
+}
+.files li:hover button.icon,
+.files li button.icon:focus-visible {
+  visibility: visible;
+}
+.files li:hover {
+  background: #f0f3f6;
+}
+.files li.current {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+/* Editor */
+.editor {
+  grid-area: editor;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.toolbar .path {
+  flex: 1;
+  min-width: 200px;
+}
+.toolbar .dirty {
+  color: var(--warn);
+}
+.toolbar .sep {
+  width: 8px;
+}
+.tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 0 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 6px 14px;
+  background: transparent;
+}
+.tabs button.selected {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.tabs .message {
+  margin-left: 12px;
+  padding-bottom: 6px;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.editor-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+textarea.yaml {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  resize: none;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  tab-size: 2;
+}
+
+/* Form */
+.form {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 12px 10px;
+}
+.card h3 {
+  font-size: 13px;
+  margin: 0 0 6px;
+}
+.card h4 {
+  font-size: 12px;
+  margin: 10px 0 4px;
+  color: var(--muted);
+}
+.note {
+  margin: 4px 0;
+  color: var(--muted);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 4px 0;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.field > input,
+.field > select {
+  color: var(--text);
+  font-size: 13px;
+}
+.field.wide {
+  flex: 1;
+  min-width: 180px;
+}
+.field.wide > input {
+  width: 100%;
+}
+.field.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  padding-bottom: 5px;
+}
+input.num {
+  width: 90px;
+}
+input.num.small {
+  width: 64px;
+}
+
+.step {
+  border: 1px solid var(--line);
+  border-left: 4px solid #b8c0cc;
+  border-radius: 4px;
+  padding: 6px 10px;
+  margin: 8px 0;
+  background: #fcfcfd;
+}
+.step.pass {
+  border-left-color: var(--pass);
+}
+.step.fail {
+  border-left-color: var(--fail);
+  background: var(--fail-soft);
+}
+.step-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.step-no {
+  font-weight: 700;
+  min-width: 22px;
+  color: var(--muted);
+}
+.step-name {
+  flex: 1;
+  font-weight: 600;
+}
+.step details {
+  margin: 4px 0;
+}
+.step summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+}
+.expect {
+  margin-top: 4px;
+  padding: 4px 8px;
+  background: #f2f6fb;
+  border-radius: 4px;
+}
+.expect-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.fault-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fault {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 4px 6px;
+  background: #fff8e6;
+  border: 1px solid #f0dfb0;
+  border-radius: 4px;
+}
+
+/* Results and server */
+.side {
+  grid-area: side;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+}
+.result-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.server-panel {
+  border-top: 1px solid var(--line);
+  max-height: 45%;
+  overflow: auto;
+}
+.server-panel .fault-list {
+  margin-bottom: 6px;
+}
+.verdict {
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.verdict.pass {
+  background: var(--pass-soft);
+  color: var(--pass);
+}
+.verdict.fail {
+  background: var(--fail-soft);
+  color: var(--fail);
+}
+.verdict.running {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.error-box {
+  margin: 6px 12px;
+  padding: 6px 8px;
+  border: 1px solid var(--fail);
+  border-radius: 4px;
+  color: var(--fail);
+  white-space: pre-wrap;
+}
+.result-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.result-table th,
+.result-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 4px 6px;
+  border-bottom: 1px solid #eceef1;
+}
+.result-table th {
+  position: sticky;
+  top: 0;
+  background: #fafbfc;
+  font-weight: 600;
+}
+.result-table td.num {
+  white-space: nowrap;
+  text-align: right;
+}
+.result-table tr.pass .mark {
+  color: var(--pass);
+}
+.result-table tr.fail .mark,
+.result-table tr.fail .reason {
+  color: var(--fail);
+}
+.result-table .bytes {
+  color: var(--muted);
+  word-break: break-all;
+}
+
+/* Log */
+.bottom {
+  grid-area: bottom;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.log {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.log-lines {
+  flex: 1;
+  overflow: auto;
+  background: var(--code);
+  color: var(--code-text);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  padding: 4px 0;
+}
+.log-line {
+  display: flex;
+  gap: 8px;
+  padding: 0 10px;
+  white-space: pre;
+}
+.log-line .at {
+  color: #7d8b99;
+}
+.log-line .src {
+  color: #8fb8ff;
+  min-width: 48px;
+}
+.log-line .kind {
+  min-width: 36px;
+}
+.log-line .peer {
+  color: #7d8b99;
+}
+.log-line.k-tx .kind {
+  color: #7ee2a0;
+}
+.log-line.k-rx .kind {
+  color: #8fd0ff;
+}
+.log-line.k-fault .kind,
+.log-line.k-fault .text {
+  color: #ffd27a;
+}
+.log-line.k-error .kind,
+.log-line.k-error .text {
+  color: #ff8a80;
+}

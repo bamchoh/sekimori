@@ -11,14 +11,18 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 ## Status
 
-Milestone 1: the core, Modbus TCP / RTU, fault injection, scenarios with verdicts, a command line
-runner, and a first browser UI. More protocols and a fuller UI come next.
+Milestone 2: the core, Modbus TCP / RTU, fault injection, scenarios with verdicts, a command line
+runner, and a browser UI where scenarios and server files are edited in a form (or as YAML), run
+with live results, and the built-in server's faults changed while it runs. Messages and the UI are
+in Japanese or English. More protocols come next.
 
 ## Build
 
-Needs CMake 3.20+ and a C++20 compiler (MSVC 2022, GCC 12+, Clang 15+).
+Needs CMake 3.20+, a C++20 compiler (MSVC 2022, GCC 12+, Clang 15+) and Node.js 20+ (npm builds
+the browser UI in `web/` into one HTML file that the program carries).
 Libraries (asio, yaml-cpp, nlohmann/json, doctest) are used from the system when installed,
-otherwise downloaded at configure time.
+otherwise downloaded at configure time. To build without Node.js, pass a UI built elsewhere:
+`-DSEKIMORI_WEB_HTML=path/to/index.html`.
 
 ```
 cmake -S . -B build
@@ -34,6 +38,10 @@ The program is `build/src/Release/sekimori.exe` (Windows) or `build/src/sekimori
 sekimori run <scenario.yaml> [--json] [--verbose]
 sekimori serve [--http HOST:PORT] [--workspace DIR] [--server server.yaml]
 ```
+
+Every command takes `--lang ja|en` (default: the `SEKIMORI_LANG` variable, then the system's
+language). The browser UI has its own switch; the server answers each request in the language the
+browser asks for.
 
 - `run` runs a scenario and prints the verdicts. The exit code is 0 only when every step passes,
   so it can run in CI. `--json` prints the result with every request and response.
@@ -123,9 +131,13 @@ The first rule that selects a request applies.
 | `GET /api/status` | version and workspace |
 | `GET /api/files`, `GET/PUT/DELETE /api/files/<path>` | files in the workspace |
 | `POST /api/validate`, `POST /api/run` | check / run a scenario (body: YAML) |
+| `POST /api/run/cancel` | stop the running scenarios after their current step |
 | `GET/POST/DELETE /api/server` | the built-in server (POST body: server YAML) |
 | `PUT /api/server/faults` | replace its faults while it runs (body: YAML list) |
 | `GET /api/log?since=N` | log entries after N |
+| `GET /api/events` | WebSocket: `log`, `run_started`, `step`, `run_finished` events as JSON |
+
+Messages come in the language of `?lang=ja|en` or the `Accept-Language` header.
 
 ## Layout
 
@@ -133,9 +145,23 @@ The first rule that selects a request applies.
 - `src/core/modbus` PDUs, framing, server, client
 - `src/core/fault.*` fault rules
 - `src/core/scenario` YAML, runner, verdicts
-- `src/core/http` HTTP server and API; `web/index.html` the UI (built into the program)
+- `src/core/http` HTTP server, API and WebSocket events
+- `src/core/i18n*` message language; `i18n_ja.cpp` the Japanese for every English message
+- `web` the browser UI (React + TypeScript + Vite), built into the program
 - `src/app` the command line
 - `tests` unit tests (doctest), `examples` scenarios
+
+## Working on the UI
+
+```
+cd web
+npm ci
+npm run dev        # http://localhost:5173/, the API goes to sekimori serve on 127.0.0.1:8790
+npx vitest run     # unit tests of the form <-> YAML conversion
+```
+
+`SEKIMORI_URL` points the dev server at another sekimori. A new English message in the C++ code
+needs its Japanese in `src/core/i18n_ja.cpp`: `python3 tools/check_i18n.py` lists the missing ones.
 
 ## License
 

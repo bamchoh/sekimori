@@ -10,6 +10,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: Install libraries
         run: sudo apt-get update && sudo apt-get install -y ninja-build libasio-dev libyaml-cpp-dev nlohmann-json3-dev doctest-dev
       - name: Configure
@@ -18,14 +23,25 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Test the web UI
+        working-directory: web
+        run: npx vitest run
+      - name: Check the Japanese messages
+        run: python3 tools/check_i18n.py
       - name: Run the examples
         run: |
           for f in examples/modbus-*.yaml; do ./build/src/sekimori run "$f"; done
+          ./build/src/sekimori run --lang ja examples/modbus-tcp-builtin.yaml
 
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: Configure
         run: cmake -S . -B build
       - name: Build

@@ -1,3 +1,4 @@
+#include "../i18n.hpp"
 #include "udp.hpp"
 
 #include <atomic>
@@ -35,7 +36,7 @@ class UdpChannel : public Channel, public std::enable_shared_from_this<UdpChanne
   void close() override { abort(); }
   void abort() override {
     auto self = shared_from_this();
-    asio::post(socket_.get_executor(), [self] { self->finish("closed by this side"); });
+    asio::post(socket_.get_executor(), [self] { self->finish(tr("closed by this side")); });
   }
   bool is_open() const override { return open_; }
   bool is_datagram() const override { return true; }
@@ -75,7 +76,7 @@ ChannelPtr udp_open(asio::io_context& io, const std::string& host, std::uint16_t
   asio::ip::udp::resolver resolver(io);
   auto results = resolver.resolve(asio::ip::udp::v4(), host, std::to_string(port), ec);
   if (ec || results.empty()) {
-    error = "cannot resolve host \"" + host + "\": " + ec.message();
+    error = tr("cannot resolve host \"{0}\": {1}", host, ec.message());
     return nullptr;
   }
   auto remote = results.begin()->endpoint();
@@ -84,7 +85,7 @@ ChannelPtr udp_open(asio::io_context& io, const std::string& host, std::uint16_t
   if (!ec) socket.bind(asio::ip::udp::endpoint(remote.protocol(), local_port), ec);
   if (!ec) socket.connect(remote, ec);
   if (ec) {
-    error = "cannot open UDP socket to " + endpoint_text(remote) + ": " + ec.message();
+    error = tr("cannot open UDP socket to {0}: {1}", endpoint_text(remote), ec.message());
     return nullptr;
   }
   return std::make_shared<UdpChannel>(std::move(socket), endpoint_text(remote));
@@ -121,7 +122,7 @@ class UdpServer::Peer : public Channel, public std::enable_shared_from_this<UdpS
     auto self = shared_from_this();
     asio::post(server_.io_, [self] {
       if (*self->alive_) self->server_.peers_.erase(self->remote_);
-      self->finish("closed by this side");
+      self->finish(tr("closed by this side"));
     });
   }
   bool is_open() const override { return open_; }
@@ -161,14 +162,14 @@ UdpServer::~UdpServer() {
 std::string UdpServer::listen(const std::string& host, std::uint16_t port, std::function<void(ChannelPtr)> on_peer) {
   std::error_code ec;
   auto address = asio::ip::make_address(host.empty() ? "0.0.0.0" : host, ec);
-  if (ec) return "bad listen address \"" + host + "\": " + ec.message();
+  if (ec) return tr("bad listen address \"{0}\": {1}", host, ec.message());
   asio::ip::udp::endpoint ep(address, port);
   socket_.open(ep.protocol(), ec);
   if (!ec) socket_.bind(ep, ec);
   if (ec) {
     std::error_code ignored;
     socket_.close(ignored);
-    return "cannot listen on " + endpoint_text(ep) + ": " + ec.message();
+    return tr("cannot listen on {0}: {1}", endpoint_text(ep), ec.message());
   }
   port_ = socket_.local_endpoint().port();
   on_peer_ = std::move(on_peer);
@@ -179,7 +180,7 @@ std::string UdpServer::listen(const std::string& host, std::uint16_t port, std::
 void UdpServer::stop() {
   std::error_code ignored;
   socket_.close(ignored);
-  for (auto& [ep, peer] : peers_) peer->finish("server stopped");
+  for (auto& [ep, peer] : peers_) peer->finish(tr("server stopped"));
   peers_.clear();
 }
 
