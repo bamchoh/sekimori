@@ -72,6 +72,18 @@ TEST_CASE("run, validate and the live server through the API") {
   auto bad = json::parse(api.handle(req("POST", "/api/validate", "steps: 1")).body);
   CHECK(bad["ok"] == false);
 
+  // A server file is checked as one, and running it says to start it instead.
+  const char* server_file = "protocol: modbus-tcp\nlisten: { type: tcp, host: 0.0.0.0, port: 502 }\n";
+  auto server_ok = json::parse(api.handle(req("POST", "/api/validate", server_file)).body);
+  CHECK(server_ok["ok"] == true);
+  CHECK(server_ok["kind"] == "server");
+  CHECK(server_ok["listen"] == "tcp 0.0.0.0:502");
+  auto server_bad = json::parse(api.handle(req("POST", "/api/validate", "listen: { type: tcp, port: 70000 }")).body);
+  CHECK(server_bad["ok"] == false);
+  auto run_server = api.handle(req("POST", "/api/run", server_file));
+  CHECK(run_server.status == 400);
+  CHECK(run_server.body.find("Start as server") != std::string::npos);
+
   auto run = api.handle(req("POST", "/api/run", R"(
 target: { type: builtin }
 steps:

@@ -46,13 +46,15 @@ describe("isServerFile", () => {
     expect(isServerFile(fromYaml("target: { type: builtin }\nsteps: []"))).toBe(false);
     expect(isServerFile(NEW_SERVER)).toBe(true);
     expect(isServerFile(NEW_SCENARIO)).toBe(false);
+    expect(toYaml(NEW_SERVER)).toBe("protocol: modbus-tcp\nlisten: { type: tcp, host: 0.0.0.0, port: 502 }\n");
   });
 });
 
 describe("simulate", () => {
   it("writes one rule per line", () => {
-    const text = toYaml(NEW_SERVER);
+    const server = { ...NEW_SERVER, simulate: [{ action: "increment", area: "holding_registers", address: 10, every_ms: 1000 }] };
+    const text = toYaml(server);
     expect(text).toContain("simulate:\n  - { action: increment, area: holding_registers, address: 10, every_ms: 1000 }");
-    expect(fromYaml(text)).toEqual(NEW_SERVER);
+    expect(fromYaml(text)).toEqual(server);
   });
 });
