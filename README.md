@@ -11,19 +11,22 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 ## Status
 
-Milestone 2: the core, Modbus TCP / RTU, fault injection, scenarios with verdicts, a command line
-runner, and a browser UI where scenarios and server files are edited in a form (or as YAML), run
+Milestone 4: the core, Modbus TCP / RTU, fault injection, scenarios with verdicts, a command line
+runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings) and
-keep them between runs. Messages and the UI are
-in Japanese or English. More protocols come next.
+keep them between runs. Messages and the UI are in Japanese or English. More protocols come next.
+
+sekimori runs on Windows only. The window is drawn by WebView2 (the Microsoft Edge WebView2
+Runtime, part of Windows 10 / 11 as installed by Windows Update; otherwise install it from
+Microsoft).
 
 ## Build
 
-Needs CMake 3.20+, a C++20 compiler (MSVC 2022, GCC 12+, Clang 15+) and Node.js 20+ (npm builds
-the browser UI in `web/` into one HTML file that the program carries).
-Libraries (asio, yaml-cpp, nlohmann/json, doctest) are used from the system when installed,
-otherwise downloaded at configure time. To build without Node.js, pass a UI built elsewhere:
+Needs Windows, CMake 3.20+, Visual Studio 2022 (MSVC) and Node.js 20+ (npm builds the UI in `web/`
+into one HTML file that the program carries).
+Libraries (asio, yaml-cpp, nlohmann/json, doctest, webview) are downloaded at configure time when
+they are not installed. To build without Node.js, pass a UI built elsewhere:
 `-DSEKIMORI_WEB_HTML=path/to/index.html`.
 
 ```
@@ -32,27 +35,32 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
-The program is `build/src/Release/sekimori.exe` (Windows) or `build/src/sekimori`.
+The programs are in `build/src/Release/`: `sekimori.exe` (the window) and `sekimori-cli.exe`
+(the command line).
+
+The core and `sekimori-cli` also build on Linux; CI uses that only to run the tests with sanitizers.
 
 ## Use
 
 ```
-sekimori run <scenario.yaml> [--json] [--verbose]
-sekimori serve [--http HOST:PORT] [--workspace DIR] [--server server.yaml]
+sekimori.exe [--workspace DIR] [--server server.yaml] [--lang ja|en]
+sekimori-cli.exe run <scenario.yaml> [--json] [--verbose]
 ```
 
-Every command takes `--lang ja|en` (default: the `SEKIMORI_LANG` variable, then the system's
-language). The browser UI has its own switch; the server answers each request in the language the
-browser asks for.
+The language defaults to the `SEKIMORI_LANG` variable, then the system's language; the window has
+its own switch too.
 
-- `run` runs a scenario and prints the verdicts. The exit code is 0 only when every step passes,
-  so it can run in CI. `--json` prints the result with every request and response.
-- `serve` starts the browser UI at `http://127.0.0.1:8790/`. Files are read from and saved to the
-  workspace folder (default: the current folder); files on the PC running the browser can be
-  opened and saved too. `--http 0.0.0.0:8790` lets other PCs open it (there is no login: use it on
-  a trusted network). `--server` starts the built-in server for a device under test to connect to.
+- `sekimori.exe` opens the window. Files are read from and saved to the workspace folder
+  (default: `Documents\sekimori`, made when missing); other files on the PC can be opened and saved
+  too. `--server` starts the built-in server for a device under test to connect to.
   It takes a server file or a scenario: a scenario's `server:` section listens where its `target`
-  points, or on 127.0.0.1:502 when the target is `builtin`. "Start as server" in the UI does the same.
+  points, or on 127.0.0.1:502 when the target is `builtin`. "Start as server" in the window does
+  the same. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
+  tools.
+- `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
+  every step passes, so it can run in CI. `--json` prints the result with every request and
+  response.
 
 ## Scenarios
 
@@ -161,6 +169,9 @@ cannot be read stops the start instead of losing the values. Scenarios cannot us
 
 ## HTTP API
 
+What the window uses (on 127.0.0.1 only). `sekimori-cli serve` serves it at a fixed port for
+working on the UI.
+
 | | |
 |---|---|
 | `GET /api/status` | version and workspace |
@@ -184,8 +195,9 @@ Messages come in the language of `?lang=ja|en` or the `Accept-Language` header.
 - `src/core/scenario` YAML, runner, verdicts
 - `src/core/http` HTTP server, API and WebSocket events
 - `src/core/i18n*` message language; `i18n_ja.cpp` the Japanese for every English message
-- `web` the browser UI (React + TypeScript + Vite), built into the program
-- `src/app` the command line
+- `web` the UI (React + TypeScript + Vite), built into the program
+- `src/app` the programs: `gui_main.cpp` the window, `cli_main.cpp` the command line,
+  `backend.*` what both run behind the UI
 - `tests` unit tests (doctest), `examples` scenarios
 
 ## Working on the UI
@@ -193,7 +205,8 @@ Messages come in the language of `?lang=ja|en` or the `Accept-Language` header.
 ```
 cd web
 npm ci
-npm run dev        # http://localhost:5173/, the API goes to sekimori serve on 127.0.0.1:8790
+npm run dev        # http://localhost:5173/ in a browser, the API goes to 127.0.0.1:8790
+                   # where `sekimori-cli serve --workspace DIR` answers
 npx vitest run     # unit tests of the form <-> YAML conversion
 ```
 
