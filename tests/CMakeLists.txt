@@ -26,6 +26,7 @@ add_executable(sekimori_tests
   test_directnet.cpp
   test_memlink.cpp
   test_saia_sbus.cpp
+  test_dlt645.cpp
 )
 target_link_libraries(sekimori_tests PRIVATE sekimori_core doctest::doctest)
 target_compile_definitions(sekimori_tests PRIVATE SEKIMORI_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")

@@ -1,0 +1,64 @@
+# DL/T 645-2007 (an electricity meter) against the built-in server, with no port.
+# Run: sekimori-cli run examples/dlt645-builtin.yaml
+name: DL/T 645-2007 - normal and abnormal cases
+protocol: dlt645
+target: { type: builtin }
+address: "000000000001"
+password: "02123456"
+timeout_ms: 300
+
+server:
+  address: "000000000001"
+  password: "02123456"
+  items:
+    "04000401": XXXXXXXXXXXX     # an extra item: 6 bytes, no decimals
+
+steps:
+  - name: read the meter's address (13h, to AAAAAAAAAAAA)
+    request: { command: read_address }
+    expect: { status: ok, values: [1, 0, 0, 0, 0, 0] }
+
+  - name: read energy, voltage, current, power, power factor, frequency (11h)
+    request: { read: "00010000" }
+    expect: { status: ok, values: [12345.67], max_ms: 100 }
+  - request: { read: "02010100" }
+    expect: { values: [220.1] }
+  - request: { read: "02020100" }
+    expect: { values: [5.123] }
+  - request: { read: "02030000" }
+    expect: { values: [3.3765] }
+  - request: { read: "02060000" }
+    expect: { values: [0.985] }
+  - request: { read: "02800002" }
+    expect: { values: [50] }
+
+  - name: the bytes on the wire (68, address, 68, 91h, length, data + 33h, checksum, 16)
+    request: { read: "02800002" }
+    expect: { response: "68 01 00 00 00 00 00 68 91 06 35 33 B3 35 33 83 6E 16" }
+
+  - name: write with the password (14h), then read back
+    request: { write: "04000401", value: 123456789012, format: XXXXXXXXXXXX }
+  - request: { read: "04000401", format: XXXXXXXXXXXX }
+    expect: { values: [123456789012] }
+  - request: { write: "02030000", value: -1.25 }
+  - request: { read: "02030000" }
+    expect: { values: [-1.25] }
+
+  - name: an item the meter does not have (error 02h)
+    request: { read: "01020304" }
+    expect: { status: exception, exception: 0x02 }
+
+  - name: the meter refuses on purpose (error 04h, password)
+    request: { read: "00010000" }
+    faults: [ { action: exception, exception_code: 0x04, function: read } ]
+    expect: { status: exception, exception: 0x04 }
+
+  - name: no answer is a timeout
+    request: { read: "00010000" }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }
+
+  - name: a bad checksum in the answer is an error
+    request: { read: "00010000" }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }

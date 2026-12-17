@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), KOYO DirectNET (serial / TCP / UDP), SAIA S-Bus (Ether-S-Bus on UDP / TCP; the serial data mode), the Pro-face Memory Link (a host that reads and writes a GP display; TCP / UDP / serial), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), KOYO DirectNET (serial / TCP / UDP), SAIA S-Bus (Ether-S-Bus on UDP / TCP; the serial data mode), DL/T 645-2007 (serial / TCP / UDP), the Pro-face Memory Link (a host that reads and writes a GP display; TCP / UDP / serial), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL, FA-M3 and the Memory Link: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet, FATEK and DirectNET: serial, or TCP/UDP through a serial gateway; S-Bus: UDP, TCP or serial; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL, FA-M3 and the Memory Link: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet, FATEK, DirectNET and DL/T 645: serial, or TCP/UDP through a serial gateway; S-Bus: UDP, TCP or serial; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -764,6 +764,41 @@ the multi-media command are not served.
 protocol: saia-sbus
 station: 10
 framing: ether   # client: ether (UDP / TCP) or serial (data mode)
+```
+
+### DL/T 645-2007
+
+`protocol: dlt645` is DL/T 645-2007, the Chinese multi-function electricity meter protocol, on a
+serial port (meters usually use 2400 bps 8E1) or through a serial gateway (TCP / UDP, port
+10001). A frame is `[FE..] 68 A0..A5 68 C L DATA CS 16`: a 6-byte address (BCD, low byte first),
+a control code, the data length, the data with 33h added to every byte, and a checksum (the sum
+of the bytes from the first 68h). The server is a meter at `address:` (default
+`000000000001`; requests to AA bytes match any digit pair, 999999999999 is a broadcast). It
+answers read (11h: a 4-byte data identifier, answered with the value in BCD), read address
+(13h), write (14h, checked against `password:`, 8 hex digits: level and 3 bytes), write address
+(15h), freeze (16h), change baud rate (17h), change password (18h) and the clear commands
+(19h..1Bh); broadcast time (08h) gets no answer and follow-up reads (12h) get error 02h. An error
+answer has the control code with C0h and an error byte (01h other, 02h no data, 04h password,
+...); the client sees it as `exception`. Items are named by their data identifier and have a
+format like `XXXXXX.XX` (digits, a decimal point, a leading `-` for a sign bit). The server
+serves energy (00010000, 00020000), phase voltages (0201xx00), currents (0202xx00), active power
+(02030000), power factor (02060000) and frequency (02800002); `items:` adds or changes some.
+Areas are the data identifiers, one value each. `preamble:` is the number of FEh bytes sent
+before a frame (server 0, client 4). Requests: `{ read: "02010100" }` (format of a known item, or
+`format:`, or the raw bytes), `{ write: "04000401", value: 12, format: XXXXXXXXXXXX }`,
+`{ command: read_address }` (also `freeze`, `clear_demand`, `clear_meter`, `clear_events`),
+`{ write_address: "000000000002" }` and `{ raw: "11 00 00 01 00" }` (control code and data
+without 33h). The client's `address:` defaults to AAAAAAAAAAAA; its `password:` and `operator:`
+go into writes. Fault rules' `function:` is the command name (`read`, `write`, ...), `area:` the
+data identifier. The frames follow the standard's published layout and an open-source
+implementation; not checked with a real meter.
+
+```yaml
+protocol: dlt645
+address: "000000000001"
+password: "02123456"
+preamble: 4
+items: { "04000401": XXXXXXXXXXXX }   # server
 ```
 
 ### Pro-face Memory Link
