@@ -1,5 +1,5 @@
 // A protocol's own keys as fields: numbers (Modbus: unit; FINS: node, source_node; SLMP: network, pc;
-// EtherNet/IP: slot; MC serial: station; ADS: ams_port, source_port), choices (SLMP: frame, code; MC serial: mc_frame, format, sum_check; DF1: check; LS XGT: cpu, bit_index; DirectNET: mode; S-Bus: framing) and switches (EtherNet/IP: connected). A tag protocol's
+// EtherNet/IP: slot; MC serial: station; ADS: ams_port, source_port; BACnet/IP: device_instance), choices (SLMP: frame, code; MC serial: mc_frame, format, sum_check; DF1: check; LS XGT: cpu, bit_index; DirectNET: mode; S-Bus: framing) and switches (EtherNet/IP: connected). A tag protocol's
 // tags have their own editor (TagsEditor); other keys are written in the YAML.
 import { useT, type Key } from "../i18n";
 import type { Scalar } from "../model";
@@ -16,6 +16,8 @@ const NUMBER_KEYS: Record<string, { label: Key; placeholder: string }> = {
   // ADS
   ams_port: { label: "form.amsPort", placeholder: "851" },
   source_port: { label: "form.sourcePort", placeholder: "32905" },
+  // BACnet/IP (server)
+  device_instance: { label: "form.deviceInstance", placeholder: "1234" },
 };
 
 // Keys with a few fixed values (SLMP: frame), the first is the default.

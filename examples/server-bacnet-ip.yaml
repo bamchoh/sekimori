@@ -1,0 +1,21 @@
+# A BACnet/IP device for a device under test (e.g. an HMI or a building controller), on UDP port
+# 47808. Start it with "Start as server" in the window, or:
+#   sekimori.exe --server examples/server-bacnet-ip.yaml
+# Clients find it with Who-Is (it answers with an I-Am to the sender) and read and write its
+# objects with ReadProperty, ReadPropertyMultiple and WriteProperty. Values are kept by object type
+# (the areas AI, AO, AV, BI, BO, BV, MSI, MSO, MSV) and instance (the address).
+protocol: bacnet-ip
+listen: { type: udp, host: 0.0.0.0, port: 47808 }
+device_instance: 1001
+device_name: sekimori device
+objects:
+  - { type: AI, instance: 0, name: Room temperature, units: degrees-celsius, value: 21.5 }
+  - { type: AI, instance: 1, name: Humidity, units: percent-relative-humidity, value: 45 }
+  - { type: AO, instance: 0, name: Valve, units: percent }
+  - { type: AV, instance: 0, name: Setpoint, units: degrees-celsius, value: 22, commandable: true, relinquish_default: 22 }
+  - { type: BI, instance: 0, name: Alarm }
+  - { type: BO, instance: 0, name: Fan }
+  - { type: BV, instance: 0, name: Occupied, value: 1 }
+  - { type: MSV, instance: 0, name: Mode, states: [Off, Heat, Cool, Auto], value: 4 }
+simulate:
+  - { action: random, area: AI, address: 0, min: 20, max: 23, every_ms: 1000 }
