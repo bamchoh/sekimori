@@ -56,8 +56,8 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
             options={protocols.map((p) => ({ value: p.name, label: p.title }))}
             fallback={protocols[0]?.name}
             onChange={(v) => {
-              const from = protocol.transports;
-              const to = findProtocol(protocols, v).transports;
+              const from = protocol;
+              const to = findProtocol(protocols, v);
               const patch: Partial<Scenario> = { protocol: v, target: fitEndpoint(s.target, from, to, true, false) };
               if (s.server?.listen) patch.server = { ...s.server, listen: fitEndpoint(s.server.listen, from, to, false, true) };
               set(patch);
@@ -70,7 +70,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
 
       <section className="card">
         <h3>{t("form.target")}</h3>
-        <EndpointEditor allowBuiltin transports={protocol.transports} value={s.target} onChange={(e) => set({ target: e })} />
+        <EndpointEditor allowBuiltin transports={protocol.transports} defaultPort={protocol.default_port} value={s.target} onChange={(e) => set({ target: e })} />
       </section>
 
       <section className="card">
@@ -106,7 +106,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
             </div>
             {ownServerKeys.length > 0 && <p className="note">{t("form.protocolKeys", ownServerKeys.join(", "))}</p>}
             {!builtin && server.listen !== undefined && (
-              <EndpointEditor allowBuiltin={false} transports={protocol.transports} value={server.listen} onChange={(e) => setServer({ listen: e })} />
+              <EndpointEditor allowBuiltin={false} transports={protocol.transports} defaultPort={protocol.default_port} value={server.listen} onChange={(e) => setServer({ listen: e })} />
             )}
             {protocol.server_keys.includes("tags") && (
               <>

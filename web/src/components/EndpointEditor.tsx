@@ -10,20 +10,21 @@ export function EndpointEditor(props: {
   onChange: (e: Endpoint) => void;
   allowBuiltin: boolean;
   transports: string[];
+  defaultPort?: number; // the protocol's port, used when tcp / udp is chosen and shown as the hint
 }) {
   const { t } = useT();
   const e = props.value ?? {};
   const type = e.type ?? defaultType(props.transports);
   const listen = !props.allowBuiltin;
   const types = endpointTypes(props.transports, props.allowBuiltin).map((v) => ({ value: v, label: t(`form.type.${v}`) }));
-  const setType = (v: EndpointType) => props.onChange(withType(e, v, listen));
+  const setType = (v: EndpointType) => props.onChange(withType(e, v, listen, props.defaultPort));
   return (
     <div className="row">
       <Select label={t("form.type")} value={type} options={types} onChange={(v) => setType((v ?? types[0]?.value ?? "tcp") as EndpointType)} />
       {(type === "tcp" || type === "udp") && (
         <>
           <TextInput label={t("form.host")} value={e.host} placeholder={listen ? "0.0.0.0" : "127.0.0.1"} onChange={(v) => props.onChange({ ...e, host: v })} />
-          <NumInput label={t("form.port")} value={e.port} placeholder="502" onChange={(v) => props.onChange({ ...e, port: v })} />
+          <NumInput label={t("form.port")} value={e.port} placeholder={String(props.defaultPort ?? 502)} onChange={(v) => props.onChange({ ...e, port: v })} />
         </>
       )}
       {type === "serial" && (

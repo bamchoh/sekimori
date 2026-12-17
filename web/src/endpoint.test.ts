@@ -12,8 +12,11 @@ describe("endpoint types", () => {
   });
 });
 
-const TCP = ["tcp", "udp"];
-const RTU = ["serial", "tcp", "udp"];
+const TCP = { transports: ["tcp", "udp"], default_port: 502 };
+const RTU = { transports: ["serial", "tcp", "udp"], default_port: 502 };
+const SLMP = { transports: ["tcp", "udp"], default_port: 5007 };
+const FINS = { transports: ["udp", "tcp"], default_port: 9600 };
+const ENIP = { transports: ["tcp"], default_port: 44818 };
 
 describe("fitEndpoint", () => {
   it("moves Modbus TCP's usual tcp to Modbus RTU's usual serial", () => {
@@ -32,7 +35,24 @@ describe("fitEndpoint", () => {
     expect(fitEndpoint({ type: "builtin" }, TCP, RTU, true, false)).toEqual({ type: "builtin" });
   });
   it("gives a missing listen the protocol's usual type", () => {
-    expect(fitEndpoint(undefined, TCP, ["serial"], false, true)).toMatchObject({ type: "serial" });
+    expect(fitEndpoint(undefined, TCP, { transports: ["serial"], default_port: 502 }, false, true)).toMatchObject({ type: "serial" });
+  });
+});
+
+describe("fitEndpoint ports", () => {
+  it("moves a default port to the new protocol's default", () => {
+    expect(fitEndpoint({ type: "tcp", host: "0.0.0.0", port: 502 }, TCP, SLMP, false, true)).toEqual({ type: "tcp", host: "0.0.0.0", port: 5007 });
+    expect(fitEndpoint({ type: "tcp", host: "0.0.0.0", port: 5007 }, SLMP, ENIP, false, true)).toEqual({ type: "tcp", host: "0.0.0.0", port: 44818 });
+    expect(fitEndpoint({ type: "tcp", host: "10.0.0.2" }, TCP, SLMP, false, false)).toEqual({ type: "tcp", host: "10.0.0.2", port: 5007 });
+    expect(fitEndpoint({ type: "udp", host: "0.0.0.0", port: 44818 }, ENIP, FINS, false, true)).toEqual({ type: "udp", host: "0.0.0.0", port: 9600 });
+  });
+  it("moves to the new protocol's usual type with its port", () => {
+    expect(fitEndpoint({ type: "tcp", host: "0.0.0.0", port: 9600 }, FINS, ENIP, false, true)).toEqual({ type: "tcp", host: "0.0.0.0", port: 44818 });
+    expect(fitEndpoint({ type: "udp", host: "0.0.0.0", port: 5007 }, SLMP, ENIP, false, true)).toEqual({ type: "tcp", host: "0.0.0.0", port: 44818 });
+  });
+  it("keeps a port that was set to something else", () => {
+    const e = { type: "tcp" as const, host: "0.0.0.0", port: 1502 };
+    expect(fitEndpoint(e, TCP, SLMP, false, true)).toBe(e);
   });
 });
 

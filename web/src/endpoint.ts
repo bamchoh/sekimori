@@ -17,7 +17,7 @@ export function endpointTypes(transports: string[], allowBuiltin: boolean): Endp
 
 // The endpoint switched to another type, keeping what still fits. A server listens on every
 // address (0.0.0.0) by default; a client connects to 127.0.0.1.
-export function withType(e: Endpoint, type: EndpointType, listen: boolean): Endpoint {
+export function withType(e: Endpoint, type: EndpointType, listen: boolean, defaultPort = 502): Endpoint {
   if (type === "builtin") return { type };
   if (type === "serial") {
     const wasSerial = e.type === "serial";
@@ -34,24 +34,35 @@ export function withType(e: Endpoint, type: EndpointType, listen: boolean): Endp
   return {
     type,
     host: network && e.host !== undefined ? e.host : listen ? "0.0.0.0" : "127.0.0.1",
-    port: network && e.port !== undefined ? e.port : 502,
+    port: network && e.port !== undefined ? e.port : defaultPort,
   };
 }
 
-// The endpoint after the protocol changed from one running over `from` to one running over `to`.
-// An endpoint on the old protocol's usual type moves to the new one's usual type (Modbus TCP on tcp
-// -> Modbus RTU on serial); one the new protocol cannot use moves too; any other stays as it is.
+// What fitEndpoint needs of a protocol (ProtocolInfo has both).
+export interface EndpointProtocol {
+  transports: string[];
+  default_port: number;
+}
+
+// The endpoint after the protocol changed. An endpoint on the old protocol's usual type moves to
+// the new one's usual type (Modbus TCP on tcp -> Modbus RTU on serial); one the new protocol cannot
+// use moves too; any other keeps its type. A network port left at the old protocol's default port
+// becomes the new one's (Modbus 502 -> SLMP 5007); a port set to something else is kept.
 export function fitEndpoint(
   e: Endpoint | undefined,
-  from: string[],
-  to: string[],
+  from: EndpointProtocol,
+  to: EndpointProtocol,
   allowBuiltin: boolean,
   listen: boolean,
 ): Endpoint | undefined {
-  const type = e?.type ?? defaultType(from);
+  const type = e?.type ?? defaultType(from.transports);
   if (type === "builtin" && allowBuiltin) return e;
-  const usual = endpointTypes(to, false)[0] ?? "tcp";
-  const wasUsual = type === (endpointTypes(from, false)[0] ?? "tcp");
-  if (endpointTypes(to, allowBuiltin).includes(type) && (!wasUsual || type === usual)) return e;
-  return withType(e ?? {}, usual, listen);
+  const usual = endpointTypes(to.transports, false)[0] ?? "tcp";
+  const wasUsual = type === (endpointTypes(from.transports, false)[0] ?? "tcp");
+  const keepsType = endpointTypes(to.transports, allowBuiltin).includes(type) && (!wasUsual || type === usual);
+  const out = keepsType ? e : withType(e ?? {}, usual, listen, to.default_port);
+  const outType = out?.type ?? (out?.host !== undefined ? "tcp" : undefined);
+  if (out === undefined || (outType !== "tcp" && outType !== "udp") || from.default_port === to.default_port) return out;
+  if (out.port !== undefined && Number(out.port) !== from.default_port && Number(out.port) !== to.default_port) return out;
+  return { ...out, port: to.default_port };
 }
