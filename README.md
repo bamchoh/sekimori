@@ -109,7 +109,9 @@ key (the server's `unit` too), and each protocol reads its own `request:`.
 `discrete_inputs` (BOOL), `holding_registers` and `input_registers` (UINT, 65536 each). A tag
 protocol declares one area per tag. `data:` gives the first values by address
 (`holding_registers: { 0: [100, 200] }`); a tag takes a number or a list (`Counter: 5`).
-Unsigned types also take negative numbers as their bit pattern (UINT -1 is 65535).
+Unsigned types also take negative numbers as their bit pattern (UINT -1 is 65535). In the window, the
+Values tab of a running tag server lists every tag with its type and value (an array opens to
+its elements); a register server shows a page of one area.
 
 **Requests:** `function` (name or number), `address`, `count`, `value` / `values`, or `raw` (hex PDU).
 Functions: `read_coils`, `read_discrete_inputs`, `read_holding_registers`, `read_input_registers`,

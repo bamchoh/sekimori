@@ -6,6 +6,7 @@ import { useT } from "../i18n";
 import { clean, type Fault } from "../model";
 import { FaultList } from "./FaultList";
 import { MemoryView } from "./MemoryView";
+import { TagValuesView } from "./TagValuesView";
 import { useProtocol } from "../protocols";
 
 function toFaults(state: ServerState): Fault[] | undefined {
@@ -91,7 +92,11 @@ export function ServerPanel(props: { state: ServerState | null; onState: (s: Ser
         </div>
       )}
       {state?.running && tab === "values" ? (
-        <MemoryView running areas={state.areas ?? []} />
+        state.address_style === "tags" ? (
+          <TagValuesView running areas={state.areas ?? []} />
+        ) : (
+          <MemoryView running areas={state.areas ?? []} />
+        )
       ) : state?.running ? (
         <div className="pad">
           <FaultList

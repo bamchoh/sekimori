@@ -573,8 +573,9 @@ input.num.small {
 .log-lines {
   flex: 1;
   overflow: auto;
-  background: var(--code);
-  color: var(--code-text);
+  background: var(--panel);
+  color: var(--text);
+  border-top: 1px solid var(--line);
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 12px;
   padding: 4px 0;
@@ -582,35 +583,153 @@ input.num.small {
 .log-line {
   display: flex;
   gap: 8px;
-  padding: 0 10px;
+  padding: 1px 10px;
   white-space: pre;
 }
+.log-line:nth-child(even) {
+  background: #fafbfc;
+}
+.log-line:hover {
+  background: var(--accent-soft);
+}
 .log-line .at {
-  color: #7d8b99;
+  color: var(--muted);
 }
 .log-line .src {
-  color: #8fb8ff;
+  color: var(--accent);
   min-width: 48px;
 }
 .log-line .kind {
   min-width: 36px;
+  color: var(--muted);
 }
 .log-line .peer {
-  color: #7d8b99;
+  color: var(--muted);
 }
 .log-line.k-tx .kind {
-  color: #7ee2a0;
+  color: var(--pass);
 }
 .log-line.k-rx .kind {
-  color: #8fd0ff;
+  color: #0b6bcb;
+}
+.log-line.k-fault {
+  background: #fff8e6;
 }
 .log-line.k-fault .kind,
 .log-line.k-fault .text {
-  color: #ffd27a;
+  color: var(--warn);
+}
+.log-line.k-error {
+  background: var(--fail-soft);
 }
 .log-line.k-error .kind,
 .log-line.k-error .text {
-  color: #ff8a80;
+  color: var(--fail);
+}
+
+/* Grids: one header line, one row per item (tags, tag values) */
+table.grid {
+  border-collapse: collapse;
+  margin: 4px 0 6px;
+}
+table.grid th {
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--muted);
+  text-align: left;
+  padding: 2px 6px 4px 0;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+table.grid td {
+  padding: 3px 6px 3px 0;
+  vertical-align: middle;
+}
+table.grid tbody tr + tr td {
+  border-top: 1px solid #eceef1;
+}
+.tag-grid td.tag-name input {
+  width: 200px;
+}
+.tag-grid td.actions {
+  padding-right: 0;
+}
+
+/* Values of a running tag server: one list of all tags */
+.tag-count {
+  font-size: 12px;
+  padding-bottom: 7px;
+}
+.tag-values {
+  font-size: 12px;
+  min-width: 360px;
+}
+.tag-values td.name {
+  padding-right: 16px;
+}
+.tag-values td.type {
+  color: var(--muted);
+  padding-right: 16px;
+}
+.tag-values th.value,
+.tag-values td.value {
+  min-width: 120px;
+}
+.tag-values .leaf {
+  padding-left: 18px;
+}
+.tag-values tr.element td.name {
+  padding-left: 32px;
+}
+.tag-values tr.element td {
+  border-top-color: #f3f4f6;
+}
+.tag-values .index {
+  color: var(--muted);
+}
+.tag-values button.fold-tag,
+.tag-values button.preview,
+.tag-values button.link {
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  font: inherit;
+  text-align: left;
+}
+.tag-values button.fold-tag .caret {
+  display: inline-block;
+  width: 18px;
+  color: var(--muted);
+}
+.tag-values button.preview {
+  color: var(--muted);
+}
+.tag-values button.link {
+  color: var(--accent);
+  padding-left: 32px;
+}
+.tag-values button.cell {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  text-align: right;
+  padding: 2px 6px;
+  font: inherit;
+}
+.tag-values button.cell.nonzero {
+  background: #f2f7ff;
+}
+.tag-values button.cell:hover,
+.tag-values button.fold-tag:hover,
+.tag-values button.preview:hover {
+  background: var(--accent-soft);
+}
+.tag-values input.cell-input {
+  width: 100%;
+  padding: 1px 6px;
+  font: inherit;
+  text-align: right;
 }
 
 /* Values of the running server */
