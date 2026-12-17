@@ -40,6 +40,7 @@ add_library(sekimori_core STATIC
   core/xgt/cnet.cpp
   core/xgt/device.cpp
   core/xgt/protocol.cpp
+  core/memlink/protocol.cpp
   core/scenario/config.cpp
   core/scenario/scenario.cpp
   core/scenario/server_host.cpp
