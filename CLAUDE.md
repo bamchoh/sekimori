@@ -13,7 +13,7 @@ Talk to the user in Japanese. Commits, PRs and code comments in English.
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ./build/tests/sekimori_tests
-for f in examples/modbus-*.yaml; do ./build/src/sekimori-cli run "$f"; done
+for f in examples/modbus-*.yaml examples/fins-*.yaml; do ./build/src/sekimori-cli run "$f"; done
 (cd web && npx vitest run)
 python3 tools/check_i18n.py
 ```
