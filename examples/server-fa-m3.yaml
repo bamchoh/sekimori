@@ -1,0 +1,14 @@
+# A Yokogawa FA-M3 personal computer link server (Ethernet, ASCII) for a device under test.
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-fa-m3.yaml
+protocol: fa-m3
+listen: { type: tcp, host: 0.0.0.0, port: 12289 }
+data:
+  D: { 0: [0, 100, 200, 300] }
+faults:
+  # writes to D00101..D00110 get error 06
+  - { action: exception, area: D, address: 100..109, function: WWR, exception_code: 6 }
+simulate:
+  # D00001 counts up once a second
+  - { action: increment, area: D, address: 0, every_ms: 1000 }
+  # Y00301 blinks
+  - { action: toggle, area: Y, address: 300, every_ms: 500 }

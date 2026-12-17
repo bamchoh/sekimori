@@ -27,6 +27,7 @@ add_library(sekimori_core STATIC
   core/enip/protocol.cpp
   core/keyence_kv/protocol.cpp
   core/mewtocol/protocol.cpp
+  core/fa_m3/protocol.cpp
   core/scenario/config.cpp
   core/scenario/scenario.cpp
   core/scenario/server_host.cpp

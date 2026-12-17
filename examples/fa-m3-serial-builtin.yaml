@@ -1,0 +1,37 @@
+# Yokogawa FA-M3 personal computer link over a serial line (STX .. ETX, with the checksum and CR),
+# against the built-in server.
+# Run: sekimori-cli run examples/fa-m3-serial-builtin.yaml
+name: Yokogawa FA-M3 - serial frames
+protocol: fa-m3
+target: { type: builtin }
+frame: serial
+station: 3
+checksum: true
+timeout_ms: 300
+
+server:
+  frame: serial
+  station: 3
+  checksum: true
+  data:
+    D: { 0: [7] }
+
+steps:
+  - name: read a word
+    request: { read: D00001 }
+    expect: { values: [7], response: "02 30 33 30 31 4F 4B 30 30 30 37 32 35 03 0D" }
+
+  - name: write then read back
+    request: { write: D00002, value: 8 }
+  - request: { read: D00001, count: 2 }
+    expect: { values: [7, 8] }
+
+  - name: a wrong checksum in the answer is an error
+    request: { read: D00001 }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }
+
+  - name: an answer from another station is an error
+    request: { read: D00001 }
+    faults: [ { action: wrong_unit } ]
+    expect: { status: error }

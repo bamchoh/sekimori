@@ -14,6 +14,7 @@ add_executable(sekimori_tests
   test_enip.cpp
   test_keyence_kv.cpp
   test_mewtocol.cpp
+  test_fa_m3.cpp
 )
 target_link_libraries(sekimori_tests PRIVATE sekimori_core doctest::doctest)
 target_compile_definitions(sekimori_tests PRIVATE SEKIMORI_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")

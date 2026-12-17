@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -353,6 +353,42 @@ the BCC (the XOR of every character before it, 2 hex digits; a command may send 
   BCC, another station, another command's answer or a multi-frame answer is an `error`.
 - Faults: `exception` answers `!` and the low byte of `exception_code` in hex, `wrong_unit` the next
   station, `wrong_function` another command's code (RD becomes WD), `bad_checksum` a wrong BCC.
+
+### Yokogawa FA-M3
+
+`protocol: fa-m3` is the Yokogawa FA-M3 personal computer link commands in ASCII, over Ethernet (TCP or
+UDP, port 12289) or a serial line (`frame: serial`).
+
+- Ethernet: a command is `0`, the CPU number and the command with its parameters, ending in CR LF
+  (`01WRDD00001,02`); the answer is `1`, the CPU number, `OK` and the data (`11OK0064F0A5`), or `ER`,
+  EC1 and EC2 (`11ER0300`).
+- Serial: STX, the station (2 digits, key `station`, default 1), the CPU (2), the response wait (1,
+  ignored), the command, the sum (with `checksum: true`), ETX and CR (`cr: false` leaves it out). The
+  sum is the low byte of the sum of the characters from the station to the last parameter
+  (`0101ABRDX00201,16` gives B9). The answer: STX, the station, the CPU, `OK` and the data or `ER`
+  EC1 EC2, the sum, ETX, CR.
+- Commands: `BRD` / `BWR` (bits from a device, 1..256), `WRD` / `WWR` (words, 1..64; on a bit device
+  16 bits per word), `BRR` / `BRW` and `WRR` / `WRW` (random, 1..32). Words are 4 hex digits. Devices
+  are a name and a number, written in 6 characters (`D00001`, `TP0001`; shorter numbers are read too):
+  bits `X`, `Y` (unit, slot, point: X00201), `I`, `E`, `L`, `M`, `TU`, `CU` and words `D`, `B` (up to
+  99999), `R`, `W`, `Z`, `V`, `TP`, `TS`, `CP`, `CS`. Each is an area from number 1 (address 0).
+- Errors the server gives (EC1, EC2 is 00): 01 (CPU number not 1..4), 02 (unknown command or
+  parameters that do not read), 03 (no such device, past its end, bits of a word device), 04 (data that
+  does not fit), 05 (count out of range), 42 (sum). Every CPU number 1..4 answers from the same memory.
+- Requests: `{ read: D00001, count: 3 }` (WRD), `{ read: X00201, count: 16 }` (BRD), `{ read: X00201,
+  units: word }` (WRD of a bit device), `{ read: [D00001, TP0001] }` (WRR / BRR), `{ write: D00001,
+  values: [1, 2] }` (WWR / BWR), `{ write: { D00001: 5, D00010: 6 } }` (WRW / BRW), `{ raw:
+  "WRDD00001,01" }` (the command and its parameters; the frame around them is added). Client keys:
+  `frame`, `station`, `cpu` (default 1), `checksum`, `cr`. The fault rules' `function:` names are the
+  commands.
+- The client ends a request as `exception` on `ER` (`expect: { exception: 3 }`); another CPU or station,
+  a wrong sum or data of the wrong length is an `error`.
+- Faults: `exception` answers `ER` and `exception_code` as EC1, `wrong_unit` the next station (serial)
+  or CPU (Ethernet), `bad_checksum` a wrong sum (without a sum: one data character short).
+- Checked against Yokogawa's manuals (IM 34M06P41-01E for the commands and examples, the personal
+  computer link module manual for the frame and the sum). Not checked against a real CPU: the Ethernet
+  error answer and EC2, and the end of an Ethernet line (CR LF). Not done: binary code, the fill,
+  monitor, program and status commands.
 
 ### Values that change by themselves
 
