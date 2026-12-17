@@ -1,0 +1,90 @@
+# SLMP in ASCII code (3E frame) against the built-in server, with no network port.
+# The built-in server answers binary and ASCII requests alike.
+# Run: sekimori-cli run examples/slmp-ascii-builtin.yaml
+name: SLMP ASCII - normal and abnormal cases
+protocol: slmp
+target: { type: builtin }
+frame: 3e
+code: ascii
+timeout_ms: 300
+
+server:
+  data:
+    D: { 100: [100, 200, 300] }
+    M: { 0: [1, 0, 1, 1] }
+
+steps:
+  - name: read D words
+    request: { read: D100, count: 3 }
+    expect: { status: ok, values: [100, 200, 300], max_ms: 100 }
+
+  - name: write then read back
+    request: { write: D200, values: [0x1234, -1] }
+  - request: { read: D200, count: 2 }
+    expect: { values: [0x1234, 65535] }
+
+  - name: read bits
+    request: { read: M0, count: 4 }
+    expect: { values: [1, 0, 1, 1] }
+
+  - name: 16 bits as one word
+    request: { read: M0, units: word }
+    expect: { values: [13] }
+
+  - name: write bits of a hex device
+    request: { write: X1E, values: [1, 1] }
+  - request: { read: X1C, count: 4 }
+    expect: { values: [0, 0, 1, 1] }
+
+  - name: random read, words and a double word
+    request: { read_random: [D100, D102], dwords: [D200] }
+    expect: { values: [100, 300, 0xFFFF1234] }
+
+  - name: random write
+    request: { write_random: { D0: 7, D5: 8 } }
+  - request: { read_random: [D0, D5] }
+    expect: { values: [7, 8] }
+
+  - name: the controller's model
+    request: { command: read_type_name }
+
+  - name: past the end of D is end code C056
+    request: { read: D65535, count: 2 }
+    expect: { status: exception, exception: 0xC056 }
+
+  - name: no answer -> timeout
+    faults: [ { action: no_response } ]
+    request: { read: D100 }
+    expect: { status: timeout }
+
+  - name: injected end code
+    faults: [ { action: exception, exception_code: 0xC051 } ]
+    request: { read: D100 }
+    expect: { exception: 0xC051 }
+
+  - name: an answer for another PC -> error
+    faults: [ { action: wrong_unit } ]
+    request: { read: D100 }
+    expect: { status: error }
+
+  - name: a fault for D100..D109 only - other devices answer
+    faults: [ { action: exception, area: D, address: 100..109, exception_code: 0xC056 } ]
+    request: { read: D0, count: 1 }
+    expect: { values: [7] }
+  - faults: [ { action: exception, area: D, address: 100..109, exception_code: 0xC056 } ]
+    request: { read: D98, count: 3 }
+    expect: { exception: 0xC056 }
+
+  - name: split response is reassembled
+    faults: [ { action: split, split_at: 5, split_delay_ms: 30 } ]
+    request: { read: D100, count: 3 }
+    expect: { values: [100, 200, 300] }
+
+  - name: a wrong length -> error
+    faults: [ { action: bad_checksum } ]
+    request: { read: D100, count: 2 }
+    expect: { status: error }
+
+  - name: next request still works
+    request: { read: D101 }
+    expect: { values: [200] }
