@@ -30,7 +30,7 @@ std::string failures(const scenario::RunResult& r) {
 
 }  // namespace
 
-std::string bcc(const std::string& s) {
+static std::string bcc(const std::string& s) {
   unsigned x = 0;
   for (unsigned char c : s) x ^= c;
   char buf[4];
@@ -38,10 +38,10 @@ std::string bcc(const std::string& s) {
   return buf;
 }
 
-Bytes bytes(const std::string& s) { return Bytes(s.begin(), s.end()); }
+static Bytes bytes(const std::string& s) { return Bytes(s.begin(), s.end()); }
 
 // Sends a command (BCC added) and returns the answer without its BCC and CR ("" for none).
-std::string ask(testing::ServerKit& kit, const std::string& command) {
+static std::string ask(testing::ServerKit& kit, const std::string& command) {
   Bytes out = kit.exchange(bytes(command + bcc(command) + "\r"));
   std::string a(out.begin(), out.end());
   if (a.empty()) return a;

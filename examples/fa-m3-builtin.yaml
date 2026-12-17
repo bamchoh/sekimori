@@ -1,0 +1,81 @@
+# Yokogawa FA-M3 personal computer link commands against the built-in server, with no network port.
+# Run: sekimori-cli run examples/fa-m3-builtin.yaml
+name: Yokogawa FA-M3 - normal and abnormal cases
+protocol: fa-m3
+target: { type: builtin }
+timeout_ms: 300
+
+server:
+  data:
+    D: { 0: [100, 200, 300] }
+    X: { 200: [1, 0, 1] }
+
+steps:
+  - name: read words (WRD)
+    request: { read: D00001, count: 3 }
+    expect: { status: ok, values: [100, 200, 300], max_ms: 100 }
+
+  - name: the line on the wire
+    request: { read: D00001 }
+    expect: { response: "31 31 4F 4B 30 30 36 34 0D 0A" }
+
+  - name: write then read back (WWR)
+    request: { write: D00010, values: [0x1234, -1] }
+  - request: { read: D00010, count: 2 }
+    expect: { values: [0x1234, 65535] }
+
+  - name: bits (BRD, BWR)
+    request: { read: X00201, count: 3 }
+    expect: { values: [1, 0, 1] }
+  - request: { write: Y00301, values: [1, 1, 0, 1] }
+  - request: { read: Y00301, count: 4 }
+    expect: { values: [1, 1, 0, 1] }
+
+  - name: 16 bits as a word
+    request: { read: Y00301, units: word }
+    expect: { values: [0x000B] }
+
+  - name: random words and bits (WRR, WRW, BRR, BRW)
+    request: { write: { D00001: 5, TP0001: 6 } }
+  - request: { read: [D00001, TP0001, D00002] }
+    expect: { values: [5, 6, 200] }
+  - request: { write: { M00001: 1, I00010: 1 } }
+  - request: { read: [M00001, I00010, I00011] }
+    expect: { values: [1, 1, 0] }
+
+  - name: a raw command
+    request: { raw: "WRDD00001,01" }
+    expect: { status: ok }
+
+  - name: past the end is error 03
+    request: { raw: "WRDD65535,02" }
+    expect: { status: exception, exception: 3 }
+
+  - name: an unknown command is error 02
+    request: { raw: "XYZ" }
+    expect: { status: exception, exception: 2 }
+
+  - name: the server answers with an error on purpose
+    request: { write: D00001, value: 1 }
+    faults: [ { action: exception, exception_code: 6, function: WWR } ]
+    expect: { status: exception, exception: 6 }
+
+  - name: no answer is a timeout
+    request: { read: D00001 }
+    faults: [ { action: no_response, area: D, address: 0 } ]
+    expect: { status: timeout }
+
+  - name: an answer from another CPU is an error
+    request: { read: D00001 }
+    faults: [ { action: wrong_unit } ]
+    expect: { status: error }
+
+  - name: an answer one character short is an error
+    request: { read: D00001 }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }
+
+  - name: an answer cut short never ends
+    request: { read: D00001 }
+    faults: [ { action: truncate } ]
+    expect: { status: timeout }
