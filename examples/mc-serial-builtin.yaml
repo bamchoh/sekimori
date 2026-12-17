@@ -1,0 +1,54 @@
+# The MC protocol on a serial line (4C frame, format 4: ASCII with CR LF) against the built-in
+# server, with no network port. Other frames: mc_frame: 3c, 2c or 1c; format: 5 (binary, 4C only).
+# Run: sekimori-cli run examples/mc-serial-builtin.yaml
+name: MC protocol (serial) - normal and abnormal cases
+protocol: mc-serial
+target: { type: builtin }
+mc_frame: 4c
+format: 4
+sum_check: on
+station: 1
+timeout_ms: 300
+
+server:
+  station: 1
+  data:
+    D: { 100: [100, 200, 300] }
+    M: { 10: [1, 0, 1] }
+
+steps:
+  - name: read D words
+    request: { read: D100, count: 3 }
+    expect: { status: ok, values: [100, 200, 300], max_ms: 100 }
+
+  - name: the answer on the wire (STX, frame ID, route, data, ETX, sum, CR LF)
+    request: { read: D100 }
+    expect: { response: "02 46 38 30 31 30 30 46 46 30 33 46 46 30 30 30 30 30 30 36 34 03 34 37 0D 0A" }
+
+  - name: write then read back
+    request: { write: D200, values: [0x1234, -1] }
+  - request: { read: D200, count: 2 }
+    expect: { values: [0x1234, 65535] }
+
+  - name: bits
+    request: { read: M10, count: 3, units: bit }
+    expect: { values: [1, 0, 1] }
+
+  - name: the body as text (an unknown command is C059)
+    request: { text: "09990000" }
+    expect: { status: exception, exception: 0xC059 }
+
+  - name: the server answers with an error code on purpose
+    request: { read: D100 }
+    faults: [ { action: exception, exception_code: 0xC051, function: batch_read } ]
+    expect: { status: exception, exception: 0xC051 }
+
+  - name: no answer is a timeout
+    request: { read: D100 }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }
+
+  - name: a bad sum check in the answer is an error
+    request: { read: D100 }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }

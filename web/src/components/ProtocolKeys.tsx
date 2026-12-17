@@ -1,5 +1,5 @@
 // A protocol's own keys as fields: numbers (Modbus: unit; FINS: node, source_node; SLMP: network, pc;
-// EtherNet/IP: slot), choices (SLMP: frame, code) and switches (EtherNet/IP: connected). A tag protocol's
+// EtherNet/IP: slot; MC serial: station), choices (SLMP: frame, code; MC serial: mc_frame, format, sum_check) and switches (EtherNet/IP: connected). A tag protocol's
 // tags have their own editor (TagsEditor); other keys are written in the YAML.
 import { useT, type Key } from "../i18n";
 import type { Scalar } from "../model";
@@ -12,12 +12,17 @@ const NUMBER_KEYS: Record<string, { label: Key; placeholder: string }> = {
   network: { label: "form.network", placeholder: "0" },
   pc: { label: "form.pc", placeholder: "255" },
   slot: { label: "form.slot", placeholder: "-" },
+  station: { label: "form.station", placeholder: "0" },
 };
 
 // Keys with a few fixed values (SLMP: frame), the first is the default.
 const CHOICE_KEYS: Record<string, { label: Key; values: string[] }> = {
   frame: { label: "form.frame", values: ["3e", "4e"] },
   code: { label: "form.code", values: ["binary", "ascii"] },
+  // MC protocol (serial)
+  mc_frame: { label: "form.mcFrame", values: ["4c", "3c", "2c", "1c"] },
+  format: { label: "form.format", values: ["4", "5"] },
+  sum_check: { label: "form.sumCheck", values: ["on", "off"] },
 };
 
 // Keys that are true or false (EtherNet/IP: connected), false when left out.

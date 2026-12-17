@@ -1,0 +1,18 @@
+# A server for the MC protocol on a serial line (C24 / computer link) for a device under test. It
+# answers the 4C, 3C, 2C and 1C frames in format 4 (ASCII, CR LF) and the 4C frame in format 5
+# (binary), whichever a request comes in. Here it listens on TCP, as through a serial-to-Ethernet
+# gateway. For a COM port:
+#   listen: { type: serial, port: COM3, baud_rate: 9600, data_bits: 8, parity: none, stop_bits: 1 }
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-mc-serial.yaml
+protocol: mc-serial
+listen: { type: tcp, host: 0.0.0.0, port: 5008 }
+station: 0
+sum_check: on
+data:
+  D: { 0: [0, 100, 200, 300] }
+faults:
+  # writes to D100..109 get error code C051 (a 1C frame: the low byte, 51)
+  - { action: exception, area: D, address: 100..109, function: batch_write, exception_code: 0xC051 }
+simulate:
+  # D0 counts up once a second
+  - { action: increment, area: D, address: 0, every_ms: 1000 }
