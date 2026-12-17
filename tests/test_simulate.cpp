@@ -152,3 +152,25 @@ TEST_CASE("the server host keeps values in its persist file") {
   CHECK(host.start(cfg, dir) != "");
   std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("a scenario's server section can be started as a server") {
+  auto cfg = server_from_text(R"(
+name: s
+target: { type: builtin }
+server:
+  data: { holding_registers: { 0: [1, 2, 3] } }
+  simulate: [ { action: random, address: 0, count: 10, every_ms: 10 } ]
+steps: []
+)");
+  CHECK(cfg.listen.type == "tcp");
+  CHECK(cfg.listen.host == "127.0.0.1");
+  CHECK(cfg.listen.port == 502);
+  CHECK(cfg.simulate.size() == 1);
+
+  auto tcp = server_from_text("target: { type: tcp, host: 127.0.0.1, port: 1502 }\nserver: { unit: 3 }\nsteps: []");
+  CHECK(tcp.listen.port == 1502);
+  CHECK(tcp.unit == 3);
+
+  CHECK_THROWS_WITH_AS(server_from_text("target: { type: tcp, port: 502 }\nsteps: []"), doctest::Contains("no server"), ConfigError);
+  CHECK(server_from_text("listen: { type: tcp, port: 1502 }").listen.port == 1502);  // a server file as before
+}

@@ -51,6 +51,8 @@ browser asks for.
   workspace folder (default: the current folder); files on the PC running the browser can be
   opened and saved too. `--http 0.0.0.0:8790` lets other PCs open it (there is no login: use it on
   a trusted network). `--server` starts the built-in server for a device under test to connect to.
+  It takes a server file or a scenario: a scenario's `server:` section listens where its `target`
+  points, or on 127.0.0.1:502 when the target is `builtin`. "Start as server" in the UI does the same.
 
 ## Scenarios
 
