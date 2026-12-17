@@ -1,0 +1,16 @@
+# A DL/T 645-2007 electricity meter for a device under test (e.g. an HMI or a data concentrator).
+# Here it listens on TCP port 10001, as through a serial gateway. For a COM port (meters usually
+# use 2400 bps, 8 data bits, even parity, 1 stop bit):
+#   listen: { type: serial, port: COM3, baud_rate: 2400, data_bits: 8, parity: even, stop_bits: 1 }
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-dlt645.yaml
+# The usual items (energy, voltages, currents, power, power factor, frequency) are served; items:
+# adds more. Values are kept by data identifier (the area names).
+protocol: dlt645
+listen: { type: tcp, host: 0.0.0.0, port: 10001 }
+address: "000000000001"
+preamble: 4          # FE FE FE FE before each answer
+items:
+  "00030000": XXXXXX.XX     # combined reactive energy 1
+simulate:
+  - { action: increment, area: "00010000", address: 0, step: 1, max: 999999, every_ms: 1000 }
+  - { action: random, area: "02010100", address: 0, min: 218, max: 222, every_ms: 500 }
