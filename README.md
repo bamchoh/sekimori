@@ -59,7 +59,9 @@ its own switch too.
   points, or on 127.0.0.1:502 when the target is `builtin`. "Start as server" in the window does
   the same. To be a Modbus TCP server for other machines, press "New server" (it listens on
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
-  file is started, not run: "Run" is only for scenarios. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
+  The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
+  Modbus RTU: serial, or TCP/UDP for RTU over TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -71,7 +73,7 @@ its own switch too.
 ```yaml
 name: read and timeout
 protocol: modbus-tcp            # or modbus-rtu
-target: { type: builtin }       # tcp / udp (host, port), serial (port, baud_rate, data_bits, parity, stop_bits)
+target: { type: builtin }       # tcp / udp (host, port), serial (port, baud_rate, data_bits, parity, stop_bits); Modbus TCP: tcp/udp, Modbus RTU: serial/tcp/udp
 unit: 1
 timeout_ms: 300
 server:                         # the built-in server; listens where target points unless listen is given

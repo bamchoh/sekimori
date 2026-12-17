@@ -49,32 +49,36 @@ other threads.
    (`unit`, `tags`, `slot`, ...). List the key names in `server_keys()` / `client_keys()`;
    the common parser rejects any other unknown key. Parse them in `parse_server_options` /
    `parse_client_options`. Throw with `yaml_util::fail(node, message)` so the user sees the line.
-2. **Areas.** `areas(server_options)` returns the fixed areas or the declared tags.
-3. **Requests.** Derive from `protocol::Request`. `parse_request(node, client_options)` reads a
+2. **Channels.** `transports()` lists what the protocol runs over (`tcp`, `udp`, `serial`), the
+   usual one first. The UI offers only these for a server's `listen:` and a scenario's `target:`
+   (a built-in target is always allowed) and picks the first for a new server; the config reader
+   refuses any other. Modbus TCP: `tcp`, `udp`. Modbus RTU: `serial`, `tcp`, `udp`.
+3. **Areas.** `areas(server_options)` returns the fixed areas or the declared tags.
+4. **Requests.** Derive from `protocol::Request`. `parse_request(node, client_options)` reads a
    step's `request:` mapping. `request_form()` returns `"yaml"` (the UI shows a text box for the
    request) unless the UI has a form for your protocol.
-4. **Server.** `create_server(io, settings)` returns a `protocol::Server`. `attach(channel, role)`
+5. **Server.** `create_server(io, settings)` returns a `protocol::Server`. `attach(channel, role)`
    is called for every connection, UDP peer or serial port; answer on that channel. For each
    request, `settings.faults->select(FaultRequest{function, unit, area, address, count})` gives
    the fault rule (or none). Fill in the area (or tag) and the addresses the request reads or
    writes, so rules with `area:` / `address:` work (Modbus: `modbus::fault_request`). Apply your
    own actions to the response, then call `protocol::send_faulted(io, channel, bytes, rule)`.
    `stop()` closes every attached channel. Handlers run on the io_context's thread.
-5. **Client.** `create_client(io, main_channel, settings)` returns a `protocol::Client`.
+6. **Client.** `create_client(io, main_channel, settings)` returns a `protocol::Client`.
    `request(req, done)` calls `done` exactly once with a `Result`:
    - `ok`, `exception` (the device refused: put its code in `exc_code`), `timeout` (no fitting
      answer within `settings.timeout_ms`), `error` (a broken answer, the channel closed, ...).
    - `values` are the numbers read, `request` / `response` the bytes, `elapsed_ms` the time.
    Document when each happens in README.md, as Modbus does.
-6. **Faults.** `parse_function` / `function_names` / `function_name` map a fault rule's
+7. **Faults.** `parse_function` / `function_names` / `function_name` map a fault rule's
    `function:` to your command codes (CIP services, ...). `supports(action)` says which actions
    you implement beyond the common byte-level ones (`exception`, `wrong_unit`, `bad_checksum`, ...).
    The UI only offers those.
-7. **Register it.** Add it to the registry in `src/core/protocol/protocol.cpp`, next to
+8. **Register it.** Add it to the registry in `src/core/protocol/protocol.cpp`, next to
    `modbus::make_protocols()`, and add the source files to `src/CMakeLists.txt`.
-8. **Messages.** Write messages in English with `tr()`; add the Japanese to
+9. **Messages.** Write messages in English with `tr()`; add the Japanese to
    `src/core/i18n_ja.cpp` (`python3 tools/check_i18n.py`).
-9. **Tests and examples.** Unit tests in `tests/`, a scenario against the built-in server in
+10. **Tests and examples.** Unit tests in `tests/`, a scenario against the built-in server in
    `examples/`, and README sections for its keys and request.
 
 ## Extra channels

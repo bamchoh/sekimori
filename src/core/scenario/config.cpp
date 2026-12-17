@@ -1,5 +1,6 @@
 #include "config.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <sstream>
 
@@ -21,14 +22,34 @@ const protocol::Protocol& parse_protocol(const YAML::Node& node) {
   return *p;
 }
 
-Endpoint parse_endpoint(const YAML::Node& node, std::uint16_t default_port) {
+namespace {
+std::string join(const std::vector<std::string>& items) {
+  std::string out;
+  for (const auto& i : items) out += (out.empty() ? "" : ", ") + i;
+  return out;
+}
+bool runs_over(const protocol::Protocol& protocol, const std::string& type) {
+  auto t = protocol.transports();
+  return std::find(t.begin(), t.end(), type) != t.end();
+}
+}  // namespace
+
+Endpoint parse_endpoint(const YAML::Node& node, const protocol::Protocol& protocol) {
   if (!node.IsMap()) fail(node, "endpoint must be a map (type, host, port, ...)");
   check_keys(node, {"type", "host", "port", "baud_rate", "data_bits", "parity", "stop_bits"});
   Endpoint ep;
-  ep.port = default_port;
-  if (node["type"]) ep.type = text(node["type"], "type");
+  ep.port = protocol.default_port();
+  if (node["type"]) {
+    ep.type = text(node["type"], "type");
+  } else if (!runs_over(protocol, "tcp") && !protocol.transports().empty()) {
+    ep.type = protocol.transports().front();
+  }
   if (ep.type != "tcp" && ep.type != "udp" && ep.type != "serial" && ep.type != "builtin") {
     fail(node["type"], "type must be tcp, udp, serial or builtin");
+  }
+  if (ep.type != "builtin" && !runs_over(protocol, ep.type)) {
+    fail(node["type"] ? node["type"] : node, "{0} does not run over {1} (it runs over {2})", protocol.title(), ep.type,
+         join(protocol.transports()));
   }
   if (ep.type == "serial") {
     if (!node["port"]) fail(node, "serial needs port (COM3, /dev/ttyUSB0, ...)");
@@ -208,7 +229,11 @@ ServerConfig parse_server(const YAML::Node& node, const protocol::Protocol& defa
   check_keys(node, keys);
   sc.options = sc.protocol->parse_server_options(node);
   sc.listen.port = sc.protocol->default_port();
-  if (node["listen"]) sc.listen = parse_endpoint(node["listen"], sc.protocol->default_port());
+  if (node["listen"]) {
+    sc.listen = parse_endpoint(node["listen"], *sc.protocol);
+  } else if (!runs_over(*sc.protocol, sc.listen.type)) {
+    fail(node, "listen is missing ({0} runs over {1})", sc.protocol->title(), join(sc.protocol->transports()));
+  }
   sc.data = parse_data(node["data"]);
   sc.faults = parse_faults(node["faults"], *sc.protocol);
   sc.simulate = parse_simulate(node["simulate"]);

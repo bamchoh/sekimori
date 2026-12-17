@@ -8,6 +8,7 @@ import { FaultList } from "./FaultList";
 import { NumInput, Select } from "./Fields";
 import { SimulateList } from "./SimulateList";
 import { findProtocol, useProtocols } from "../protocols";
+import { fitEndpoint } from "../endpoint";
 
 export function ServerFileForm(props: { value: ServerConfig; onChange: (s: ServerConfig) => void }) {
   const { t } = useT();
@@ -27,14 +28,14 @@ export function ServerFileForm(props: { value: ServerConfig; onChange: (s: Serve
             value={s.protocol}
             options={protocols.map((p) => ({ value: p.name, label: p.title }))}
             fallback={protocols[0]?.name}
-            onChange={(v) => set({ protocol: v })}
+            onChange={(v) => set({ protocol: v, listen: fitEndpoint(s.listen, protocol.transports, findProtocol(protocols, v).transports, false, true) })}
           />
           {protocol.server_keys.includes("unit") && (
             <NumInput small label={t("form.unit")} value={s.unit as string | number | undefined} placeholder={t("form.anyUnit")} onChange={(v) => set({ unit: v })} />
           )}
         </div>
         {ownKeys.length > 0 && <p className="note">{t("form.protocolKeys", ownKeys.join(", "))}</p>}
-        <EndpointEditor allowBuiltin={false} value={s.listen} onChange={(e) => set({ listen: e })} />
+        <EndpointEditor allowBuiltin={false} transports={protocol.transports} value={s.listen} onChange={(e) => set({ listen: e })} />
       </section>
       <section className="card">
         <h3>{t("form.data")}</h3>

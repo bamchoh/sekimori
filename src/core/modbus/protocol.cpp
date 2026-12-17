@@ -73,6 +73,12 @@ class ModbusProtocol : public protocol::Protocol {
   std::string name() const override { return mode_name(mode_); }
   std::string title() const override { return mode_ == Mode::Tcp ? "Modbus TCP" : "Modbus RTU"; }
   std::uint16_t default_port() const override { return 502; }
+  // RTU frames also go over TCP or UDP (RTU over TCP, through a serial gateway); TCP frames have no
+  // serial form.
+  std::vector<std::string> transports() const override {
+    if (mode_ == Mode::Tcp) return {"tcp", "udp"};
+    return {"serial", "tcp", "udp"};
+  }
   protocol::AddressStyle address_style() const override { return protocol::AddressStyle::Registers; }
 
   std::vector<std::string> client_keys() const override { return {"unit"}; }

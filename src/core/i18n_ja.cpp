@@ -101,6 +101,8 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
       {"unknown key \"{0}\" (known: {1})", "知らない項目「{0}」です（使える項目: {1}）"},
       {"endpoint must be a map (type, host, port, ...)", "接続先は type・host・port などの組で書いてください"},
       {"type must be tcp, udp, serial or builtin", "type は tcp・udp・serial・builtin のどれかです"},
+      {"{0} does not run over {1} (it runs over {2})", "{0} は {1} では使えません（使えるのは {2}）"},
+      {"listen is missing ({0} runs over {1})", "listen がありません（{0} で使えるのは {1}）"},
       {"serial needs port (COM3, /dev/ttyUSB0, ...)", "serial には port（COM3、/dev/ttyUSB0 など）が要ります"},
       {"parity must be none, odd or even", "parity は none・odd・even のどれかです"},
       {"faults must be a list", "faults はリストで書いてください"},

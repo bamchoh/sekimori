@@ -104,7 +104,7 @@ Scenario parse_scenario(const std::string& yaml) {
     if (root["description"]) sc.description = text(root["description"], "description");
     sc.client_options = sc.protocol->parse_client_options(root);
     if (!root["target"]) fail(root, "target is missing (type: builtin, tcp, udp or serial)");
-    sc.target = parse_endpoint(root["target"], sc.protocol->default_port());
+    sc.target = parse_endpoint(root["target"], *sc.protocol);
     if (root["timeout_ms"]) sc.timeout_ms = static_cast<int>(integer_in(root["timeout_ms"], "timeout_ms", 1, 3600000));
     if (root["server"] || sc.target.type == "builtin") {
       sc.server = parse_server(root["server"], *sc.protocol);

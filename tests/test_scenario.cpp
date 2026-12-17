@@ -142,3 +142,32 @@ steps:
   CHECK(j["steps"][0]["request"] == "00 01 00 00 00 06 01 03 00 00 00 01");
   CHECK(j["log"].size() > 0);
 }
+
+TEST_CASE("an endpoint must be one the protocol runs over") {
+  auto server_error = [](const std::string& yaml) {
+    try {
+      server_from_text(yaml);
+    } catch (const ConfigError& e) {
+      return std::string(e.what());
+    }
+    return std::string("no error");
+  };
+  CHECK(server_error("protocol: modbus-tcp\nlisten: { type: serial, port: COM3 }\n")
+            .find("Modbus TCP does not run over serial (it runs over tcp, udp)") != std::string::npos);
+  CHECK(server_error("protocol: modbus-tcp\nlisten: { type: udp, port: 1502 }\n") == "no error");
+  CHECK(server_error("protocol: modbus-rtu\nlisten: { type: serial, port: COM3 }\n") == "no error");
+  CHECK(server_error("protocol: modbus-rtu\nlisten: { type: tcp, host: 0.0.0.0 }\n") == "no error");
+  CHECK(server_error("protocol: modbus-rtu\nlisten: { type: serial }\n").find("serial needs port") != std::string::npos);
+
+  auto scenario_error = [](const std::string& yaml) {
+    try {
+      parse_scenario(yaml);
+    } catch (const ConfigError& e) {
+      return std::string(e.what());
+    }
+    return std::string("no error");
+  };
+  CHECK(scenario_error("protocol: modbus-tcp\ntarget: { type: serial, port: COM3 }\nsteps: [ ]\n").find("does not run over serial") !=
+        std::string::npos);
+  CHECK(scenario_error("protocol: modbus-tcp\ntarget: { type: builtin }\nsteps: [ ]\n") == "no error");
+}

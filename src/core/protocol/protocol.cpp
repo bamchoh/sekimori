@@ -38,6 +38,7 @@ nlohmann::json Protocol::describe() const {
   return {{"name", name()},
           {"title", title()},
           {"default_port", default_port()},
+          {"transports", transports()},
           {"address_style", address_style() == AddressStyle::Tags ? "tags" : "registers"},
           {"functions", function_names()},
           {"fault_actions", actions},

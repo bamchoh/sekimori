@@ -8,6 +8,7 @@ import { SimulateList } from "./SimulateList";
 import { FaultList } from "./FaultList";
 import type { StepResult } from "../api";
 import { useProtocols, findProtocol } from "../protocols";
+import { fitEndpoint } from "../endpoint";
 
 export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) => void; results?: StepResult[] }) {
   const { t } = useT();
@@ -54,7 +55,13 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
             value={s.protocol}
             options={protocols.map((p) => ({ value: p.name, label: p.title }))}
             fallback={protocols[0]?.name}
-            onChange={(v) => set({ protocol: v })}
+            onChange={(v) => {
+              const from = protocol.transports;
+              const to = findProtocol(protocols, v).transports;
+              const patch: Partial<Scenario> = { protocol: v, target: fitEndpoint(s.target, from, to, true, false) };
+              if (s.server?.listen) patch.server = { ...s.server, listen: fitEndpoint(s.server.listen, from, to, false, true) };
+              set(patch);
+            }}
           />
           {hasUnit && <NumInput small label={t("form.unit")} value={s.unit} placeholder="1" onChange={(v) => set({ unit: v })} />}
           <NumInput label={t("form.timeout")} value={s.timeout_ms} placeholder="1000" onChange={(v) => set({ timeout_ms: v })} />
@@ -63,7 +70,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
 
       <section className="card">
         <h3>{t("form.target")}</h3>
-        <EndpointEditor allowBuiltin value={s.target} onChange={(e) => set({ target: e })} />
+        <EndpointEditor allowBuiltin transports={protocol.transports} value={s.target} onChange={(e) => set({ target: e })} />
       </section>
 
       <section className="card">
@@ -101,7 +108,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
             </div>
             {ownServerKeys.length > 0 && <p className="note">{t("form.protocolKeys", ownServerKeys.join(", "))}</p>}
             {!builtin && server.listen !== undefined && (
-              <EndpointEditor allowBuiltin={false} value={server.listen} onChange={(e) => setServer({ listen: e })} />
+              <EndpointEditor allowBuiltin={false} transports={protocol.transports} value={server.listen} onChange={(e) => setServer({ listen: e })} />
             )}
             <h4>{t("form.data")}</h4>
             <DataEditor data={server.data} protocol={protocol} onChange={(d) => setServer({ data: d })} />
