@@ -16,6 +16,7 @@ add_library(sekimori_core STATIC
   core/protocol/memory.cpp
   core/protocol/protocol.cpp
   core/protocol/request_client.cpp
+  core/protocol/frame_cutter.cpp
   core/fins/fins.cpp
   core/fins/protocol.cpp
   core/slmp/slmp.cpp

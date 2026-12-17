@@ -1,9 +1,9 @@
 #include "protocol.hpp"
 
-#include <set>
-
 #include "../i18n.hpp"
+#include "../byte_order.hpp"
 #include "../protocol/request_client.hpp"
+#include "../protocol/server_base.hpp"
 #include "../yaml_util.hpp"
 #include "slmp.hpp"
 
@@ -28,136 +28,62 @@ struct Step : protocol::Request {
   std::uint32_t dwords = 0;  // random
 };
 
-void put16(Bytes& b, std::uint32_t v) {
-  b.push_back(static_cast<std::uint8_t>(v));
-  b.push_back(static_cast<std::uint8_t>(v >> 8));
+// SLMP frames say their length; a byte that cannot start one drops the buffer.
+protocol::FrameCutter make_cutter(bool response) {
+  return protocol::FrameCutter([response](const Bytes& b) {
+    long n = frame_length(b, response);
+    if (n < 0) return protocol::Measured::bad(tr("not an SLMP frame; {0} bytes discarded", b.size()));
+    return protocol::Measured::frame(static_cast<std::size_t>(n));
+  });
 }
-
-// Cuts a byte stream into frames; a byte that cannot start one is dropped.
-struct StreamFramer {
-  Bytes buffer;
-  void feed(const Bytes& data, bool response, std::vector<Bytes>& frames, std::vector<std::string>& errors) {
-    buffer.insert(buffer.end(), data.begin(), data.end());
-    for (;;) {
-      long n = frame_length(buffer, response);
-      if (n < 0) {
-        errors.push_back(tr("not an SLMP frame; {0} bytes discarded", buffer.size()));
-        buffer.clear();
-        return;
-      }
-      if (n == 0 || static_cast<std::size_t>(n) > buffer.size()) return;
-      frames.emplace_back(buffer.begin(), buffer.begin() + n);
-      buffer.erase(buffer.begin(), buffer.begin() + n);
-    }
-  }
-};
 
 // ---------------------------------------------------------------------------------------------
 // Server
 
-class Server : public protocol::Server, public std::enable_shared_from_this<Server> {
+struct SessionState {
+  protocol::FrameCutter cutter = make_cutter(false);
+};
+
+class Server : public protocol::ServerBase<SessionState> {
  public:
-  Server(asio::io_context& io, protocol::ServerSettings s) : io_(io), s_(std::move(s)) {}
+  using ServerBase::ServerBase;
 
-  void attach(transport::ChannelPtr ch, const std::string&) override {
-    auto session = std::make_shared<Session>();
-    session->channel = ch;
-    sessions_.insert(session);
-    std::weak_ptr<Server> weak = shared_from_this();
-    std::weak_ptr<Session> ws = session;
-    std::string peer = ch->peer();
-    log(LogKind::Info, peer, {}, tr("connected"));
-    transport::ChannelEvents ev;
-    ev.on_data = [weak, ws](const Bytes& data) {
-      auto self = weak.lock();
-      auto s = ws.lock();
-      if (self && s) self->on_data(s, data);
-    };
-    ev.on_sent = [weak, peer](const Bytes& d) {
-      if (auto self = weak.lock()) self->log(LogKind::Tx, peer, d, "");
-    };
-    ev.on_closed = [weak, ws, peer](const std::string& reason) {
-      auto self = weak.lock();
-      if (!self) return;
-      self->log(LogKind::Info, peer, {}, tr("disconnected: {0}", reason));
-      if (auto s = ws.lock()) self->sessions_.erase(s);
-    };
-    ch->start(std::move(ev));
+ protected:
+  void on_data(const SessionPtr& s, const Bytes& data) override {
+    for (auto& f : frames(s, s->cutter, data)) on_frame(s, f);
   }
-
-  void stop() override {
-    auto sessions = sessions_;
-    for (auto& s : sessions) s->channel->abort();
-  }
-  void set_log(LogSink sink) override { log_ = std::move(sink); }
 
  private:
-  struct Session {
-    transport::ChannelPtr channel;
-    StreamFramer framer;
-  };
-
-  void log(LogKind kind, const std::string& peer, Bytes data, std::string text) {
-    if (!log_) return;
-    LogEntry e;
-    e.source = "server";
-    e.kind = kind;
-    e.peer = peer;
-    e.data = std::move(data);
-    e.text = std::move(text);
-    log_(e);
-  }
-
-  void on_data(const std::shared_ptr<Session>& s, const Bytes& data) {
-    const auto& ch = s->channel;
-    log(LogKind::Rx, ch->peer(), data, "");
-    if (ch->is_datagram()) {
-      on_frame(s, data);
-      return;
-    }
-    std::vector<Bytes> frames;
-    std::vector<std::string> errors;
-    s->framer.feed(data, false, frames, errors);
-    for (auto& e : errors) log(LogKind::Error, ch->peer(), {}, e);
-    for (auto& f : frames) on_frame(s, f);
-  }
-
-  void on_frame(const std::shared_ptr<Session>& s, const Bytes& bytes) {
-    const auto& ch = s->channel;
+  void on_frame(const SessionPtr& s, const Bytes& bytes) {
     std::string error;
     auto req = parse_frame(bytes, false, error);
     if (!req) {
-      log(LogKind::Error, ch->peer(), {}, tr("{0}, no response", error));
+      this->error(s, tr("{0}, no response", error));
       return;
     }
     Bytes data;
-    std::uint16_t code = process(*s_.memory, req->body, data);
+    std::uint16_t code = process(memory(), req->body, data);
     Frame r;
     r.four_e = req->four_e;
     r.serial = req->serial;
     r.route = req->route;
     r.end_code = code;
-    auto rule = s_.faults->select(fault_request(req->body, req->route.pc));
-    if (rule) {
-      log(LogKind::Fault, ch->peer(), {}, fault_action_name(rule->action));
-      switch (rule->action) {
-        case FaultAction::Exception:
-          r.end_code = static_cast<std::uint16_t>(rule->exc_code);
-          break;
-        case FaultAction::WrongTransactionId:
-          r.serial = static_cast<std::uint16_t>(r.serial + 1);
-          break;
-        case FaultAction::WrongUnit:
-          r.route.pc = static_cast<std::uint8_t>(r.route.pc + 1);
-          break;
-        default:
-          break;
-      }
-    }
+    auto rule = select_fault(s, fault_request(req->body, req->route.pc));
+    protocol::ResponseFaults faults;
+    faults.exception = [&](std::uint32_t c) { r.end_code = static_cast<std::uint16_t>(c); };
+    faults.wrong_transaction_id = [&] { r.serial = static_cast<std::uint16_t>(r.serial + 1); };
+    faults.wrong_unit = [&] { r.route.pc = static_cast<std::uint8_t>(r.route.pc + 1); };
+    faults.bad_checksum = [&](Bytes& out) {
+      std::size_t at = r.four_e ? 11 : 7;  // the length: one too small
+      std::uint16_t len = static_cast<std::uint16_t>(get_le16(out, at) - 1);
+      out[at] = static_cast<std::uint8_t>(len);
+      out[at + 1] = static_cast<std::uint8_t>(len >> 8);
+    };
+    faults.edit(rule);
     if (r.end_code != 0) {
       // An error answer carries the request's route and command.
       Bytes info{r.route.network, r.route.pc};
-      put16(info, r.route.io);
+      put_le16(info, r.route.io);
       info.push_back(r.route.station);
       info.insert(info.end(), req->body.begin(), req->body.begin() + static_cast<long>(std::min<std::size_t>(4, req->body.size())));
       r.body = info;
@@ -165,18 +91,9 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
       r.body = std::move(data);
     }
     Bytes out = build_response(r);
-    if (rule && rule->action == FaultAction::BadChecksum) {
-      std::size_t at = r.four_e ? 11 : 7;  // the length: one too small
-      out[at] = static_cast<std::uint8_t>(out[at] - 1);
-      if (out[at] == 0xFF) out[at + 1] = static_cast<std::uint8_t>(out[at + 1] - 1);
-    }
-    protocol::send_faulted(io_, ch, std::move(out), rule);
+    faults.finish(rule, out);
+    reply(s, std::move(out), rule);
   }
-
-  asio::io_context& io_;
-  protocol::ServerSettings s_;
-  std::set<std::shared_ptr<Session>> sessions_;
-  LogSink log_;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -188,7 +105,7 @@ class Client : public protocol::RequestClient {
       : RequestClient(io, std::move(ch), timeout_ms), cfg_(cfg) {}
 
  protected:
-  void reset() override { framer_.buffer.clear(); }
+  void reset() override { cutter_.reset(); }
 
   std::optional<Bytes> encode(Pending& p, std::string& error) override {
     const auto* step = dynamic_cast<const Step*>(p.request.get());
@@ -212,18 +129,17 @@ class Client : public protocol::RequestClient {
       return;
     }
     std::vector<Bytes> frames;
-    std::vector<std::string> errors;
-    framer_.feed(data, true, frames, errors);
-    for (auto& e : errors) {
-      if (!waiting()) {
-        log(LogKind::Error, {}, e);
-        continue;
-      }
-      protocol::Result r;
-      r.message = e;
-      complete(std::move(r));
-    }
+    std::string error;
+    bool ok = cutter_.feed(data, frames, error);
     for (auto& f : frames) on_frame(f);
+    if (ok) return;
+    if (!waiting()) {
+      log(LogKind::Error, {}, error);
+      return;
+    }
+    protocol::Result r;
+    r.message = error;
+    complete(std::move(r));
   }
 
  private:
@@ -276,7 +192,7 @@ class Client : public protocol::RequestClient {
       complete(std::move(r));
       return;
     }
-    auto w = [&](std::size_t at) { return static_cast<std::uint32_t>(d[at] | d[at + 1] << 8); };
+    auto w = [&](std::size_t at) { return static_cast<std::uint32_t>(get_le16(d, at)); };
     switch (step.reads) {
       case Step::Reads::Words:
         for (std::size_t i = 0; i < step.count; ++i) r.values.push_back(w(2 * i));
@@ -288,7 +204,7 @@ class Client : public protocol::RequestClient {
         for (std::size_t i = 0; i < step.count; ++i) r.values.push_back(w(2 * i));
         for (std::size_t i = 0; i < step.dwords; ++i) {
           std::size_t at = step.count * 2 + i * 4;
-          r.values.push_back(w(at) | w(at + 2) << 16);
+          r.values.push_back(get_le32(d, at));
         }
         break;
       case Step::Reads::Nothing:
@@ -299,7 +215,7 @@ class Client : public protocol::RequestClient {
   }
 
   ClientConfig cfg_;
-  StreamFramer framer_;
+  protocol::FrameCutter cutter_ = make_cutter(true);
   std::uint16_t serial_ = 0;
   std::uint16_t next_serial_ = 1;
 };
@@ -329,8 +245,8 @@ std::vector<std::int64_t> value_list(const YAML::Node& node, long long lo, long 
 }
 
 void command_head(Bytes& b, std::uint16_t command, std::uint16_t sub) {
-  put16(b, command);
-  put16(b, sub);
+  put_le16(b, command);
+  put_le16(b, sub);
 }
 
 class SlmpProtocol : public protocol::Protocol {
@@ -384,7 +300,7 @@ class SlmpProtocol : public protocol::Protocol {
       command_head(b, cmd::batch_read, words ? 0x0000 : 0x0001);
       Bytes dev = encode_device(a);
       b.insert(b.end(), dev.begin(), dev.end());
-      put16(b, count);
+      put_le16(b, count);
       step->reads = words ? Step::Reads::Words : Step::Reads::Bits;
       step->count = count;
     } else if (n["write"]) {
@@ -396,9 +312,9 @@ class SlmpProtocol : public protocol::Protocol {
       command_head(b, cmd::batch_write, words ? 0x0000 : 0x0001);
       Bytes dev = encode_device(a);
       b.insert(b.end(), dev.begin(), dev.end());
-      put16(b, static_cast<std::uint32_t>(values.size()));
+      put_le16(b, static_cast<std::uint32_t>(values.size()));
       if (words) {
-        for (auto v : values) put16(b, static_cast<std::uint32_t>(v));
+        for (auto v : values) put_le16(b, static_cast<std::uint32_t>(v));
       } else {
         for (std::size_t i = 0; i < values.size(); i += 2) {
           std::uint8_t byte = static_cast<std::uint8_t>(values[i] << 4);
@@ -448,7 +364,7 @@ class SlmpProtocol : public protocol::Protocol {
         Bytes dev = encode_device(a);
         b.insert(b.end(), dev.begin(), dev.end());
         if (all_bits) b.push_back(static_cast<std::uint8_t>(v));
-        else put16(b, static_cast<std::uint32_t>(v));
+        else put_le16(b, static_cast<std::uint32_t>(v));
       }
     } else if (n["command"]) {
       auto c = parse_command(text(n["command"], "command"));
@@ -459,7 +375,7 @@ class SlmpProtocol : public protocol::Protocol {
       if (*c == cmd::loopback) {
         std::string data = n["data"] ? text(n["data"], "data") : "ABCDE";
         if (data.empty() || data.size() > 960) fail(n, "{0} must be {1}..{2}", "data", 1, 960);
-        put16(b, static_cast<std::uint32_t>(data.size()));
+        put_le16(b, static_cast<std::uint32_t>(data.size()));
         b.insert(b.end(), data.begin(), data.end());
       }
     } else {
@@ -482,7 +398,10 @@ class SlmpProtocol : public protocol::Protocol {
     return code <= 0xFFFF ? command_name(static_cast<std::uint16_t>(code)) : std::to_string(code);
   }
   // A normal response has no command code: wrong_function does not apply.
-  bool supports(FaultAction a) const override { return a != FaultAction::WrongFunction; }
+  bool supports(FaultAction a) const override {
+    return protocol::supports_fault(a, {FaultAction::Exception, FaultAction::WrongTransactionId, FaultAction::WrongUnit,
+                                        FaultAction::BadChecksum});
+  }
 
   std::shared_ptr<protocol::Server> create_server(asio::io_context& io, protocol::ServerSettings s) const override {
     return std::make_shared<Server>(io, std::move(s));

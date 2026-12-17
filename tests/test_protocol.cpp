@@ -1,5 +1,5 @@
-// A small tag-based protocol, defined here only through the public interface
-// (protocol/protocol.hpp), to show that everything common works for a protocol that is not
+// A small tag-based protocol, defined here only through the public interface and the protocol SDK
+// (protocol/protocol.hpp, protocol/server_base.hpp), to show that everything common works for a protocol that is not
 // Modbus: named tags of any type instead of register areas, its own YAML keys, an extra channel
 // besides the main one (like EtherNet/IP's implicit I/O), and its own fault action.
 //
@@ -11,7 +11,10 @@
 #include <sstream>
 #include <thread>
 
+#include <algorithm>
+
 #include "protocol/protocol.hpp"
+#include "protocol/server_base.hpp"
 #include "scenario/scenario.hpp"
 #include "scenario/server_host.hpp"
 #include "yaml_util.hpp"
@@ -32,70 +35,63 @@ struct TagRequest : protocol::Request {
 
 std::string format_number(const nlohmann::json& v) { return v.dump(); }
 
-class TagServer : public protocol::Server, public std::enable_shared_from_this<TagServer> {
- public:
-  TagServer(asio::io_context& io, protocol::ServerSettings s) : io_(io), s_(std::move(s)) {}
+// A line is a frame: the SDK's cutter with a measure that finds the newline.
+protocol::FrameCutter line_cutter() {
+  return protocol::FrameCutter([](const Bytes& b) {
+    auto nl = std::find(b.begin(), b.end(), '\n');
+    return nl == b.end() ? protocol::Measured::need_more() : protocol::Measured::frame(static_cast<std::size_t>(nl - b.begin()) + 1);
+  });
+}
 
-  void attach(transport::ChannelPtr ch, const std::string& role) override {
-    channels_.push_back(ch);
-    std::weak_ptr<TagServer> weak = shared_from_this();
-    auto buffer = std::make_shared<std::string>();
-    transport::ChannelEvents ev;
-    std::weak_ptr<transport::Channel> weak_ch = ch;  // the channel owns this handler: no cycle
-    ev.on_data = [weak, weak_ch, role, buffer](const Bytes& data) {
-      auto self = weak.lock();
-      auto ch = weak_ch.lock();
-      if (!self || !ch) return;
-      if (role == "io") {
-        if (std::string(data.begin(), data.end()) == "PING") ch->send(Bytes{'P', 'O', 'N', 'G'});
-        return;
-      }
-      buffer->append(data.begin(), data.end());
-      for (auto nl = buffer->find('\n'); nl != std::string::npos; nl = buffer->find('\n')) {
-        std::string line = buffer->substr(0, nl);
-        buffer->erase(0, nl + 1);
-        self->answer(ch, line);
-      }
-    };
-    ch->start(std::move(ev));
+struct TagSession {
+  protocol::FrameCutter cutter = line_cutter();
+};
+
+class TagServer : public protocol::ServerBase<TagSession> {
+ public:
+  using ServerBase::ServerBase;
+
+ protected:
+  void on_data(const SessionPtr& s, const Bytes& data) override {
+    if (s->role == "io") {
+      if (std::string(data.begin(), data.end()) == "PING") reply(s, Bytes{'P', 'O', 'N', 'G'});
+      return;
+    }
+    std::vector<Bytes> lines;
+    std::string error;
+    s->cutter.feed(data, lines, error);
+    for (auto& line : lines) answer(s, std::string(line.begin(), line.end() - 1));
   }
-  void stop() override {
-    for (auto& ch : channels_) ch->abort();
-  }
-  void set_log(LogSink sink) override { log_ = std::move(sink); }
 
  private:
-  void answer(const transport::ChannelPtr& ch, const std::string& line) {
+  void answer(const SessionPtr& s, const std::string& line) {
     std::istringstream in(line);
     std::string op, tag;
     std::size_t index = 0;
     in >> op >> tag >> index;
-    std::string reply;
-    auto& mem = *s_.memory;
+    std::string answer;
+    auto& mem = memory();
     int area = mem.find(tag);
     if (area < 0 || index >= mem.areas()[static_cast<std::size_t>(area)].size) {
-      reply = "ERR 4";
+      answer = "ERR 4";
     } else if (op == "R") {
       std::lock_guard lock(mem.mutex());
-      reply = "OK " + format_number(mem.get_json(static_cast<std::size_t>(area), index));
+      answer = "OK " + format_number(mem.get_json(static_cast<std::size_t>(area), index));
     } else if (op == "W") {
       std::string value;
       in >> value;
       std::lock_guard lock(mem.mutex());
-      reply = mem.set_json(static_cast<std::size_t>(area), index, nlohmann::json::parse(value)).empty() ? "OK" : "ERR 9";
+      answer = mem.set_json(static_cast<std::size_t>(area), index, nlohmann::json::parse(value)).empty() ? "OK" : "ERR 9";
     } else {
-      reply = "ERR 8";
+      answer = "ERR 8";
     }
-    auto rule = s_.faults->select(FaultRequest{op == "R" ? 1u : 2u, std::nullopt, tag, static_cast<std::uint32_t>(index), 1});
-    if (rule && rule->action == FaultAction::Exception) reply = "ERR " + std::to_string(rule->exc_code);
-    reply += "\n";
-    protocol::send_faulted(io_, ch, Bytes(reply.begin(), reply.end()), rule);
+    auto rule = select_fault(s, FaultRequest{op == "R" ? 1u : 2u, std::nullopt, tag, static_cast<std::uint32_t>(index), 1});
+    protocol::ResponseFaults faults;
+    faults.exception = [&](std::uint32_t code) { answer = "ERR " + std::to_string(code); };
+    faults.edit(rule);
+    answer += "\n";
+    reply(s, Bytes(answer.begin(), answer.end()), rule);
   }
-
-  asio::io_context& io_;
-  protocol::ServerSettings s_;
-  std::vector<transport::ChannelPtr> channels_;
-  LogSink log_;
 };
 
 class TagClient : public protocol::Client, public std::enable_shared_from_this<TagClient> {

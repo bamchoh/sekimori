@@ -1,9 +1,9 @@
 #include "protocol.hpp"
 
-#include <set>
-
 #include "../i18n.hpp"
+#include "../byte_order.hpp"
 #include "../protocol/request_client.hpp"
+#include "../protocol/server_base.hpp"
 #include "../yaml_util.hpp"
 #include "fins.hpp"
 
@@ -37,64 +37,19 @@ struct Step : protocol::Request {
 // ---------------------------------------------------------------------------------------------
 // Server
 
-class Server : public protocol::Server, public std::enable_shared_from_this<Server> {
+struct SessionState {
+  tcp::Framer framer;
+};
+
+class Server : public protocol::ServerBase<SessionState> {
  public:
-  Server(asio::io_context& io, protocol::ServerSettings s) : io_(io), s_(std::move(s)) {
-    if (const auto* o = dynamic_cast<const ServerConfig*>(s_.options.get())) node_ = o->node;
+  Server(asio::io_context& io, protocol::ServerSettings s) : ServerBase(io, std::move(s)) {
+    if (const auto* o = options<ServerConfig>()) node_ = o->node;
   }
 
-  void attach(transport::ChannelPtr ch, const std::string&) override {
-    auto session = std::make_shared<Session>();
-    session->channel = ch;
-    sessions_.insert(session);
-    std::weak_ptr<Server> weak = shared_from_this();
-    std::weak_ptr<Session> ws = session;
-    std::string peer = ch->peer();
-    log(LogKind::Info, peer, {}, tr("connected"));
-    transport::ChannelEvents ev;
-    ev.on_data = [weak, ws](const Bytes& data) {
-      auto self = weak.lock();
-      auto s = ws.lock();
-      if (self && s) self->on_data(s, data);
-    };
-    ev.on_sent = [weak, peer](const Bytes& d) {
-      if (auto self = weak.lock()) self->log(LogKind::Tx, peer, d, "");
-    };
-    ev.on_closed = [weak, ws, peer](const std::string& reason) {
-      auto self = weak.lock();
-      if (!self) return;
-      self->log(LogKind::Info, peer, {}, tr("disconnected: {0}", reason));
-      if (auto s = ws.lock()) self->sessions_.erase(s);
-    };
-    ch->start(std::move(ev));
-  }
-
-  void stop() override {
-    auto sessions = sessions_;
-    for (auto& s : sessions) s->channel->abort();
-  }
-  void set_log(LogSink sink) override { log_ = std::move(sink); }
-
- private:
-  struct Session {
-    transport::ChannelPtr channel;
-    tcp::Framer framer;
-  };
-
-  void log(LogKind kind, const std::string& peer, Bytes data, std::string text) {
-    if (!log_) return;
-    LogEntry e;
-    e.source = "server";
-    e.kind = kind;
-    e.peer = peer;
-    e.data = std::move(data);
-    e.text = std::move(text);
-    log_(e);
-  }
-
-  void on_data(const std::shared_ptr<Session>& s, const Bytes& data) {
+ protected:
+  void on_data(const SessionPtr& s, const Bytes& data) override {
     const auto& ch = s->channel;
-    log(LogKind::Rx, ch->peer(), data, "");
     if (ch->is_datagram()) {
       on_frame(s, data);
       return;
@@ -104,13 +59,14 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
     bool ok = s->framer.feed(data, packets, error);
     for (auto& p : packets) on_packet(s, p);
     if (!ok) {
-      log(LogKind::Error, ch->peer(), {}, tr("{0}, closing", error));
+      this->error(s, tr("{0}, closing", error));
       ch->send(tcp::wrap(tcp::error, {}, 1));
       ch->close();
     }
   }
 
-  void on_packet(const std::shared_ptr<Session>& s, const tcp::Packet& p) {
+ private:
+  void on_packet(const SessionPtr& s, const tcp::Packet& p) {
     const auto& ch = s->channel;
     switch (p.command) {
       case tcp::node_request: {
@@ -118,14 +74,13 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
           ch->send(tcp::wrap(tcp::error, {}, 2));
           return;
         }
-        std::uint32_t client = static_cast<std::uint32_t>(p.payload[0]) << 24 | p.payload[1] << 16 | p.payload[2] << 8 | p.payload[3];
+        std::uint32_t client = get_be32(p.payload, 0);
         if (client == 0) client = next_client_node_ <= 0xFE ? next_client_node_++ : 0xFE;
         std::uint32_t server = node_.value_or(1);
         Bytes payload;
-        for (std::uint32_t v : {client, server}) {
-          for (int sh = 24; sh >= 0; sh -= 8) payload.push_back(static_cast<std::uint8_t>(v >> sh));
-        }
-        log(LogKind::Info, ch->peer(), {}, tr("FINS/TCP: client node {0}, server node {1}", client, server));
+        put_be32(payload, client);
+        put_be32(payload, server);
+        info(s, tr("FINS/TCP: client node {0}, server node {1}", client, server));
         ch->send(tcp::wrap(tcp::node_response, payload));
         return;
       }
@@ -133,76 +88,64 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
         on_frame(s, p.payload);
         return;
       default:
-        log(LogKind::Error, ch->peer(), {}, tr("FINS/TCP command {0} is not supported", p.command));
+        error(s, tr("FINS/TCP command {0} is not supported", p.command));
         ch->send(tcp::wrap(tcp::error, {}, 3));
         return;
     }
   }
 
-  void on_frame(const std::shared_ptr<Session>& s, const Bytes& bytes) {
+  void on_frame(const SessionPtr& s, const Bytes& bytes) {
     const auto& ch = s->channel;
     std::string error;
     auto f = parse_frame(bytes, error);
     if (!f) {
-      log(LogKind::Error, ch->peer(), {}, tr("{0}, no response", error));
+      this->error(s, tr("{0}, no response", error));
       return;
     }
     if (f->header.icf & icf_response) {
-      log(LogKind::Info, ch->peer(), {}, tr("a response, not a command; no response"));
+      info(s, tr("a response, not a command; no response"));
       return;
     }
     if (node_ && f->header.da1 != 0 && f->header.da1 != *node_) {
-      log(LogKind::Info, ch->peer(), {}, tr("node {0} is not ours, no response", f->header.da1));
+      info(s, tr("node {0} is not ours, no response", f->header.da1));
       return;
     }
     Bytes data;
-    std::uint16_t code = process(*s_.memory, f->command, f->rest, data);
+    std::uint16_t code = process(memory(), f->command, f->rest, data);
     if (f->header.icf & icf_no_response) return;
 
     Frame r;
     r.header = reply_header(f->header);
     if (f->header.da1 == 0 && node_) r.header.sa1 = *node_;
     r.command = f->command;
-    auto rule = s_.faults->select(fault_request(f->command, f->rest, f->header.da1));
-    if (rule) {
-      log(LogKind::Fault, ch->peer(), {}, fault_action_name(rule->action));
-      switch (rule->action) {
-        case FaultAction::Exception:
-          code = static_cast<std::uint16_t>(rule->exc_code);
-          data.clear();
-          break;
-        case FaultAction::WrongTransactionId:
-          r.header.sid = static_cast<std::uint8_t>(r.header.sid + 1);
-          break;
-        case FaultAction::WrongUnit:
-          r.header.sa1 = static_cast<std::uint8_t>(r.header.sa1 + 1);
-          break;
-        case FaultAction::WrongFunction:
-          r.command = static_cast<std::uint16_t>((r.command & 0xFF00) | ((r.command + 1) & 0xFF));
-          break;
-        case FaultAction::BadChecksum:
-          if (ch->is_datagram()) r.header.icf = 0x80;  // FINS/UDP has no length: not marked as a response
-          break;
-        default:
-          break;
+    auto rule = select_fault(s, fault_request(f->command, f->rest, f->header.da1));
+    protocol::ResponseFaults faults;
+    faults.exception = [&](std::uint32_t c) {
+      code = static_cast<std::uint16_t>(c);
+      data.clear();
+    };
+    faults.wrong_transaction_id = [&] { r.header.sid = static_cast<std::uint8_t>(r.header.sid + 1); };
+    faults.wrong_unit = [&] { r.header.sa1 = static_cast<std::uint8_t>(r.header.sa1 + 1); };
+    faults.wrong_function = [&] { r.command = static_cast<std::uint16_t>((r.command & 0xFF00) | ((r.command + 1) & 0xFF)); };
+    faults.bad_checksum = [&](Bytes& out) {
+      if (ch->is_datagram()) {
+        out[0] = 0x80;  // FINS/UDP has no length: the response is not marked as one
+      } else {
+        out[7] = static_cast<std::uint8_t>(out[7] - 1);  // FINS/TCP length one too short
       }
-    }
-    r.rest = {static_cast<std::uint8_t>(code >> 8), static_cast<std::uint8_t>(code)};
+    };
+    faults.edit(rule);
+    r.rest.clear();
+    put_be16(r.rest, code);
     r.rest.insert(r.rest.end(), data.begin(), data.end());
     Bytes out = build_frame(r);
-    if (!ch->is_datagram()) {
-      out = tcp::wrap(tcp::frame, out);
-      if (rule && rule->action == FaultAction::BadChecksum) out[7] = static_cast<std::uint8_t>(out[7] - 1);  // length one too short
-    }
-    protocol::send_faulted(io_, ch, std::move(out), rule);
+    if (!ch->is_datagram()) out = tcp::wrap(tcp::frame, out);
+    faults.finish(rule, out);
+    reply(s, std::move(out), rule);
   }
 
-  asio::io_context& io_;
-  protocol::ServerSettings s_;
   std::optional<std::uint8_t> node_;
   std::uint32_t next_client_node_ = 0xEF;  // nodes given to FINS/TCP clients that ask for one
-  std::set<std::shared_ptr<Session>> sessions_;
-  LogSink log_;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -329,7 +272,7 @@ class Client : public protocol::RequestClient {
       complete(std::move(r));
       return;
     }
-    std::uint16_t code = static_cast<std::uint16_t>(f->rest[0] << 8 | f->rest[1]);
+    std::uint16_t code = get_be16(f->rest, 0);
     if (main_end_code(code) != 0) {
       r.status = protocol::Status::Exception;
       r.exc_code = main_end_code(code);
@@ -356,7 +299,7 @@ class Client : public protocol::RequestClient {
           return false;
         }
         for (std::size_t i = 0; i < step.count; ++i) {
-          values.push_back(step.bits ? (d[i] & 1) : (d[2 * i] << 8 | d[2 * i + 1]));
+          values.push_back(step.bits ? (d[i] & 1) : get_be16(d, 2 * i));
         }
         return true;
       }
@@ -370,7 +313,7 @@ class Client : public protocol::RequestClient {
             return false;
           }
           at += 1;
-          values.push_back(item.is_bit ? (d[at] & 1) : (d[at] << 8 | d[at + 1]));
+          values.push_back(item.is_bit ? (d[at] & 1) : get_be16(d, at));
           at += n;
         }
         if (at != d.size()) {
@@ -428,11 +371,6 @@ std::vector<std::int64_t> value_list(const YAML::Node& node, bool bits) {
   return out;
 }
 
-void put16(Bytes& b, std::int64_t v) {
-  b.push_back(static_cast<std::uint8_t>(v >> 8));
-  b.push_back(static_cast<std::uint8_t>(v));
-}
-
 class FinsProtocol : public protocol::Protocol {
  public:
   std::string name() const override { return "fins"; }
@@ -465,7 +403,7 @@ class FinsProtocol : public protocol::Protocol {
     if (n["raw"]) {
       auto bytes = parse_hex(text(n["raw"], "raw"));
       if (!bytes || bytes->size() < 2) fail(n["raw"], "raw must be hex bytes: the command code and its parameters (\"01 01 82 00 64 00 01\")");
-      step->command = static_cast<std::uint16_t>((*bytes)[0] << 8 | (*bytes)[1]);
+      step->command = get_be16(*bytes, 0);
       step->params.assign(bytes->begin() + 2, bytes->end());
       return step;
     }
@@ -478,7 +416,7 @@ class FinsProtocol : public protocol::Protocol {
       step->params = place_bytes(n["read"], a);
       step->count = count_of(1);
       step->bits = a.is_bit;
-      put16(step->params, step->count);
+      put_be16(step->params, step->count);
     } else if (n["write"]) {
       Address a = address_of(n["write"], "write");
       if (!n["value"] && !n["values"]) fail(n, "write needs value or values");
@@ -486,10 +424,10 @@ class FinsProtocol : public protocol::Protocol {
       if (values.size() > 996) fail(n, "{0} must be {1}..{2}", "values", 1, 996);
       step->command = cmd::memory_write;
       step->params = place_bytes(n["write"], a);
-      put16(step->params, static_cast<std::int64_t>(values.size()));
+      put_be16(step->params, static_cast<std::int64_t>(values.size()));
       for (auto v : values) {
         if (a.is_bit) step->params.push_back(static_cast<std::uint8_t>(v));
-        else put16(step->params, v);
+        else put_be16(step->params, v);
       }
     } else if (n["fill"]) {
       Address a = address_of(n["fill"], "fill");
@@ -498,8 +436,8 @@ class FinsProtocol : public protocol::Protocol {
       auto values = value_list(n["value"], false);
       step->command = cmd::memory_fill;
       step->params = place_bytes(n["fill"], a);
-      put16(step->params, count_of(1));
-      put16(step->params, values.at(0));
+      put_be16(step->params, count_of(1));
+      put_be16(step->params, values.at(0));
     } else if (n["read_multiple"]) {
       const auto& list = n["read_multiple"];
       if (!list.IsSequence() || list.size() == 0) fail(list, "read_multiple must be a list of addresses ([DM100, CIO0.03])");
