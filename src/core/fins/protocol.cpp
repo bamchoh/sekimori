@@ -6,6 +6,7 @@
 #include "../protocol/server_base.hpp"
 #include "../yaml_util.hpp"
 #include "fins.hpp"
+#include "request.hpp"
 
 namespace sekimori::fins {
 
@@ -25,14 +26,38 @@ struct ServerConfig : protocol::Options {
   std::optional<std::uint8_t> node;
 };
 
-struct Step : protocol::Request {
-  std::uint16_t command = cmd::memory_read;
-  Bytes params;
-  // What the response holds, to read its values.
-  std::vector<Address> items;  // multiple_read
-  bool bits = false;           // memory_read of bits
-  std::uint16_t count = 0;     // memory_read
-};
+using Step = Request;
+
+// ---------------------------------------------------------------------------------------------
+// YAML helpers
+
+Address address_of(const YAML::Node& n, const std::string& what) {
+  auto a = parse_address(text(n, what));
+  if (!a) fail(n, "\"{0}\" is not a FINS address (DM100, CIO10.03, W5, HR0, AR0, TIM3, CNT2, E0_100)", n.Scalar());
+  return *a;
+}
+
+Bytes place_bytes(const YAML::Node& n, const Address& a) {
+  auto b = encode_address(a);
+  if (!b) fail(n, "{0} has no bit access", format_address(a));
+  return *b;
+}
+
+std::vector<std::int64_t> value_list(const YAML::Node& node, bool bits) {
+  std::vector<std::int64_t> out;
+  auto one = [&](const YAML::Node& v) {
+    auto j = number_value(v);
+    long long lo = bits ? 0 : -32768, hi = bits ? 1 : 65535;
+    if (!j.is_number_integer() || j.get<long long>() < lo || j.get<long long>() > hi) fail(v, "{0} must be {1}..{2}", "value", lo, hi);
+    out.push_back(j.get<long long>());
+  };
+  if (node.IsSequence()) {
+    for (const auto& v : node) one(v);
+  } else {
+    one(node);
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Server
@@ -290,47 +315,6 @@ class Client : public protocol::RequestClient {
     complete(std::move(r));
   }
 
-  static bool read_values(const Step& step, const Bytes& d, nlohmann::json& values, std::string& error) {
-    switch (step.command) {
-      case cmd::memory_read: {
-        std::size_t need = step.bits ? step.count : static_cast<std::size_t>(step.count) * 2;
-        if (d.size() != need) {
-          error = tr("the response has {0} data bytes, expected {1}", d.size(), need);
-          return false;
-        }
-        for (std::size_t i = 0; i < step.count; ++i) {
-          values.push_back(step.bits ? (d[i] & 1) : get_be16(d, 2 * i));
-        }
-        return true;
-      }
-      case cmd::multiple_read: {
-        if (step.items.empty()) return true;  // raw
-        std::size_t at = 0;
-        for (const auto& item : step.items) {
-          std::size_t n = item.is_bit ? 1 : 2;
-          if (at + 1 + n > d.size()) {
-            error = tr("the response has {0} data bytes, too few for {1} items", d.size(), step.items.size());
-            return false;
-          }
-          at += 1;
-          values.push_back(item.is_bit ? (d[at] & 1) : get_be16(d, at));
-          at += n;
-        }
-        if (at != d.size()) {
-          error = tr("the response has {0} data bytes, expected {1}", d.size(), at);
-          return false;
-        }
-        return true;
-      }
-      case cmd::clock_read:
-        for (std::size_t i = 0; i < d.size() && i < 6; ++i) values.push_back((d[i] >> 4) * 10 + (d[i] & 0x0F));
-        if (d.size() >= 7) values.push_back(d[6]);
-        return true;
-      default:
-        return true;
-    }
-  }
-
   ClientConfig cfg_;
   tcp::Framer framer_;
   bool node_known_ = false;
@@ -339,37 +323,6 @@ class Client : public protocol::RequestClient {
   std::uint8_t sid_ = 0;
   unsigned next_sid_ = 1;
 };
-
-// ---------------------------------------------------------------------------------------------
-// YAML
-
-Address address_of(const YAML::Node& n, const std::string& what) {
-  auto a = parse_address(text(n, what));
-  if (!a) fail(n, "\"{0}\" is not a FINS address (DM100, CIO10.03, W5, HR0, AR0, TIM3, CNT2, E0_100)", n.Scalar());
-  return *a;
-}
-
-Bytes place_bytes(const YAML::Node& n, const Address& a) {
-  auto b = encode_address(a);
-  if (!b) fail(n, "{0} has no bit access", format_address(a));
-  return *b;
-}
-
-std::vector<std::int64_t> value_list(const YAML::Node& node, bool bits) {
-  std::vector<std::int64_t> out;
-  auto one = [&](const YAML::Node& v) {
-    auto j = number_value(v);
-    long long lo = bits ? 0 : -32768, hi = bits ? 1 : 65535;
-    if (!j.is_number_integer() || j.get<long long>() < lo || j.get<long long>() > hi) fail(v, "{0} must be {1}..{2}", "value", lo, hi);
-    out.push_back(j.get<long long>());
-  };
-  if (node.IsSequence()) {
-    for (const auto& v : node) one(v);
-  } else {
-    one(node);
-  }
-  return out;
-}
 
 class FinsProtocol : public protocol::Protocol {
  public:
@@ -397,68 +350,7 @@ class FinsProtocol : public protocol::Protocol {
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override { return memory_areas(); }
 
   protocol::RequestPtr parse_request(const YAML::Node& n, const protocol::Options&) const override {
-    if (!n.IsMap()) fail(n, "request must be a map: read, write, fill, read_multiple, command or raw");
-    check_keys(n, {"read", "write", "fill", "read_multiple", "command", "count", "value", "values", "raw"});
-    auto step = std::make_shared<Step>();
-    if (n["raw"]) {
-      auto bytes = parse_hex(text(n["raw"], "raw"));
-      if (!bytes || bytes->size() < 2) fail(n["raw"], "raw must be hex bytes: the command code and its parameters (\"01 01 82 00 64 00 01\")");
-      step->command = get_be16(*bytes, 0);
-      step->params.assign(bytes->begin() + 2, bytes->end());
-      return step;
-    }
-    auto count_of = [&](std::uint16_t dflt) {
-      return n["count"] ? static_cast<std::uint16_t>(integer_in(n["count"], "count", 1, max_read)) : dflt;
-    };
-    if (n["read"]) {
-      Address a = address_of(n["read"], "read");
-      step->command = cmd::memory_read;
-      step->params = place_bytes(n["read"], a);
-      step->count = count_of(1);
-      step->bits = a.is_bit;
-      put_be16(step->params, step->count);
-    } else if (n["write"]) {
-      Address a = address_of(n["write"], "write");
-      if (!n["value"] && !n["values"]) fail(n, "write needs value or values");
-      auto values = value_list(n["values"] ? n["values"] : n["value"], a.is_bit);
-      if (values.size() > 996) fail(n, "{0} must be {1}..{2}", "values", 1, 996);
-      step->command = cmd::memory_write;
-      step->params = place_bytes(n["write"], a);
-      put_be16(step->params, static_cast<std::int64_t>(values.size()));
-      for (auto v : values) {
-        if (a.is_bit) step->params.push_back(static_cast<std::uint8_t>(v));
-        else put_be16(step->params, v);
-      }
-    } else if (n["fill"]) {
-      Address a = address_of(n["fill"], "fill");
-      if (a.is_bit) fail(n["fill"], "fill takes a word address");
-      if (!n["value"]) fail(n, "fill needs value");
-      auto values = value_list(n["value"], false);
-      step->command = cmd::memory_fill;
-      step->params = place_bytes(n["fill"], a);
-      put_be16(step->params, count_of(1));
-      put_be16(step->params, values.at(0));
-    } else if (n["read_multiple"]) {
-      const auto& list = n["read_multiple"];
-      if (!list.IsSequence() || list.size() == 0) fail(list, "read_multiple must be a list of addresses ([DM100, CIO0.03])");
-      step->command = cmd::multiple_read;
-      for (const auto& item : list) {
-        Address a = address_of(item, "read_multiple");
-        step->items.push_back(a);
-        auto b = place_bytes(item, a);
-        step->params.insert(step->params.end(), b.begin(), b.end());
-      }
-    } else if (n["command"]) {
-      auto c = parse_command(text(n["command"], "command"));
-      if (!c) fail(n["command"], "unknown command \"{0}\"", n["command"].Scalar());
-      step->command = *c;
-      if (*c == cmd::memory_read || *c == cmd::memory_write || *c == cmd::memory_fill || *c == cmd::multiple_read) {
-        fail(n["command"], "use read, write, fill or read_multiple for {0}", command_name(*c));
-      }
-    } else {
-      fail(n, "request needs read, write, fill, read_multiple, command or raw");
-    }
-    return step;
+    return fins::parse_request(n);
   }
 
   std::optional<std::uint32_t> parse_function(const std::string& text) const override {
@@ -491,6 +383,112 @@ class FinsProtocol : public protocol::Protocol {
 };
 
 }  // namespace
+
+bool read_values(const Request& step, const Bytes& d, nlohmann::json& values, std::string& error) {
+  switch (step.command) {
+    case cmd::memory_read: {
+      std::size_t need = step.bits ? step.count : static_cast<std::size_t>(step.count) * 2;
+      if (d.size() != need) {
+        error = tr("the response has {0} data bytes, expected {1}", d.size(), need);
+        return false;
+      }
+      for (std::size_t i = 0; i < step.count; ++i) {
+        values.push_back(step.bits ? (d[i] & 1) : get_be16(d, 2 * i));
+      }
+      return true;
+    }
+    case cmd::multiple_read: {
+      if (step.items.empty()) return true;  // raw
+      std::size_t at = 0;
+      for (const auto& item : step.items) {
+        std::size_t n = item.is_bit ? 1 : 2;
+        if (at + 1 + n > d.size()) {
+          error = tr("the response has {0} data bytes, too few for {1} items", d.size(), step.items.size());
+          return false;
+        }
+        at += 1;
+        values.push_back(item.is_bit ? (d[at] & 1) : get_be16(d, at));
+        at += n;
+      }
+      if (at != d.size()) {
+        error = tr("the response has {0} data bytes, expected {1}", d.size(), at);
+        return false;
+      }
+      return true;
+    }
+    case cmd::clock_read:
+      for (std::size_t i = 0; i < d.size() && i < 6; ++i) values.push_back((d[i] >> 4) * 10 + (d[i] & 0x0F));
+      if (d.size() >= 7) values.push_back(d[6]);
+      return true;
+    default:
+      return true;
+  }
+}
+
+std::shared_ptr<Request> parse_request(const YAML::Node& n) {
+  if (!n.IsMap()) fail(n, "request must be a map: read, write, fill, read_multiple, command or raw");
+  check_keys(n, {"read", "write", "fill", "read_multiple", "command", "count", "value", "values", "raw"});
+  auto step = std::make_shared<Request>();
+  if (n["raw"]) {
+    auto bytes = parse_hex(text(n["raw"], "raw"));
+    if (!bytes || bytes->size() < 2) fail(n["raw"], "raw must be hex bytes: the command code and its parameters (\"01 01 82 00 64 00 01\")");
+    step->command = get_be16(*bytes, 0);
+    step->params.assign(bytes->begin() + 2, bytes->end());
+    return step;
+  }
+  auto count_of = [&](std::uint16_t dflt) {
+    return n["count"] ? static_cast<std::uint16_t>(integer_in(n["count"], "count", 1, max_read)) : dflt;
+  };
+  if (n["read"]) {
+    Address a = address_of(n["read"], "read");
+    step->command = cmd::memory_read;
+    step->params = place_bytes(n["read"], a);
+    step->count = count_of(1);
+    step->bits = a.is_bit;
+    put_be16(step->params, step->count);
+  } else if (n["write"]) {
+    Address a = address_of(n["write"], "write");
+    if (!n["value"] && !n["values"]) fail(n, "write needs value or values");
+    auto values = value_list(n["values"] ? n["values"] : n["value"], a.is_bit);
+    if (values.size() > 996) fail(n, "{0} must be {1}..{2}", "values", 1, 996);
+    step->command = cmd::memory_write;
+    step->params = place_bytes(n["write"], a);
+    put_be16(step->params, static_cast<std::int64_t>(values.size()));
+    for (auto v : values) {
+      if (a.is_bit) step->params.push_back(static_cast<std::uint8_t>(v));
+      else put_be16(step->params, v);
+    }
+  } else if (n["fill"]) {
+    Address a = address_of(n["fill"], "fill");
+    if (a.is_bit) fail(n["fill"], "fill takes a word address");
+    if (!n["value"]) fail(n, "fill needs value");
+    auto values = value_list(n["value"], false);
+    step->command = cmd::memory_fill;
+    step->params = place_bytes(n["fill"], a);
+    put_be16(step->params, count_of(1));
+    put_be16(step->params, values.at(0));
+  } else if (n["read_multiple"]) {
+    const auto& list = n["read_multiple"];
+    if (!list.IsSequence() || list.size() == 0) fail(list, "read_multiple must be a list of addresses ([DM100, CIO0.03])");
+    step->command = cmd::multiple_read;
+    for (const auto& item : list) {
+      Address a = address_of(item, "read_multiple");
+      step->items.push_back(a);
+      auto b = place_bytes(item, a);
+      step->params.insert(step->params.end(), b.begin(), b.end());
+    }
+  } else if (n["command"]) {
+    auto c = parse_command(text(n["command"], "command"));
+    if (!c) fail(n["command"], "unknown command \"{0}\"", n["command"].Scalar());
+    step->command = *c;
+    if (*c == cmd::memory_read || *c == cmd::memory_write || *c == cmd::memory_fill || *c == cmd::multiple_read) {
+      fail(n["command"], "use read, write, fill or read_multiple for {0}", command_name(*c));
+    }
+  } else {
+    fail(n, "request needs read, write, fill, read_multiple, command or raw");
+  }
+  return step;
+}
 
 std::shared_ptr<const protocol::Protocol> make_protocol() { return std::make_shared<FinsProtocol>(); }
 

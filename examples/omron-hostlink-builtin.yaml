@@ -1,0 +1,77 @@
+# Omron Host Link (C-mode and FINS) against the built-in server, with no network port.
+# Run: sekimori-cli run examples/omron-hostlink-builtin.yaml
+name: Omron Host Link - normal and abnormal cases
+protocol: omron-hostlink
+target: { type: builtin }
+unit: 1
+timeout_ms: 300
+
+server:
+  unit: 1
+  data:
+    DM: { 100: [100, 200, 300] }
+    HR: { 7: 0x0005 }
+
+steps:
+  - name: read DM words (RD)
+    request: { read: DM100, count: 3 }
+    expect: { status: ok, values: [100, 200, 300], max_ms: 100 }
+
+  - name: the frame on the wire
+    request: { read: DM100 }
+    expect: { response: "40 30 31 52 44 30 30 30 30 36 34 35 35 2A 0D" }
+
+  - name: write then read back (WD)
+    request: { write: DM200, values: [0x1234, -1] }
+  - request: { read: DM200, count: 2 }
+    expect: { values: [0x1234, 65535] }
+
+  - name: an answer in frames (more than 30 words)
+    request: { read: DM100, count: 40 }
+    expect: { status: ok }
+
+  - name: test (TS) echoes the text
+    request: { test: "HELLO" }
+    expect: { status: ok }
+
+  - name: FINS over Host Link (FA) - the same memory
+    request: { fins: { read: DM100, count: 3 } }
+    expect: { status: ok, values: [100, 200, 300] }
+  - request: { fins: { read: HR7.00, count: 4 } }
+    expect: { values: [1, 0, 1, 0] }
+  - request: { fins: { write: DM300, values: [7, 8] } }
+  - request: { read: DM300, count: 2 }
+    expect: { values: [7, 8] }
+
+  - name: past the end is end code 15
+    request: { raw: "RD99990002" }
+    expect: { status: exception, exception: 0x15 }
+
+  - name: FINS past the end is end code 1104
+    request: { fins: { read: DM65535, count: 2 } }
+    expect: { status: exception, exception: 0x1104 }
+
+  - name: the server answers with an end code on purpose
+    request: { read: DM100 }
+    faults: [ { action: exception, exception_code: 0x01, function: RD } ]
+    expect: { status: exception, exception: 0x01 }
+
+  - name: no answer is a timeout
+    request: { read: DM100 }
+    faults: [ { action: no_response, area: DM, address: 100 } ]
+    expect: { status: timeout }
+
+  - name: an answer from another unit is an error
+    request: { read: DM100 }
+    faults: [ { action: wrong_unit } ]
+    expect: { status: error }
+
+  - name: a wrong FCS is an error
+    request: { read: DM100 }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }
+
+  - name: an answer to another header is an error
+    request: { read: DM100 }
+    faults: [ { action: wrong_function } ]
+    expect: { status: error }
