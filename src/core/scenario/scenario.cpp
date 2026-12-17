@@ -132,6 +132,7 @@ Scenario parse_scenario(const std::string& yaml) {
     if (root["server"] || sc.target.type == "builtin") {
       sc.server = parse_server(root["server"], sc.mode);
       if (sc.server->mode != sc.mode) fail(root["server"], "server protocol differs from the scenario protocol");
+      if (!sc.server->persist.empty()) fail(root["server"]["persist"], "persist is for server files (sekimori serve), not scenarios");
       if (!root["server"] || !root["server"]["listen"]) {
         sc.server->listen = sc.target;  // a built-in server listens where the client connects
       }
@@ -161,6 +162,7 @@ class Runner {
 
   ~Runner() {
     if (client_) client_->close();
+    if (simulator_) simulator_->stop();
     if (server_) server_->stop();
     listener_.stop();
     udp_server_.stop();
@@ -227,6 +229,10 @@ class Runner {
     server_ = modbus::Server::create(io_, opt, store);
     server_->faults().set_rules(cfg.faults);
     server_->set_log([this](const LogEntry& e) { log(e); });
+    if (!cfg.simulate.empty()) {
+      simulator_ = Simulator::create(io_, store, cfg.simulate);
+      simulator_->start();
+    }
 
     if (sc_.target.type == "builtin") return "";
     const Endpoint& ep = cfg.listen;
@@ -381,6 +387,7 @@ class Runner {
   transport::TcpListener listener_;
   transport::UdpServer udp_server_;
   std::shared_ptr<modbus::Server> server_;
+  std::shared_ptr<Simulator> simulator_;
   std::shared_ptr<modbus::Client> client_;
   RunResult result_;
 };

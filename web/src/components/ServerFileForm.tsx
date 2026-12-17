@@ -5,7 +5,8 @@ import { useT } from "../i18n";
 import { DataEditor } from "./DataEditor";
 import { EndpointEditor } from "./EndpointEditor";
 import { FaultList } from "./FaultList";
-import { NumInput, Select } from "./Fields";
+import { NumInput, Select, TextInput } from "./Fields";
+import { SimulateList } from "./SimulateList";
 
 export function ServerFileForm(props: { value: ServerConfig; onChange: (s: ServerConfig) => void }) {
   const { t } = useT();
@@ -34,6 +35,17 @@ export function ServerFileForm(props: { value: ServerConfig; onChange: (s: Serve
       <section className="card">
         <h3>{t("form.data")}</h3>
         <DataEditor data={s.data} onChange={(d) => set({ data: d })} />
+      </section>
+      <section className="card">
+        <h3>{t("sim.title")}</h3>
+        <SimulateList rules={s.simulate} onChange={(r) => set({ simulate: r })} />
+      </section>
+      <section className="card">
+        <h3>{t("persist.title")}</h3>
+        <p className="note">{t("persist.note")}</p>
+        <div className="row">
+          <TextInput wide mono label={t("persist.file")} value={s.persist} placeholder="state/values.yaml" onChange={(v) => set({ persist: v })} />
+        </div>
       </section>
       <section className="card">
         <h3>{t("form.serverFaults")}</h3>

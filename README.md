@@ -13,7 +13,9 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 2: the core, Modbus TCP / RTU, fault injection, scenarios with verdicts, a command line
 runner, and a browser UI where scenarios and server files are edited in a form (or as YAML), run
-with live results, and the built-in server's faults changed while it runs. Messages and the UI are
+with live results, and the built-in server's values and faults seen and changed while it runs.
+The built-in server can change values by itself (counters, blinking bits, random readings) and
+keep them between runs. Messages and the UI are
 in Japanese or English. More protocols come next.
 
 ## Build
@@ -124,6 +126,37 @@ The first rule that selects a request applies.
 | `disconnect` | close the connection instead of answering |
 | `close_after_reply` | answer, then close |
 
+### Values that change by themselves
+
+The built-in server (a scenario's `server:` or a server file) can change its own values, so a
+device under test sees a counter count or a bit blink:
+
+```yaml
+simulate:
+  - { action: increment, address: 10, every_ms: 1000 }                  # 0, 1, 2, ... 65535, 0
+  - { action: toggle, area: coils, address: 0, every_ms: 500 }           # off, on, off, ...
+  - { action: random, area: input_registers, address: 0, min: 200, max: 250, every_ms: 200 }
+  - { action: sequence, address: 20, count: 2, values: [1, 5, 9] }       # 1, 5, 9, 1, ... at 20 and 21
+```
+
+| action | each tick |
+|---|---|
+| `increment` / `decrement` | add / subtract `step` (1). Past `max` / `min` it goes to the other end, or stays at the end with `wrap: false` |
+| `toggle` | `min` <-> `max` |
+| `random` | a random value `min`..`max` |
+| `sequence` | the next of `values` |
+
+`area` is `holding_registers` unless given, `count` (1) changes that many addresses the same way,
+`every_ms` is 1000 unless given (10 or more). `min` and `max` default to 0 and 65535 (0 and 1 for
+coils and discrete inputs); a negative `min` treats the registers as signed (max 32767).
+
+### Keeping the values
+
+A server file with `persist: state/values.yaml` (a path in the workspace) saves the server's values
+there every second when they changed and when it stops, and reads them back at the next start
+(they replace `data`). The file has the same shape as `data`, only non-zero values. A file that
+cannot be read stops the start instead of losing the values. Scenarios cannot use it.
+
 ## HTTP API
 
 | | |
@@ -134,6 +167,8 @@ The first rule that selects a request applies.
 | `POST /api/run/cancel` | stop the running scenarios after their current step |
 | `GET/POST/DELETE /api/server` | the built-in server (POST body: server YAML) |
 | `PUT /api/server/faults` | replace its faults while it runs (body: YAML list) |
+| `GET /api/server/memory?area=&address=&count=` | its values (count 1..2000) |
+| `PUT /api/server/memory` | write values (body: `{"area": "holding_registers", "address": 3, "values": [1, -1]}`) |
 | `GET /api/log?since=N` | log entries after N |
 | `GET /api/events` | WebSocket: `log`, `run_started`, `step`, `run_finished` events as JSON |
 

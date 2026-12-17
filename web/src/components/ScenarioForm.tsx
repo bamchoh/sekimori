@@ -4,6 +4,7 @@ import { useT } from "../i18n";
 import { EndpointEditor } from "./EndpointEditor";
 import { NumInput, Select, TextInput } from "./Fields";
 import { DataEditor } from "./DataEditor";
+import { SimulateList } from "./SimulateList";
 import { FaultList } from "./FaultList";
 import type { StepResult } from "../api";
 
@@ -98,6 +99,8 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
             )}
             <h4>{t("form.data")}</h4>
             <DataEditor data={server.data} onChange={(d) => setServer({ data: d })} />
+            <h4>{t("sim.title")}</h4>
+            <SimulateList rules={server.simulate} onChange={(r) => setServer({ simulate: r })} />
             <h4>{t("form.baseFaults")}</h4>
             <FaultList faults={server.faults} onChange={(f) => setServer({ faults: f })} />
           </>

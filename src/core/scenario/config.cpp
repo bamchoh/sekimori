@@ -99,7 +99,7 @@ ServerConfig parse_server(const YAML::Node& node, modbus::Mode default_mode) {
   sc.mode = default_mode;
   if (!node || node.IsNull()) return sc;
   if (!node.IsMap()) fail(node, "server must be a map");
-  check_keys(node, {"protocol", "listen", "unit", "data", "faults"});
+  check_keys(node, {"protocol", "listen", "unit", "data", "faults", "simulate", "persist"});
   if (node["protocol"]) {
     auto m = modbus::parse_mode(text(node["protocol"], "protocol"));
     if (!m) fail(node["protocol"], "protocol must be modbus-tcp or modbus-rtu");
@@ -107,7 +107,19 @@ ServerConfig parse_server(const YAML::Node& node, modbus::Mode default_mode) {
   }
   if (node["listen"]) sc.listen = parse_endpoint(node["listen"]);
   if (node["unit"]) sc.unit = static_cast<std::uint8_t>(integer_in(node["unit"], "unit", 0, 255));
-  if (const auto& data = node["data"]) {
+  sc.data = parse_data(node["data"]);
+  sc.faults = parse_faults(node["faults"]);
+  sc.simulate = parse_simulate(node["simulate"]);
+  if (node["persist"]) {
+    sc.persist = text(node["persist"], "persist");
+    if (sc.persist.empty()) fail(node["persist"], "persist must be a file name");
+  }
+  return sc;
+}
+
+std::vector<InitialData> parse_data(const YAML::Node& data) {
+  std::vector<InitialData> out;
+  if (data && !data.IsNull()) {
     if (!data.IsMap()) fail(data, "data must be a map of areas");
     for (const auto& area : data) {
       std::string name = area.first.as<std::string>();
@@ -125,12 +137,92 @@ ServerConfig parse_server(const YAML::Node& node, modbus::Mode default_mode) {
           d.values.push_back(word_value(entry.second));
         }
         if (d.address + d.values.size() > 65536) fail(entry.first, "values run past address 65535");
-        sc.data.push_back(std::move(d));
+        out.push_back(std::move(d));
       }
     }
   }
-  sc.faults = parse_faults(node["faults"]);
-  return sc;
+  return out;
+}
+
+std::vector<SimRule> parse_simulate(const YAML::Node& node) {
+  std::vector<SimRule> rules;
+  if (!node || node.IsNull()) return rules;
+  if (!node.IsSequence()) fail(node, "simulate must be a list");
+  for (const auto& n : node) {
+    if (!n.IsMap()) fail(n, "a simulate rule must be a map with an action");
+    check_keys(n, {"action", "area", "address", "count", "every_ms", "step", "min", "max", "wrap", "values"});
+    if (!n["action"]) fail(n, "a simulate rule needs an action");
+    SimRule r;
+    auto action = parse_sim_action(text(n["action"], "action"));
+    if (!action) fail(n["action"], "unknown action \"{0}\" (increment, decrement, toggle, random, sequence)", n["action"].Scalar());
+    r.action = *action;
+    if (n["area"]) {
+      r.area = text(n["area"], "area");
+      if (r.area != "coils" && r.area != "discrete_inputs" && r.area != "holding_registers" && r.area != "input_registers") {
+        fail(n["area"], "unknown area \"{0}\" (coils, discrete_inputs, holding_registers, input_registers)", r.area);
+      }
+    }
+    if (!n["address"]) fail(n, "a simulate rule needs an address");
+    r.address = static_cast<std::uint16_t>(integer_in(n["address"], "address", 0, 65535));
+    if (n["count"]) r.count = static_cast<std::uint32_t>(integer_in(n["count"], "count", 1, 65536));
+    if (r.address + r.count > 65536) fail(n["count"], "values run past address 65535");
+    if (n["every_ms"]) r.every_ms = static_cast<int>(integer_in(n["every_ms"], "every_ms", 10, 86400000));
+    if (n["step"]) r.step = integer_in(n["step"], "step", 1, 65535);
+    if (n["min"]) r.min = integer_in(n["min"], "min", -32768, 65535);
+    if (n["max"]) r.max = integer_in(n["max"], "max", -32768, 65535);
+    if (sim_min(r) > sim_max(r)) fail(n, "min must not be more than max");
+    if (sim_min(r) < 0 && sim_max(r) > 32767) fail(n, "with a negative min, max must be 32767 or less (signed values)");
+    if (n["wrap"]) {
+      try {
+        r.wrap = n["wrap"].as<bool>();
+      } catch (const std::exception&) {
+        fail(n["wrap"], "wrap must be true or false");
+      }
+    }
+    if (const auto& v = n["values"]) {
+      if (v.IsSequence()) {
+        for (const auto& x : v) r.values.push_back(word_value(x));
+      } else {
+        r.values.push_back(word_value(v));
+      }
+    }
+    if (r.action == SimAction::Sequence && r.values.empty()) fail(n, "sequence needs values");
+    rules.push_back(std::move(r));
+  }
+  return rules;
+}
+
+std::string data_to_yaml(modbus::DataStore& store) {
+  std::string out;
+  auto area = [&out](const char* name, std::size_t size, auto get) {
+    std::string lines;
+    for (std::size_t a = 0; a < size;) {
+      if (get(a) == 0) {
+        ++a;
+        continue;
+      }
+      std::size_t start = a;
+      std::string values;
+      for (; a < size && get(a) != 0; ++a) values += (values.empty() ? "" : ", ") + std::to_string(get(a));
+      lines += "  " + std::to_string(start) + ": [" + values + "]\n";
+    }
+    if (!lines.empty()) out += std::string(name) + ":\n" + lines;
+  };
+  std::lock_guard lock(store.mutex());
+  area("holding_registers", store.holding_registers.size(), [&](std::size_t a) { return unsigned(store.holding_registers[a]); });
+  area("input_registers", store.input_registers.size(), [&](std::size_t a) { return unsigned(store.input_registers[a]); });
+  area("coils", store.coils.size(), [&](std::size_t a) { return unsigned(store.coils[a]); });
+  area("discrete_inputs", store.discrete_inputs.size(), [&](std::size_t a) { return unsigned(store.discrete_inputs[a]); });
+  return out;
+}
+
+std::vector<InitialData> parse_data_text(const std::string& yaml) {
+  auto root = load_yaml(yaml);
+  try {
+    return parse_data(root);
+  } catch (const YAML::Exception& e) {
+    fail_yaml(e);
+  }
 }
 
 ServerConfig parse_server_text(const std::string& yaml) {
