@@ -24,6 +24,7 @@ add_executable(sekimori_tests
   test_xgt.cpp
   test_fatek.cpp
   test_directnet.cpp
+  test_memlink.cpp
   test_saia_sbus.cpp
   test_dlt645.cpp
   test_bacnet.cpp

@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), KOYO DirectNET (serial / TCP / UDP), SAIA S-Bus (Ether-S-Bus on UDP / TCP; the serial data mode), DL/T 645-2007 (serial / TCP / UDP), BACnet/IP (UDP), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), KOYO DirectNET (serial / TCP / UDP), SAIA S-Bus (Ether-S-Bus on UDP / TCP; the serial data mode), DL/T 645-2007 (serial / TCP / UDP), BACnet/IP (UDP), the Pro-face Memory Link (a host that reads and writes a GP display; TCP / UDP / serial), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet, FATEK, DirectNET and DL/T 645: serial, or TCP/UDP through a serial gateway; S-Bus: UDP, TCP or serial; BACnet/IP: UDP; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL, FA-M3 and the Memory Link: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet, FATEK, DirectNET and DL/T 645: serial, or TCP/UDP through a serial gateway; S-Bus: UDP, TCP or serial; BACnet/IP: UDP; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -851,6 +851,42 @@ device_instance: 1001
 objects:
   - { type: AV, instance: 1, name: Setpoint, units: degrees-celsius, value: 22 }
   - { type: MSV, instance: 0, name: Mode, states: [Off, Auto, On] }
+```
+
+### Pro-face Memory Link
+
+`protocol: memlink` is the Memory Link of Pro-face GP displays (GP-Pro EX's "Memory Link"
+driver): a host, a PC or a controller, reads and writes the display's words (the system area and
+the user area, addresses 0..9999) with ESC commands. The client is the host, for testing a display
+or a program that plays one; the server plays the display (area `memory`, 10000 words), so the
+host can also be tried against the built-in server. `frame: ethernet` (default; TCP or UDP, the
+port set on the display, 8020 here) is binary: `'B' tc dc frame_no length(4)` then `ESC R
+address count` or `ESC W address count words` (2 bytes each, big endian), answered `'b' 0 0 0
+length` then `ACK`, `NAK` or `ESC A words`. `frame: serial` is the extended mode: `code: ascii`
+(default; 4 hex characters a field) or `code: binary` (2 bytes a field); `checksum` (default on)
+adds the sum, the low byte of the bytes from ESC (through ETX in an answer, which ends `ETX sum`);
+`crlf` (default on, ASCII) ends each frame with CR LF; `station: 0..31` is the 1:n connection
+(`ENQ station` before a command, the station before an answer; in binary 1:n a 05h or 02h is
+sent twice; the server does station FF without answering). `mode: compatible` is the older ASCII
+mode (`ESC R address count CR` -> `ESC A words CR`; `ESC W address words CR` has no answer).
+Requests: `{ read: 100, count: 2 }`, `{ write: 100, values: [0x1A2C, 0x145B] }` (up to 256 words
+in ASCII, 512 otherwise). For the client, ACK and the data are `ok`, NAK is `exception` (with the
+error code in `exception` when 2 hex characters come between NAK and CR LF), an answer with a
+wrong sum or the wrong size is `error`, and an answer from another station or a frame the display
+sends by itself on Ethernet (an interrupt) is discarded. Fault rules' `function:` is `read` or
+`write`, `area: memory`; `exception` answers NAK, `wrong_unit` answers as another station,
+`bad_checksum` spoils the sum (on Ethernet, the length). The frames follow Pro-face's GP-Pro EX
+device connection manual for the Memory Link (its write and read examples, with their sums, are
+in the tests). Not checked with a real display: what comes before an answer in the 1:n connection
+(the station; an STX before it is accepted), the station as 2 characters in binary, an error code
+after NAK, the default port, and the Ethernet transaction marker and destination block (not
+supported).
+
+```yaml
+protocol: memlink
+frame: serial    # or ethernet (default)
+code: ascii      # or binary
+station: 1       # 1:n; leave out for 1:1
 ```
 
 ### Values that change by themselves

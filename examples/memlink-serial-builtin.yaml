@@ -1,0 +1,43 @@
+# Pro-face Memory Link on a serial line (extended mode, ASCII, 1:n, sum and CR LF), the host
+# (client) against the built-in display (server).
+# Run: sekimori-cli run examples/memlink-serial-builtin.yaml
+name: Pro-face Memory Link (serial) - normal and abnormal cases
+protocol: memlink
+target: { type: builtin }
+timeout_ms: 300
+frame: serial
+code: ascii
+station: 3
+
+server:
+  frame: serial
+  code: ascii
+  station: 3
+  data:
+    memory: { 100: [0x1A2C, 0x145B] }
+
+steps:
+  - name: read 2 words at 100
+    request: { read: 100, count: 2 }
+    expect: { status: ok, values: [0x1A2C, 0x145B], max_ms: 100 }
+
+  - name: write then read back
+    request: { write: 200, values: [1, 2, 3] }
+    expect: { status: ok }
+  - request: { read: 200, count: 3 }
+    expect: { values: [1, 2, 3] }
+
+  - name: the display answers NAK on purpose
+    request: { write: 300, value: 5 }
+    faults: [ { action: exception, function: write } ]
+    expect: { status: exception }
+
+  - name: a wrong sum is an error
+    request: { read: 100 }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }
+
+  - name: an answer from another station is discarded, then a timeout
+    request: { read: 100 }
+    faults: [ { action: wrong_unit } ]
+    expect: { status: timeout }

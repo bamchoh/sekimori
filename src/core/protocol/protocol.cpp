@@ -18,6 +18,7 @@
 #include "../xgt/protocol.hpp"
 #include "../fatek/protocol.hpp"
 #include "../directnet/protocol.hpp"
+#include "../memlink/protocol.hpp"
 #include "../saia_sbus/protocol.hpp"
 #include "../dlt645/protocol.hpp"
 #include "../bacnet/protocol.hpp"
@@ -98,6 +99,7 @@ Registry& registry() {
     reg.add(xgt::make_cnet_protocol());
     reg.add(fatek::make_protocol());
     reg.add(directnet::make_protocol());
+    reg.add(memlink::make_protocol());
     reg.add(saia_sbus::make_protocol());
     reg.add(dlt645::make_protocol());
     reg.add(bacnet::make_protocol());
