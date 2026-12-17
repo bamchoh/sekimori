@@ -1,7 +1,8 @@
 # sekimori
 
-FA communication protocol test tool. C++20 core (standalone asio, no GUI library), a CLI, and a
-browser UI served by the program itself. Reference projects (read only): bamchoh/karakuri (Go PLC
+FA communication protocol test tool. Windows only. C++20 core (standalone asio, no GUI library),
+`sekimori.exe` (the UI in a WebView2 window, webview/webview) and `sekimori-cli.exe` (runs scenarios;
+`serve` for UI development). Reference projects (read only): bamchoh/karakuri (Go PLC
 simulator), bamchoh/tsukuraku.
 
 Talk to the user in Japanese. Commits, PRs and code comments in English.
@@ -12,15 +13,17 @@ Talk to the user in Japanese. Commits, PRs and code comments in English.
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ./build/tests/sekimori_tests
-for f in examples/modbus-*.yaml; do ./build/src/sekimori run "$f"; done
+for f in examples/modbus-*.yaml; do ./build/src/sekimori-cli run "$f"; done
 (cd web && npx vitest run)
 python3 tools/check_i18n.py
 ```
 
 The CMake build runs `npm ci` and `npm run build` in `web/` (needs Node.js 20+).
 
-CI (`.github/workflows/ci.yml`): Linux with ASan/UBSan and system libraries, Windows MSVC with
-downloaded libraries. Both run the tests and the example scenarios.
+CI (`.github/workflows/ci.yml`): Windows MSVC with downloaded libraries (tests, examples, and
+`sekimori.exe --smoke-test` opens the window and checks the page loads). Linux only builds the core
+and sekimori-cli with ASan/UBSan to run the tests (the window, `src/app/gui_main.cpp`, is not built
+there). The user decided: no Linux support for users, no opening from a browser.
 
 ## Rules
 
@@ -36,4 +39,5 @@ downloaded libraries. Both run the tests and the example scenarios.
   needs its Japanese in `src/core/i18n_ja.cpp` (`tools/check_i18n.py` checks). UI words are in
   `web/src/i18n.ts`, both languages.
 - The form edits the same shape as the YAML (`web/src/model.ts`); only comments are lost.
-- Default listen address of the UI is 127.0.0.1. No authentication (the user decided: internal use).
+- The UI's HTTP API listens on 127.0.0.1 only (free port in sekimori.exe). No authentication
+  (the user decided: internal use).

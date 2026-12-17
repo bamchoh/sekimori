@@ -1,7 +1,7 @@
-// sekimori: a test tool for FA communication protocols.
+// sekimori-cli: the command line of sekimori (the window is sekimori.exe, gui_main.cpp).
 //
-//   sekimori run <scenario.yaml> [--json] [--verbose]
-//   sekimori serve [--http HOST:PORT] [--workspace DIR] [--server server.yaml]
+//   sekimori-cli run <scenario.yaml> [--json] [--verbose]
+//   sekimori-cli serve [--port N] [--workspace DIR] [--server server.yaml]
 #include <atomic>
 #include <csignal>
 #include <filesystem>
@@ -13,7 +13,7 @@
 #include <thread>
 #include <vector>
 
-#include "http/api.hpp"
+#include "backend.hpp"
 #include "i18n.hpp"
 #include "http/http_server.hpp"
 #include "log_buffer.hpp"
@@ -24,38 +24,32 @@
 #include <windows.h>
 #endif
 
-namespace sekimori::embedded {
-std::string_view index_html();
-}
-
 namespace {
 
 constexpr const char* kUsageEn =
-    "sekimori " SEKIMORI_VERSION " - FA communication protocol test tool\n"
+    "sekimori-cli " SEKIMORI_VERSION " - FA communication protocol test tool, command line\n"
     "\n"
     "Usage:\n"
-    "  sekimori run <scenario.yaml> [--json] [--verbose]\n"
+    "  sekimori-cli run <scenario.yaml> [--json] [--verbose]\n"
     "      Run a scenario and print the verdicts. Exit code 0 when every step passes.\n"
-    "  sekimori serve [--http HOST:PORT] [--workspace DIR] [--server server.yaml]\n"
-    "      Start the browser UI (default http://127.0.0.1:8790/).\n"
-    "      --http 0.0.0.0:8790 lets other PCs open it.\n"
-    "      --server starts the built-in server (with its faults) right away.\n"
-    "  sekimori version\n"
+    "  sekimori-cli serve [--port N] [--workspace DIR] [--server server.yaml]\n"
+    "      Serve the UI at http://127.0.0.1:N/ (default 8790), for working on the UI.\n"
+    "      The UI is normally opened with sekimori.exe.\n"
+    "  sekimori-cli version\n"
     "\n"
     "Options for every command:\n"
     "  --lang ja|en   language of messages (default: SEKIMORI_LANG, then the system's)\n";
 
 constexpr const char* kUsageJa =
-    "sekimori " SEKIMORI_VERSION " - FA 向け通信プロトコルのテストツール\n"
+    "sekimori-cli " SEKIMORI_VERSION " - FA 向け通信プロトコルのテストツール（コマンドライン）\n"
     "\n"
     "使い方:\n"
-    "  sekimori run <シナリオ.yaml> [--json] [--verbose]\n"
+    "  sekimori-cli run <シナリオ.yaml> [--json] [--verbose]\n"
     "      シナリオを実行して合否を出します。すべて合格したときだけ終了コードが 0 です。\n"
-    "  sekimori serve [--http ホスト:ポート] [--workspace フォルダ] [--server サーバー.yaml]\n"
-    "      ブラウザの画面を開きます（既定は http://127.0.0.1:8790/）。\n"
-    "      --http 0.0.0.0:8790 にすると、ほかの PC からも開けます。\n"
-    "      --server を付けると、内蔵サーバーを（故障の設定とともに）すぐ起動します。\n"
-    "  sekimori version\n"
+    "  sekimori-cli serve [--port N] [--workspace フォルダ] [--server サーバー.yaml]\n"
+    "      画面を http://127.0.0.1:N/（既定は 8790）で出します。画面の開発用です。\n"
+    "      ふだんは sekimori.exe で開きます。\n"
+    "  sekimori-cli version\n"
     "\n"
     "どのコマンドにも付けられるもの:\n"
     "  --lang ja|en   メッセージの言語（既定は SEKIMORI_LANG、なければシステムの言語）\n";
@@ -64,19 +58,8 @@ const char* usage() { return sekimori::i18n::current() == sekimori::i18n::Lang::
 
 std::atomic<bool> g_stop{false};
 
-std::string utf8(const std::filesystem::path& p) {
-  auto u = p.u8string();
-  return std::string(u.begin(), u.end());
-}
-
-bool read_file(const std::filesystem::path& path, std::string& out) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) return false;
-  std::ostringstream ss;
-  ss << in.rdbuf();
-  out = ss.str();
-  return true;
-}
+using sekimori::app::read_file;
+using sekimori::app::utf8;
 
 int cmd_run(const std::vector<std::string>& args) {
   std::string file;
@@ -117,25 +100,10 @@ int cmd_run(const std::vector<std::string>& args) {
   return result.passed ? 0 : 1;
 }
 
-bool split_host_port(const std::string& text, std::string& host, std::uint16_t& port) {
-  auto colon = text.rfind(':');
-  if (colon == std::string::npos) return false;
-  host = text.substr(0, colon);
-  try {
-    int p = std::stoi(text.substr(colon + 1));
-    if (p < 0 || p > 65535) return false;
-    port = static_cast<std::uint16_t>(p);
-  } catch (const std::exception&) {
-    return false;
-  }
-  return !host.empty();
-}
-
 int cmd_serve(const std::vector<std::string>& args) {
-  std::string host = "127.0.0.1";
-  std::uint16_t port = 8790;
-  std::filesystem::path workspace = std::filesystem::current_path();
-  std::string server_file;
+  sekimori::app::BackendOptions opt;
+  opt.port = 8790;
+  opt.workspace = std::filesystem::current_path();
   for (std::size_t i = 0; i < args.size(); ++i) {
     const auto& a = args[i];
     auto value = [&]() -> std::string {
@@ -145,65 +113,43 @@ int cmd_serve(const std::vector<std::string>& args) {
       }
       return args[++i];
     };
-    if (a == "--http") {
-      if (!split_host_port(value(), host, port)) {
-        std::cerr << sekimori::tr("--http must be HOST:PORT") << "\n";
+    if (a == "--port") {
+      try {
+        int p = std::stoi(value());
+        if (p < 0 || p > 65535) throw std::out_of_range("port");
+        opt.port = static_cast<std::uint16_t>(p);
+      } catch (const std::exception&) {
+        std::cerr << sekimori::tr("{0} must be {1}..{2}", "--port", 0, 65535) << "\n";
         return 2;
       }
     } else if (a == "--workspace") {
-      workspace = value();
+      opt.workspace = value();
     } else if (a == "--server") {
-      server_file = value();
+      opt.server_file = value();
     } else {
       std::cerr << sekimori::tr("unexpected argument: {0}", a) << "\n";
       return 2;
     }
   }
-  workspace = std::filesystem::absolute(workspace);
+  opt.workspace = std::filesystem::absolute(opt.workspace);
 
-  sekimori::LogBuffer log;
-  sekimori::scenario::ServerHost host_server(log);
-  if (!server_file.empty()) {
-    std::string text;
-    if (!read_file(server_file, text)) {
-      std::cerr << sekimori::tr("cannot read {0}", server_file) << "\n";
-      return 2;
-    }
-    try {
-      auto cfg = sekimori::scenario::server_from_text(text);
-      std::string err = host_server.start(cfg, workspace);
-      if (!err.empty()) {
-        std::cerr << err << "\n";
-        return 1;
-      }
-      std::cout << sekimori::tr("built-in server: {0}", host_server.listen_text()) << "\n";
-    } catch (const sekimori::scenario::ConfigError& e) {
-      std::cerr << server_file << ": " << e.what() << "\n";
-      return 2;
-    }
-  }
-
-  sekimori::http::Api api({workspace, sekimori::embedded::index_html(), SEKIMORI_VERSION}, log, host_server);
-  sekimori::http::Server http;
-  std::string err = http.start(host, port, [&api](const sekimori::http::Request& r) { return api.handle(r); });
+  sekimori::app::Backend backend;
+  std::string err = backend.start(opt);
   if (!err.empty()) {
     std::cerr << err << "\n";
     return 1;
   }
-  std::string shown = host == "0.0.0.0" ? "127.0.0.1" : host;
   std::cout << "sekimori " SEKIMORI_VERSION "\n"
-            << "  " << sekimori::tr("UI:        {0}", "http://" + shown + ":" + std::to_string(http.port()) + "/") << "\n"
-            << "  " << sekimori::tr("workspace: {0}", utf8(workspace)) << "\n"
-            << sekimori::tr("Press Ctrl+C to stop.") << "\n"
-            << std::flush;
+            << "  " << sekimori::tr("UI:        {0}", backend.url()) << "\n"
+            << "  " << sekimori::tr("workspace: {0}", utf8(opt.workspace)) << "\n";
+  if (auto s = backend.server_text(); !s.empty()) std::cout << "  " << sekimori::tr("built-in server: {0}", s) << "\n";
+  std::cout << sekimori::tr("Press Ctrl+C to stop.") << "\n" << std::flush;
 
   std::signal(SIGINT, [](int) { g_stop = true; });
   std::signal(SIGTERM, [](int) { g_stop = true; });
   while (!g_stop) std::this_thread::sleep_for(std::chrono::milliseconds(200));
   std::cout << sekimori::tr("stopping") << "\n";
-  api.shutdown();
-  http.stop();
-  host_server.stop();
+  backend.stop();
   return 0;
 }
 
@@ -232,7 +178,7 @@ int main(int argc, char** argv) {
   if (cmd == "run") return cmd_run(args);
   if (cmd == "serve") return cmd_serve(args);
   if (cmd == "version" || cmd == "--version") {
-    std::cout << "sekimori " SEKIMORI_VERSION "\n";
+    std::cout << "sekimori-cli " SEKIMORI_VERSION "\n";
     return 0;
   }
   std::cerr << sekimori::tr("unknown command: {0}", cmd) << "\n\n" << usage();

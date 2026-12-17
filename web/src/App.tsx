@@ -195,8 +195,26 @@ export default function App() {
     }
   };
 
-  const download = () => {
+  const download = async () => {
     const name = path.trim().split("/").pop() || "scenario.yaml";
+    // In the WebView2 window, ask where to save (a plain download would go to Downloads unasked).
+    const picker = (window as unknown as { showSaveFilePicker?: (o: object) => Promise<FileSystemFileHandle> })
+      .showSaveFilePicker;
+    if (picker) {
+      try {
+        const handle = await picker({
+          suggestedName: name,
+          types: [{ description: "YAML", accept: { "text/yaml": [".yaml", ".yml"] } }],
+        });
+        const w = await handle.createWritable();
+        await w.write(text);
+        await w.close();
+        say(t("msg.savedLocal", handle.name));
+      } catch (e) {
+        if ((e as Error).name !== "AbortError") say(t("msg.cannotSave", (e as Error).message), true);
+      }
+      return;
+    }
     const url = URL.createObjectURL(new Blob([text], { type: "text/yaml" }));
     const a = document.createElement("a");
     a.href = url;

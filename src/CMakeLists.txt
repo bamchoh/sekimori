@@ -30,6 +30,19 @@ set(SEKIMORI_WEB_CPP ${CMAKE_CURRENT_BINARY_DIR}/web_index.cpp)
 sekimori_web_page(SEKIMORI_WEB_HTML)
 sekimori_embed_file(${SEKIMORI_WEB_HTML} index_html ${SEKIMORI_WEB_CPP})
 
-add_executable(sekimori app/main.cpp ${SEKIMORI_WEB_CPP})
-target_link_libraries(sekimori PRIVATE sekimori_core)
-target_compile_definitions(sekimori PRIVATE SEKIMORI_VERSION="${PROJECT_VERSION}")
+# What both programs run behind the UI (HTTP API on 127.0.0.1, the embedded page).
+add_library(sekimori_backend STATIC app/backend.cpp ${SEKIMORI_WEB_CPP})
+target_include_directories(sekimori_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
+target_link_libraries(sekimori_backend PUBLIC sekimori_core)
+target_compile_definitions(sekimori_backend PUBLIC SEKIMORI_VERSION="${PROJECT_VERSION}")
+
+# sekimori-cli: run scenarios (CI), serve the UI for UI development.
+add_executable(sekimori-cli app/cli_main.cpp)
+target_link_libraries(sekimori-cli PRIVATE sekimori_backend)
+
+# sekimori: the UI in a WebView2 window. Windows only.
+if(WIN32)
+  add_executable(sekimori WIN32 app/gui_main.cpp)
+  target_link_libraries(sekimori PRIVATE sekimori_backend webview::core shell32 ole32)
+  target_compile_definitions(sekimori PRIVATE UNICODE _UNICODE)
+endif()

@@ -6,7 +6,9 @@ on:
   pull_request:
 
 jobs:
-  linux:
+  # sekimori is a Windows program. This job only runs the core's tests with the
+  # address and undefined-behaviour sanitizers, which MSVC does not have in full.
+  linux-sanitizers:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -30,8 +32,8 @@ jobs:
         run: python3 tools/check_i18n.py
       - name: Run the examples
         run: |
-          for f in examples/modbus-*.yaml; do ./build/src/sekimori run "$f"; done
-          ./build/src/sekimori run --lang ja examples/modbus-tcp-builtin.yaml
+          for f in examples/modbus-*.yaml; do ./build/src/sekimori-cli run "$f"; done
+          ./build/src/sekimori-cli run --lang ja examples/modbus-tcp-builtin.yaml
 
   windows:
     runs-on: windows-latest
@@ -52,10 +54,24 @@ jobs:
         shell: pwsh
         run: |
           foreach ($f in Get-ChildItem examples/modbus-*.yaml) {
-            ./build/src/Release/sekimori.exe run $f.FullName
+            ./build/src/Release/sekimori-cli.exe run $f.FullName
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
+      - name: Open the window (WebView2) and check the page loads
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP smoke.txt
+          $ws = Join-Path $env:RUNNER_TEMP ws
+          $p = Start-Process ./build/src/Release/sekimori.exe -ArgumentList '--smoke-test', $report, '--workspace', $ws -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0) { Write-Error "sekimori.exe exited with $($p.ExitCode)"; exit 1 }
+      - name: Collect the programs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item build/src/Release/sekimori.exe, build/src/Release/sekimori-cli.exe, LICENSE, README.md, README.ja.md dist/
+          Copy-Item -Recurse examples dist/examples
       - uses: actions/upload-artifact@v4
         with:
           name: sekimori-windows
-          path: build/src/Release/sekimori.exe
+          path: dist/
