@@ -209,6 +209,31 @@ std::vector<protocol::AreaInfo> memory_areas() {
           {"input_registers", ValueType::UInt, 65536}};
 }
 
+FaultRequest fault_request(const Bytes& pdu, std::optional<std::uint32_t> unit) {
+  FaultRequest q;
+  q.unit = unit;
+  if (pdu.empty()) return q;
+  q.function = pdu[0];
+  if (pdu.size() < 3) return q;
+  const auto areas = memory_areas();
+  auto with = [&](std::size_t area, std::uint32_t count) {
+    q.area = areas[area].name;
+    q.address = be16(pdu, 1);
+    q.count = count;
+  };
+  std::uint32_t qty = pdu.size() >= 5 ? be16(pdu, 3) : 1;
+  switch (pdu[0]) {
+    case 0x01: case 0x0F: with(area::coils, qty); break;
+    case 0x02: with(area::discrete_inputs, qty); break;
+    case 0x03: case 0x10: with(area::holding_registers, qty); break;
+    case 0x04: with(area::input_registers, qty); break;
+    case 0x05: with(area::coils, 1); break;
+    case 0x06: with(area::holding_registers, 1); break;
+    default: break;
+  }
+  return q;
+}
+
 Bytes process_request(protocol::Memory& store, const Bytes& req) {
   if (req.empty()) return exception_pdu(0, exc_code::illegal_function);
   std::uint8_t f = req[0];

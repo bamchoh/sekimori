@@ -194,3 +194,18 @@ steps: []
   CHECK_THROWS_WITH_AS(server_from_text("target: { type: tcp, port: 502 }\nsteps: []"), doctest::Contains("no server"), ConfigError);
   CHECK(server_from_text("listen: { type: tcp, port: 1502 }").listen.port == 1502);  // a server file as before
 }
+
+TEST_CASE("fault rules with an area and addresses") {
+  auto cfg = parse_server_text("faults: [ { action: no_response, area: coils, address: 5..9 }, { action: delay, address: 3 } ]");
+  REQUIRE(cfg.faults.size() == 2);
+  CHECK(*cfg.faults[0].area == "coils");
+  CHECK(*cfg.faults[0].first == 5u);
+  CHECK(*cfg.faults[0].last == 9u);
+  CHECK(*cfg.faults[1].first == 3u);
+  CHECK_FALSE(cfg.faults[1].last);
+  CHECK_THROWS_WITH_AS(parse_server_text("faults: [ { action: delay, area: registers } ]"), doctest::Contains("unknown area"), ConfigError);
+  CHECK_THROWS_WITH_AS(parse_server_text("faults: [ { action: delay, address: 9..5 } ]"), doctest::Contains("before the first"), ConfigError);
+  CHECK_THROWS_WITH_AS(parse_server_text("faults: [ { action: delay, address: 1..x } ]"), doctest::Contains("first..last"), ConfigError);
+  CHECK_THROWS_WITH_AS(parse_scenario("target: { type: builtin }\nsteps:\n  - faults: [ { action: delay, area: nope } ]\n    wait_ms: 1"),
+                       doctest::Contains("unknown area"), ConfigError);
+}

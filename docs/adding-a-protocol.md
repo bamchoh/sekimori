@@ -55,7 +55,9 @@ other threads.
    request) unless the UI has a form for your protocol.
 4. **Server.** `create_server(io, settings)` returns a `protocol::Server`. `attach(channel, role)`
    is called for every connection, UDP peer or serial port; answer on that channel. For each
-   request, `settings.faults->select(function, unit)` gives the fault rule (or none). Apply your
+   request, `settings.faults->select(FaultRequest{function, unit, area, address, count})` gives
+   the fault rule (or none). Fill in the area (or tag) and the addresses the request reads or
+   writes, so rules with `area:` / `address:` work (Modbus: `modbus::fault_request`). Apply your
    own actions to the response, then call `protocol::send_faulted(io, channel, bytes, rule)`.
    `stop()` closes every attached channel. Handlers run on the io_context's thread.
 5. **Client.** `create_client(io, main_channel, settings)` returns a `protocol::Client`.

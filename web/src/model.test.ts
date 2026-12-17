@@ -58,3 +58,12 @@ describe("simulate", () => {
     expect(fromYaml(text)).toEqual(server);
   });
 });
+
+describe("faults by address", () => {
+  it("keeps an address range as plain YAML", () => {
+    const server = { ...NEW_SERVER, faults: [{ action: "exception", area: "holding_registers", address: "100..109", exception_code: 2 }] };
+    const text = toYaml(server);
+    expect(text).toContain("{ action: exception, area: holding_registers, address: 100..109, exception_code: 2 }");
+    expect(fromYaml(text)).toEqual(server);
+  });
+});

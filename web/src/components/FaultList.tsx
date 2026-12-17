@@ -52,6 +52,24 @@ export function FaultList({
             onChange={(v) => set(i, { ...f, function: v })}
           />
           <NumInput small label={t("fault.unit")} value={f.unit} onChange={(v) => set(i, { ...f, unit: v })} />
+          {protocol.areas.length > 0 ? (
+            <Select
+              label={t("fault.area")}
+              value={f.area}
+              options={protocol.areas.map((a) => ({ value: a.name, label: a.name }))}
+              empty={t("form.any")}
+              onChange={(v) => set(i, { ...f, area: v })}
+            />
+          ) : (
+            <TextInput mono label={t("fault.tag")} value={f.area} placeholder={t("form.any")} onChange={(v) => set(i, { ...f, area: v })} />
+          )}
+          <TextInput
+            mono
+            label={t("fault.address")}
+            value={f.address === undefined ? undefined : String(f.address)}
+            placeholder={t("fault.addressPlaceholder")}
+            onChange={(v) => set(i, { ...f, address: v !== undefined && /^\d+$/.test(v) ? Number(v) : v })}
+          />
           <NumInput small label={t("fault.delay")} value={f.delay_ms} onChange={(v) => set(i, { ...f, delay_ms: v })} />
           <NumInput small label={t("fault.skip")} value={f.skip} onChange={(v) => set(i, { ...f, skip: v })} />
           <NumInput small label={t("fault.count")} value={f.count} onChange={(v) => set(i, { ...f, count: v })} />

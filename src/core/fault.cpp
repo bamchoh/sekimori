@@ -78,11 +78,24 @@ void FaultInjector::seed(std::uint32_t s) {
   rng_.seed(s);
 }
 
-std::optional<FaultRule> FaultInjector::select(std::uint32_t function, std::optional<std::uint32_t> unit) {
+bool fault_matches(const FaultRule& r, const FaultRequest& q) {
+  if (r.function && *r.function != q.function) return false;
+  if (r.unit && *r.unit != q.unit) return false;
+  if (r.area && *r.area != q.area) return false;
+  if (r.first) {
+    if (!q.address) return false;
+    std::uint64_t start = *q.address;
+    std::uint64_t end = start + (q.count == 0 ? 1 : q.count) - 1;
+    std::uint64_t last = r.last ? *r.last : *r.first;
+    if (end < *r.first || start > last) return false;
+  }
+  return true;
+}
+
+std::optional<FaultRule> FaultInjector::select(const FaultRequest& request) {
   std::lock_guard lock(mutex_);
   for (auto& s : rules_) {
-    if (s.rule.function && *s.rule.function != function) continue;
-    if (s.rule.unit && *s.rule.unit != unit) continue;
+    if (!fault_matches(s.rule, request)) continue;
     ++s.matched;
     if (s.matched <= s.rule.skip) continue;
     if (s.rule.count >= 0 && s.applied >= s.rule.count) continue;

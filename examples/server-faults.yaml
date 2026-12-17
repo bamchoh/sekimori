@@ -8,6 +8,10 @@ data:
 faults:
   # every 10th read of holding registers is not answered
   - { action: no_response, function: read_holding_registers, probability: 0.1 }
+  # requests that touch holding registers 100..109 (40101..40110) get exception 2
+  - { action: exception, area: holding_registers, address: 100..109, exception_code: 2 }
+  # a write to coil 0 (00001) is not answered
+  - { action: no_response, area: coils, address: 0, function: write_single_coil }
 simulate:
   # a counter at 40011 (address 10), once a second
   - { action: increment, address: 10, every_ms: 1000 }

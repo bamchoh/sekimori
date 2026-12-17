@@ -98,3 +98,20 @@ TEST_CASE("responses are checked against the request") {
   CHECK(decode_response(w, hex("06 00 01 00 05"), error));
   CHECK_FALSE(decode_response(w, hex("06 00 01 00 06"), error));     // echo differs
 }
+
+TEST_CASE("a request's area and addresses for fault rules") {
+  auto q = fault_request(Bytes{0x03, 0x00, 0x64, 0x00, 0x0A}, 1);
+  CHECK(q.function == 3);
+  CHECK(q.area == "holding_registers");
+  CHECK(q.address == 100u);
+  CHECK(q.count == 10u);
+  q = fault_request(Bytes{0x05, 0x00, 0x02, 0xFF, 0x00}, 1);
+  CHECK(q.area == "coils");
+  CHECK(q.count == 1u);
+  q = fault_request(Bytes{0x02, 0x00, 0x00, 0x00, 0x08}, std::nullopt);
+  CHECK(q.area == "discrete_inputs");
+  q = fault_request(Bytes{0x2B, 0x0E, 0x01, 0x00}, 1);  // no addresses
+  CHECK(q.area.empty());
+  CHECK_FALSE(q.address);
+  CHECK(fault_request(Bytes{0x03}, 1).function == 3);  // too short: function only
+}
