@@ -181,6 +181,8 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
       {"cannot open the window (is the WebView2 Runtime installed?): {0}",
        "ウィンドウを開けません（WebView2 ランタイムが入っていますか？）: {0}"},
       {"this scenario has no server: section to start", "このシナリオには、起動する server: の設定がありません"},
+      {"this is a server file, not a scenario: use \"Start as server\" to start it",
+       "これはサーバーの設定ファイルです（シナリオではありません）。起動するには「サーバーとして起動」を押してください"},
       {"the body must be JSON: {\"area\": ..., \"address\": ..., \"values\": [...]}",
        "本文は JSON にしてください: {\"area\": ..., \"address\": ..., \"values\": [...]}"},
       {"persist must be a file name", "persist にはファイル名を書いてください"},

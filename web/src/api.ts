@@ -94,7 +94,11 @@ export const api = {
   save: (path: string, text: string) => call<{ saved: string }>("PUT", "/api/files/" + encodePath(path), text),
   remove: (path: string) => call<{ deleted: string }>("DELETE", "/api/files/" + encodePath(path)),
   validate: (yaml: string) =>
-    call<{ ok: boolean; error?: string; name?: string; steps?: number }>("POST", "/api/validate", yaml),
+    call<{ ok: boolean; error?: string; kind?: "scenario" | "server"; name?: string; steps?: number; protocol?: string; listen?: string }>(
+      "POST",
+      "/api/validate",
+      yaml,
+    ),
   run: (yaml: string) => call<RunResult>("POST", "/api/run", yaml),
   cancel: () => call<{ running: number }>("POST", "/api/run/cancel"),
   server: () => call<ServerState>("GET", "/api/server"),

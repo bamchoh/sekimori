@@ -66,6 +66,15 @@ Step parse_step(const YAML::Node& n, std::size_t index, const Scenario& sc) {
 
 }  // namespace
 
+bool is_server_text(const std::string& yaml) {
+  try {
+    YAML::Node root = YAML::Load(yaml);
+    return root.IsMap() && !root["steps"] && !root["target"];
+  } catch (const YAML::Exception&) {
+    return false;
+  }
+}
+
 ServerConfig server_from_text(const std::string& yaml) {
   YAML::Node root = load_yaml(yaml);
   if (!root.IsMap() || (!root["steps"] && !root["target"])) return parse_server_text(yaml);

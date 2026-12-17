@@ -211,13 +211,11 @@ export function toYaml(s: Scenario | ServerConfig): string {
   return doc.toString({ lineWidth: 0, flowCollectionPadding: true });
 }
 
+// A plain Modbus TCP server that other machines can reach; values, faults and simulate are
+// added in the form when wanted.
 export const NEW_SERVER: ServerConfig = {
   protocol: "modbus-tcp",
-  listen: { type: "tcp", host: "0.0.0.0", port: 1502 },
-  unit: 1,
-  data: { holding_registers: { "0": [1, 2, 3, 4, 5] } },
-  faults: [{ action: "delay", function: "read_holding_registers", delay_ms: 200, probability: 0.1 }],
-  simulate: [{ action: "increment", area: "holding_registers", address: 10, every_ms: 1000 }],
+  listen: { type: "tcp", host: "0.0.0.0", port: 502 },
 };
 
 // A server file has what the built-in server needs and nothing of a scenario.

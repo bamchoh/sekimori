@@ -156,6 +156,15 @@ export default function App() {
     }
   };
 
+  // A server file is started, not run: 実行 is hidden and "Start as server" is the main button.
+  const serverText = useMemo(() => {
+    try {
+      return isServerFile(fromYaml(text));
+    } catch {
+      return false;
+    }
+  }, [text]);
+
   const confirmDiscard = () => !dirty || window.confirm(t("editor.discard"));
 
   const openFile = async (p: string) => {
@@ -242,7 +251,8 @@ export default function App() {
   const validate = async () => {
     try {
       const r = await api.validate(text);
-      if (r.ok) say(t("msg.valid", r.name ?? "", r.steps ?? 0));
+      if (r.ok && r.kind === "server") say(t("msg.validServer", r.protocol ?? "", r.listen ?? ""));
+      else if (r.ok) say(t("msg.valid", r.name ?? "", r.steps ?? 0));
       else say(r.error ?? "", true);
     } catch (e) {
       say((e as Error).message, true);
@@ -401,11 +411,14 @@ export default function App() {
                 {t("editor.cancel")}
               </button>
             ) : (
-              <button type="button" className="primary" onClick={runScenario}>
-                ▶ {t("editor.run")}
-              </button>
+              !serverText && (
+                <button type="button" className="primary" onClick={runScenario}>
+                  ▶ {t("editor.run")}
+                </button>
+              )
             )}
-            <button type="button" title={t("editor.startServerTitle")} onClick={startServer}>
+            <button type="button" className={serverText ? "primary" : undefined} title={t(serverText ? "editor.startServerFileTitle" : "editor.startServerTitle")} onClick={startServer}>
+              {serverText && "▶ "}
               {t("editor.startServer")}
             </button>
           </div>

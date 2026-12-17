@@ -70,6 +70,9 @@ Scenario parse_scenario(const std::string& yaml);
 // The server to start for "Start as server" / `serve --server`: a server file, or the
 // `server:` section of a scenario. A scenario's server listens where its target points,
 // or on 127.0.0.1:502 when the target is the built-in server (no port).
+// True when the text is a server file (a map with neither steps nor target), not a scenario.
+// Text that is not YAML counts as a scenario, so its error is a scenario's.
+bool is_server_text(const std::string& yaml);
 ServerConfig server_from_text(const std::string& yaml);
 
 struct StepResult {

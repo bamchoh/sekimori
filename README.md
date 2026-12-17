@@ -57,7 +57,9 @@ its own switch too.
   too. `--server` starts the built-in server for a device under test to connect to.
   It takes a server file or a scenario: a scenario's `server:` section listens where its `target`
   points, or on 127.0.0.1:502 when the target is `builtin`. "Start as server" in the window does
-  the same. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  the same. To be a Modbus TCP server for other machines, press "New server" (it listens on
+  0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
+  file is started, not run: "Run" is only for scenarios. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when

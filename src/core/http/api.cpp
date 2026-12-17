@@ -121,8 +121,15 @@ Response Api::route(const Request& req) {
   }
   if (p == "/api/validate" && req.method == "POST") {
     try {
+      if (scenario::is_server_text(req.body)) {
+        auto cfg = scenario::parse_server_text(req.body);
+        return json_response({{"ok", true}, {"kind", "server"}, {"protocol", cfg.protocol->title()},
+                              {"listen", cfg.listen.type == "serial" ? cfg.listen.serial.port
+                                                                       : cfg.listen.type + " " + cfg.listen.host + ":" +
+                                                                             std::to_string(cfg.listen.port)}});
+      }
       auto sc = scenario::parse_scenario(req.body);
-      return json_response({{"ok", true}, {"name", sc.name}, {"steps", sc.steps.size()}});
+      return json_response({{"ok", true}, {"kind", "scenario"}, {"name", sc.name}, {"steps", sc.steps.size()}});
     } catch (const scenario::ConfigError& e) {
       return json_response({{"ok", false}, {"error", e.what()}});
     }
@@ -225,6 +232,9 @@ Response Api::route(const Request& req) {
 }
 
 Response Api::run(const std::string& yaml) {
+  if (scenario::is_server_text(yaml)) {
+    return error(400, tr("this is a server file, not a scenario: use \"Start as server\" to start it"));
+  }
   scenario::Scenario sc;
   try {
     sc = scenario::parse_scenario(yaml);
