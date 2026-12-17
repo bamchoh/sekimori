@@ -1,10 +1,12 @@
 #include "protocol.hpp"
 
+#include <cstdio>
 #include <set>
 
 #include "../i18n.hpp"
 #include "../protocol/request_client.hpp"
 #include "../yaml_util.hpp"
+#include "ascii.hpp"
 #include "slmp.hpp"
 
 namespace sekimori::slmp {
@@ -13,9 +15,10 @@ using namespace yaml_util;
 
 namespace {
 
-// Scenario keys: `frame` (3e / 4e), `network` and `pc` (the request's route).
+// Scenario keys: `frame` (3e / 4e), `code` (binary / ascii), `network` and `pc` (the request's route).
 struct ClientConfig : protocol::Options {
   bool four_e = false;
+  bool ascii = false;
   std::uint8_t network = 0;
   std::uint8_t pc = 0xFF;
 };
@@ -39,7 +42,8 @@ struct StreamFramer {
   void feed(const Bytes& data, bool response, std::vector<Bytes>& frames, std::vector<std::string>& errors) {
     buffer.insert(buffer.end(), data.begin(), data.end());
     for (;;) {
-      long n = frame_length(buffer, response);
+      if (buffer.empty()) return;
+      long n = ascii::starts_frame(buffer) ? ascii::frame_length(buffer, response) : frame_length(buffer, response);
       if (n < 0) {
         errors.push_back(tr("not an SLMP frame; {0} bytes discarded", buffer.size()));
         buffer.clear();
@@ -125,13 +129,23 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
   void on_frame(const std::shared_ptr<Session>& s, const Bytes& bytes) {
     const auto& ch = s->channel;
     std::string error;
-    auto req = parse_frame(bytes, false, error);
+    // Binary or ASCII code, whichever the request is in; the answer is in the same.
+    const bool text = ascii::starts_frame(bytes);
+    auto req = text ? ascii::parse_frame(bytes, false, error) : parse_frame(bytes, false, error);
     if (!req) {
       log(LogKind::Error, ch->peer(), {}, tr("{0}, no response", error));
       return;
     }
+    Bytes text_body;
     Bytes data;
-    std::uint16_t code = process(*s_.memory, req->body, data);
+    std::uint16_t code = 0;
+    if (text) {
+      text_body = req->body;
+      auto bin = ascii::request_from_text(text_body, code);
+      if (bin) req->body = *bin;
+      else req->body.clear();
+    }
+    if (code == 0) code = process(*s_.memory, req->body, data);
     Frame r;
     r.four_e = req->four_e;
     r.serial = req->serial;
@@ -153,6 +167,19 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
         default:
           break;
       }
+    }
+    if (text) {
+      r.body = r.end_code != 0 ? ascii::error_info_text(r.route, text_body) : ascii::response_to_text(req->body, data);
+      Bytes out = ascii::build_response(r);
+      if (rule && rule->action == FaultAction::BadChecksum) {
+        // The length: one too small.
+        std::size_t at = r.four_e ? 22 : 14;
+        char buf[8];
+        std::snprintf(buf, sizeof buf, "%04X", static_cast<unsigned>((r.body.size() + 4 - 1) & 0xFFFF));
+        for (int i = 0; i < 4; ++i) out[at + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(buf[i]);
+      }
+      protocol::send_faulted(io_, ch, std::move(out), rule);
+      return;
     }
     if (r.end_code != 0) {
       // An error answer carries the request's route and command.
@@ -202,6 +229,12 @@ class Client : public protocol::RequestClient {
     f.route.network = cfg_.network;
     f.route.pc = cfg_.pc;
     f.timer = static_cast<std::uint16_t>(std::clamp(timeout_ms_ / 250, 1, 0xFFFF));
+    if (cfg_.ascii) {
+      auto text = ascii::request_to_text(step->body, error);
+      if (!text) return std::nullopt;
+      f.body = *text;
+      return ascii::build_request(f);
+    }
     f.body = step->body;
     return build_request(f);
   }
@@ -236,7 +269,7 @@ class Client : public protocol::RequestClient {
     protocol::Result r;
     r.response = bytes;
     std::string error;
-    auto f = parse_frame(bytes, true, error);
+    auto f = cfg_.ascii ? ascii::parse_frame(bytes, true, error) : parse_frame(bytes, true, error);
     if (!f) {
       r.message = error;
       complete(std::move(r));
@@ -262,6 +295,15 @@ class Client : public protocol::RequestClient {
       r.message = end_code_text(f->end_code);
       complete(std::move(r));
       return;
+    }
+    if (cfg_.ascii) {
+      auto bin = ascii::response_from_text(step.body, f->body, error);
+      if (!bin) {
+        r.message = error;
+        complete(std::move(r));
+        return;
+      }
+      f->body = *bin;
     }
     const Bytes& d = f->body;
     std::size_t need = 0;
@@ -341,7 +383,7 @@ class SlmpProtocol : public protocol::Protocol {
   std::vector<std::string> transports() const override { return {"tcp", "udp"}; }
   protocol::AddressStyle address_style() const override { return protocol::AddressStyle::Registers; }
 
-  std::vector<std::string> client_keys() const override { return {"frame", "network", "pc"}; }
+  std::vector<std::string> client_keys() const override { return {"frame", "code", "network", "pc"}; }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();
@@ -349,6 +391,11 @@ class SlmpProtocol : public protocol::Protocol {
       std::string f = text(root["frame"], "frame");
       if (f != "3e" && f != "4e" && f != "3E" && f != "4E") fail(root["frame"], "frame must be 3e or 4e");
       o->four_e = f == "4e" || f == "4E";
+    }
+    if (root["code"]) {
+      std::string c = text(root["code"], "code");
+      if (c != "binary" && c != "ascii") fail(root["code"], "code must be binary or ascii");
+      o->ascii = c == "ascii";
     }
     if (root["network"]) o->network = static_cast<std::uint8_t>(integer_in(root["network"], "network", 0, 255));
     if (root["pc"]) o->pc = static_cast<std::uint8_t>(integer_in(root["pc"], "pc", 0, 255));
