@@ -152,7 +152,7 @@ class Adapter : public std::enable_shared_from_this<Adapter> {
   void produce(const std::shared_ptr<Producer>& p);
   void schedule(const std::shared_ptr<Producer>& p);
   void arm_watchdog(const std::shared_ptr<Connection>& c, std::chrono::microseconds after);
-  void drop(const std::shared_ptr<Connection>& c, const std::string& why, LogKind kind);
+  void drop(std::shared_ptr<Connection> c, const std::string& why, LogKind kind);
   void drop_producer(const std::shared_ptr<Producer>& p, const std::string& why);
   void log(LogKind kind, const std::string& peer, const std::string& text) const;
   void hold_timer_resolution(bool on);

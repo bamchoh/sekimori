@@ -524,7 +524,8 @@ void Adapter::arm_watchdog(const std::shared_ptr<Connection>& c, std::chrono::mi
   });
 }
 
-void Adapter::drop(const std::shared_ptr<Connection>& c, const std::string& why, LogKind kind) {
+// c by value: it may be the element of connections_ that is erased below.
+void Adapter::drop(std::shared_ptr<Connection> c, const std::string& why, LogKind kind) {
   if (c->closed) return;
   c->closed = true;
   c->watchdog.cancel();
