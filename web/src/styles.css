@@ -94,8 +94,8 @@ button:focus-visible {
 .app {
   display: grid;
   height: 100vh;
-  grid-template-columns: 230px minmax(420px, 1fr) minmax(360px, 34%);
-  grid-template-rows: auto minmax(0, 1fr) 220px;
+  grid-template-columns: var(--files-w, 230px) minmax(0, 1fr) var(--side-w, 480px);
+  grid-template-rows: auto minmax(0, 1fr) var(--bottom-h, 220px);
   grid-template-areas:
     "head head head"
     "files editor side"
@@ -462,7 +462,8 @@ input.num.small {
 }
 .server-panel {
   border-top: 1px solid var(--line);
-  max-height: 45%;
+  flex: 0 0 var(--server-h, 300px);
+  min-height: 0;
   overflow: auto;
 }
 .server-panel .fault-list {
@@ -629,9 +630,103 @@ input.num.small {
   font: inherit;
   text-align: right;
 }
-.server-panel {
-  max-height: 60%;
-}
 .memory {
   overflow-x: auto;
+}
+
+/* Borders that can be dragged */
+.splitter {
+  z-index: 5;
+  background: transparent;
+  touch-action: none;
+}
+.splitter:hover,
+.splitter:focus-visible {
+  background: var(--accent);
+  opacity: 0.5;
+  outline: none;
+}
+.splitter-v {
+  width: 7px;
+  cursor: col-resize;
+}
+.splitter-h {
+  height: 7px;
+  cursor: row-resize;
+}
+.split-files {
+  grid-row: 2 / 4;
+  grid-column: 1;
+  justify-self: end;
+  margin-right: -4px;
+}
+.split-side {
+  grid-row: 2;
+  grid-column: 3;
+  justify-self: start;
+  margin-left: -4px;
+}
+.split-bottom {
+  grid-row: 3;
+  grid-column: 2 / 4;
+  align-self: start;
+  margin-top: -4px;
+}
+.split-server {
+  flex: none;
+  margin: -3px 0 -4px;
+  position: relative;
+}
+body.resizing-v,
+body.resizing-v * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+body.resizing-h,
+body.resizing-h * {
+  cursor: row-resize !important;
+  user-select: none;
+}
+
+/* Folded panes */
+.files.folded {
+  overflow: hidden;
+}
+.files.folded .unfold {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  color: var(--muted);
+}
+.files.folded .unfold:hover {
+  background: #f0f3f6;
+  color: inherit;
+}
+.unfold-label {
+  writing-mode: vertical-rl;
+  font-weight: 600;
+  font-size: 12px;
+}
+.log.folded {
+  height: auto;
+}
+.log .panel-head .fold {
+  margin-right: -4px;
+}
+.result-panel.folded {
+  flex: none;
+  overflow: hidden;
+}
+.result-panel.folded ~ .server-panel {
+  flex: 1 1 auto;
+}
+.result-panel .panel-head .fold {
+  margin-right: -4px;
 }

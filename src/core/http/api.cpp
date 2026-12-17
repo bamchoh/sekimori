@@ -145,12 +145,21 @@ Response Api::route(const Request& req) {
     return json_response({{"running", runs_.load()}});
   }
   if (p == "/api/events" && req.method == "GET") return events_socket();
+  if (p == "/api/server/restart" && req.method == "POST") {
+    if (!server_.running()) return error(409, tr("the server is not running"));
+    // The same settings, with the faults as they are now; the values start again from `data`.
+    scenario::ServerConfig cfg = server_.config();
+    cfg.faults = server_.faults();
+    std::string err = server_.start(cfg);
+    if (!err.empty()) return error(400, err);
+    return server_state();
+  }
   if (p == "/api/server") {
     if (req.method == "GET") return server_state();
     if (req.method == "POST") {
       try {
         auto cfg = scenario::server_from_text(req.body);
-        std::string err = server_.start(cfg, options_.workspace);
+        std::string err = server_.start(cfg);
         if (!err.empty()) return error(400, err);
         return server_state();
       } catch (const scenario::ConfigError& e) {
@@ -355,8 +364,7 @@ Response Api::server_state() {
          {"listen", server_.listen_text()},
          {"faults", faults},
          {"areas", areas},
-         {"simulate", cfg.simulate.size()},
-         {"persist", cfg.persist}};
+         {"simulate", cfg.simulate.size()}};
   return json_response(j);
 }
 

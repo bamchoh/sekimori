@@ -99,37 +99,11 @@ ServerConfig ServerHost::config() const {
   return instance_ ? instance_->config() : ServerConfig{};
 }
 
-std::string ServerHost::start(const ServerConfig& config, const std::filesystem::path& base_dir) {
+std::string ServerHost::start(const ServerConfig& config) {
   std::lock_guard lock(mutex_);
   stop_locked();
   auto memory = std::make_shared<protocol::Memory>(config.areas());
   if (std::string err = apply_data(*memory, config.data); !err.empty()) return err;
-  persist_path_.clear();
-  persist_name_ = config.persist;
-  saved_.clear();
-  std::string restored;
-  if (!config.persist.empty()) {
-    std::filesystem::path p(std::u8string(config.persist.begin(), config.persist.end()));
-    persist_path_ = p.is_absolute() ? p : base_dir / p;
-    std::ifstream in(persist_path_, std::ios::binary);
-    if (in) {
-      std::ostringstream ss;
-      ss << in.rdbuf();
-      try {
-        auto data = parse_data_text(ss.str());
-        // The kept values replace the initial ones entirely (a client may have written zeros).
-        {
-          std::lock_guard l(memory->mutex());
-          memory->clear();
-        }
-        if (std::string err = apply_data(*memory, data); !err.empty()) throw ConfigError(err);
-        saved_ = ss.str();
-        restored = tr("values restored from {0}", config.persist);
-      } catch (const ConfigError& e) {
-        return tr("cannot read the kept values in {0}: {1}", config.persist, e.what());
-      }
-    }
-  }
   io_ = std::make_unique<asio::io_context>();
   instance_ = std::make_unique<ServerInstance>(*io_, config, memory, [this](const LogEntry& e) { log_.add(e); });
   if (std::string error = instance_->listen(); !error.empty()) {
@@ -141,18 +115,10 @@ std::string ServerHost::start(const ServerConfig& config, const std::filesystem:
   e.source = "server";
   e.text = tr("{0} server listening on {1}", config.protocol->title(), instance_->listen_text());
   log_.add(e);
-  if (!restored.empty()) {
-    e.text = restored;
-    log_.add(e);
-  }
   if (!config.simulate.empty()) {
     instance_->start_simulate();
     e.text = tr("{0} simulate rules running", config.simulate.size());
     log_.add(e);
-  }
-  if (!persist_path_.empty()) {
-    save_timer_ = std::make_unique<asio::steady_timer>(*io_);
-    schedule_save();
   }
   thread_ = std::thread([io = io_.get()] {
     auto guard = asio::make_work_guard(*io);
@@ -168,51 +134,12 @@ void ServerHost::stop() {
 
 void ServerHost::stop_locked() {
   if (!thread_.joinable()) return;
-  asio::post(*io_, [this] {
-    if (save_timer_) save_timer_->cancel();
-    instance_->stop();
-  });
+  asio::post(*io_, [this] { instance_->stop(); });
   // Let the closes run, then stop the loop.
   asio::post(*io_, [io = io_.get()] { asio::post(*io, [io] { io->stop(); }); });
   thread_.join();
-  save_values();
-  save_timer_.reset();
   instance_.reset();
   io_.reset();
-}
-
-void ServerHost::schedule_save() {
-  save_timer_->expires_after(std::chrono::seconds(1));
-  save_timer_->async_wait([this](const std::error_code& ec) {
-    if (ec) return;
-    save_values();
-    schedule_save();
-  });
-}
-
-void ServerHost::save_values() {
-  if (persist_path_.empty() || !instance_) return;
-  std::string text = data_to_yaml(instance_->memory());
-  if (text == saved_) return;
-  std::error_code ec;
-  if (persist_path_.has_parent_path()) std::filesystem::create_directories(persist_path_.parent_path(), ec);
-  auto tmp = persist_path_;
-  tmp += ".saving";
-  {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out << text;
-    if (!out.flush()) {
-      LogEntry e;
-      e.source = "server";
-      e.kind = LogKind::Error;
-      e.text = tr("cannot write {0}", persist_name_);
-      log_.add(e);
-      saved_ = text;  // do not repeat the error every second
-      return;
-    }
-  }
-  std::filesystem::rename(tmp, persist_path_, ec);
-  saved_ = text;
 }
 
 std::vector<protocol::AreaInfo> ServerHost::areas() const {

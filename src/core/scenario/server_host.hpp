@@ -70,8 +70,8 @@ class ServerHost {
   ServerHost(const ServerHost&) = delete;
   ServerHost& operator=(const ServerHost&) = delete;
 
-  // Returns an error, or "". A relative `persist` file is found under base_dir.
-  std::string start(const ServerConfig& config, const std::filesystem::path& base_dir = {});
+  // Returns an error, or "". The values start from `data` and last while the server runs.
+  std::string start(const ServerConfig& config);
   void stop();
   bool running() const;
 
@@ -88,17 +88,11 @@ class ServerHost {
 
  private:
   void stop_locked();
-  void save_values();  // writes persist_path_ when the values changed (io thread or stopped)
-  void schedule_save();
 
   mutable std::mutex mutex_;
   LogBuffer& log_;
   std::unique_ptr<asio::io_context> io_;
   std::unique_ptr<ServerInstance> instance_;
-  std::unique_ptr<asio::steady_timer> save_timer_;
-  std::filesystem::path persist_path_;
-  std::string persist_name_;
-  std::string saved_;  // what persist_path_ holds
   std::thread thread_;
 };
 

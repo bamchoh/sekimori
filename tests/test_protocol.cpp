@@ -326,7 +326,7 @@ TEST_CASE("a tag-based protocol's config is checked by the common parts") {
                        doctest::Contains("REAL"), ConfigError);
 }
 
-TEST_CASE("a tag-based server runs as a server: values, simulate, persist") {
+TEST_CASE("a tag-based server runs as a server: values, simulate, extra listener") {
   register_tags();
   LogBuffer log;
   scenario::ServerHost host(log);

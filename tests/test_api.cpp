@@ -109,8 +109,19 @@ steps:
   CHECK(mem["values"] == json::array({7, 65535, 0}));
   get.query["count"] = "0";
   CHECK(api.handle(get).status == 400);
+
+  // Restart: the same settings and the live faults; the values start again.
+  auto restarted = api.handle(req("POST", "/api/server/restart"));
+  REQUIRE(restarted.status == 200);
+  auto rs = json::parse(restarted.body);
+  CHECK(rs["running"] == true);
+  CHECK(rs["faults"].size() == 1);
+  CHECK(rs["faults"][0]["exception_code"] == 6);
+  get.query["count"] = "1";
+  CHECK(json::parse(api.handle(get).body)["values"] == json::array({0}));
   CHECK(json::parse(api.handle(req("DELETE", "/api/server")).body)["running"] == false);
   CHECK(api.handle(req("PUT", "/api/server/faults", "[]")).status == 409);
+  CHECK(api.handle(req("POST", "/api/server/restart")).status == 409);
   CHECK(api.handle(req("GET", "/api/server/memory")).status == 409);
 
   auto entries = json::parse(api.handle(req("GET", "/api/log")).body)["entries"];

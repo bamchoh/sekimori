@@ -3,7 +3,7 @@
 A protocol is one class that implements `sekimori::protocol::Protocol`
 (`src/core/protocol/protocol.hpp`), plus one line in the registry (`src/core/protocol/protocol.cpp`).
 Everything else works for it without changes: scenarios and their verdicts, the built-in server
-(listeners, `data:`, `simulate:`, `persist:`, faults), the HTTP API and the UI.
+(listeners, `data:`, `simulate:`, faults), the HTTP API and the UI.
 
 `tests/test_protocol.cpp` is a complete small example: a tag-based text protocol ("test-tags")
 written only against the public interface, with its own keys, an extra UDP channel and its own

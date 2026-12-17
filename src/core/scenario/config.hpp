@@ -39,8 +39,6 @@ struct ServerConfig {
   std::vector<InitialData> data;
   std::vector<FaultRule> faults;
   std::vector<SimRule> simulate;
-  // Where the values are kept between runs ("" = not kept). Relative to the workspace.
-  std::string persist;
 
   // The areas the server holds (from the protocol and its options).
   std::vector<protocol::AreaInfo> areas() const;
@@ -59,10 +57,6 @@ std::vector<SimRule> parse_simulate(const YAML::Node& node);
 
 // Puts `data` into memory. Returns an error ("" when all fit).
 std::string apply_data(protocol::Memory& memory, const std::vector<InitialData>& data);
-
-// The values of a memory as the YAML of `data:` (non-zero runs only), and back.
-std::string data_to_yaml(const protocol::Memory& memory);
-std::vector<InitialData> parse_data_text(const std::string& yaml);
 
 // A whole server file (for "Start as server").
 ServerConfig parse_server_text(const std::string& yaml);
