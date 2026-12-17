@@ -2,7 +2,7 @@
 import { fromList, toList, type Area, type Scalar, type ServerConfig } from "../model";
 import { useT } from "../i18n";
 import type { ProtocolInfo } from "../protocols";
-import { Field, IconButton, NumInput, Select, TextInput } from "./Fields";
+import { Field, IconButton, TrashIcon, NumInput, Select, TextInput } from "./Fields";
 
 // An area: a choice of the protocol's fixed areas, or a name typed in (tags the server declares).
 export function AreaInput(props: { protocol: ProtocolInfo; value: string | undefined; fallback?: string; onChange: (v: string | undefined) => void }) {
@@ -68,7 +68,7 @@ export function DataEditor({ data, protocol, onChange }: { data: Data; protocol:
             />
           </Field>
           <IconButton title={t("form.remove")} onClick={() => onChange(fromRows(rows.filter((_, k) => k !== i)))}>
-            ✕
+            <TrashIcon />
           </IconButton>
         </div>
       ))}

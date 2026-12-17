@@ -3,7 +3,7 @@ import { SIM_ACTIONS, type SimRule } from "../model";
 import { useT, type Key } from "../i18n";
 import { isBitType, type ProtocolInfo } from "../protocols";
 import { AreaInput } from "./DataEditor";
-import { IconButton, ListInput, NumInput, Select } from "./Fields";
+import { CardHead, ListInput, NumInput, RemoveButton, Select } from "./Fields";
 
 export function SimulateList({
   rules,
@@ -28,6 +28,9 @@ export function SimulateList({
         const counting = r.action === "increment" || r.action === "decrement";
         return (
           <div className="fault sim" key={i}>
+            <CardHead title={t("sim.card", String(i + 1))}>
+              <RemoveButton label={t("form.remove")} title={t("sim.remove", String(i + 1))} onClick={() => remove(i)} />
+            </CardHead>
             <Select
               label={t("sim.action")}
               value={r.action}
@@ -52,9 +55,6 @@ export function SimulateList({
               </label>
             )}
             {r.action === "sequence" && <ListInput label={t("sim.values")} value={r.values} onChange={(v) => set(i, { ...r, values: v })} />}
-            <IconButton title={t("form.remove")} onClick={() => remove(i)}>
-              ✕
-            </IconButton>
           </div>
         );
       })}

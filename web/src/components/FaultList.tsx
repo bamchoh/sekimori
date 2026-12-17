@@ -2,7 +2,7 @@
 import { FAULT_PARAMS, type Fault } from "../model";
 import { hasKey, useT, type Key } from "../i18n";
 import type { ProtocolInfo } from "../protocols";
-import { IconButton, NumInput, Select, TextInput } from "./Fields";
+import { CardHead, NumInput, RemoveButton, Select, TextInput } from "./Fields";
 
 const PARAM_LABEL: Partial<Record<keyof Fault, Key>> = {
   exception_code: "fault.exceptionCode",
@@ -35,6 +35,9 @@ export function FaultList({
     <div className="fault-list">
       {list.map((f, i) => (
         <div className="fault" key={i}>
+          <CardHead title={t("fault.card", String(i + 1))}>
+            <RemoveButton label={t("form.remove")} title={t("fault.remove", String(i + 1))} onClick={() => remove(i)} />
+          </CardHead>
           <Select
             label={t("fault.action")}
             value={f.action}
@@ -87,9 +90,6 @@ export function FaultList({
               />
             ),
           )}
-          <IconButton title={t("form.remove")} onClick={() => remove(i)}>
-            ✕
-          </IconButton>
         </div>
       ))}
       <button type="button" className="add" onClick={() => onChange([...list, { action: "no_response" }])}>
