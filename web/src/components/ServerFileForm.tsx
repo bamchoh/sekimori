@@ -8,6 +8,7 @@ import { FaultList } from "./FaultList";
 import { Select } from "./Fields";
 import { NumberKeys, isNumberKey } from "./ProtocolKeys";
 import { SimulateList } from "./SimulateList";
+import { TagsEditor } from "./TagsEditor";
 import { findProtocol, useProtocols } from "../protocols";
 import { fitEndpoint } from "../endpoint";
 
@@ -36,6 +37,12 @@ export function ServerFileForm(props: { value: ServerConfig; onChange: (s: Serve
         {ownKeys.length > 0 && <p className="note">{t("form.protocolKeys", ownKeys.join(", "))}</p>}
         <EndpointEditor allowBuiltin={false} transports={protocol.transports} value={s.listen} onChange={(e) => set({ listen: e })} />
       </section>
+      {protocol.server_keys.includes("tags") && (
+        <section className="card">
+          <h3>{t("form.tags")}</h3>
+          <TagsEditor tags={s.tags} onChange={(tags) => set({ tags })} />
+        </section>
+      )}
       <section className="card">
         <h3>{t("form.data")}</h3>
         <DataEditor data={s.data} protocol={protocol} onChange={(d) => set({ data: d })} />

@@ -93,15 +93,17 @@ the server listens on besides the main endpoint (same host), each with a `role`.
 `attach` gets that role. A client opens them with `settings.open_channel(spec, callback)`: to the
 target's host, or to the built-in server when the target is `builtin`.
 
-## How EtherNet/IP would fit
+## How EtherNet/IP fits
+
+`src/core/enip` is the tag protocol example (`tests/test_enip.cpp`, `examples/enip-builtin.yaml`).
 
 | EtherNet/IP | sekimori |
 |---|---|
 | explicit messaging, TCP 44818 | the main channel; `default_port()` 44818 |
-| RegisterSession, Forward Open | done by the client and server classes on the main channel |
-| implicit I/O, UDP 2222 | `extra_listeners()` → `{ role: "io", type: "udp", port: 2222 }` |
+| RegisterSession, Forward Open | the client's handshake (`protocol::RequestClient`); the server answers them on the main channel |
+| implicit I/O, UDP 2222 | not done; it would be `extra_listeners()` → `{ role: "io", type: "udp", port: 2222 }` |
 | tags (`Speed`, `Counts[3]`) and their CIP types | `address_style()` Tags; `areas()` from `tags:` |
 | `request: { read: Speed, count: 1 }` / `{ write: Speed, value: 1.5 }` | `parse_request` |
 | CIP general status | `exc_code`, so `expect: { exception: 5 }` works |
-| CIP services (0x4C Read Tag, 0x4D Write Tag) | `parse_function` (`read_tag`, `write_tag`) |
-| a wrong session handle, a bad CPF item | own fault actions via `supports()` |
+| CIP services (0x4C Read Tag, 0x4D Write Tag, ...) | `parse_function` (`read_tag`, `write_tag`, ...) |
+| a wrong session handle, sender context, reply service | the common fault actions (`wrong_unit`, `wrong_transaction_id`, `wrong_function`) |

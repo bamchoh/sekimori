@@ -11,13 +11,14 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 ## Status
 
-Milestone 5: the core, Modbus TCP / RTU, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), fault injection, scenarios with verdicts, a command line
+Milestone 5: the core, Modbus TCP / RTU, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
+(explicit messages, Logix tags), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
 values last while it runs. Messages and the UI are in Japanese or English. Protocols plug into a common interface, for
 register protocols like Modbus and tag protocols like EtherNet/IP alike
-([docs/adding-a-protocol.md](docs/adding-a-protocol.md)); EtherNet/IP comes next.
+([docs/adding-a-protocol.md](docs/adding-a-protocol.md)).
 
 sekimori runs on Windows only. The window is drawn by WebView2 (the Microsoft Edge WebView2
 Runtime, part of Windows 10 / 11 as installed by Windows Update; otherwise install it from
@@ -61,7 +62,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU: serial, or TCP/UDP for RTU over TCP; FINS: UDP or TCP; SLMP: TCP or UDP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU: serial, or TCP/UDP for RTU over TCP; FINS: UDP or TCP; SLMP: TCP or UDP; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -224,6 +225,38 @@ TCP (the usual one) or UDP, port 5007. The server answers both frames; the clien
   `wrong_transaction_id` changes the 4E serial number (3E has none), `wrong_unit` the PC number,
   `bad_checksum` makes the length one byte short. `wrong_function` does not apply (a normal
   response has no command). A fault rule's `unit` is the request's PC number; `area` is the device.
+
+### EtherNet/IP
+
+`protocol: enip` is EtherNet/IP explicit messaging with the Logix tag services (as a
+ControlLogix / CompactLogix answers them) over TCP, port 44818. Implicit I/O (UDP 2222) is not done.
+
+- Tags are declared in the server file, one area each: `tags: { Speed: REAL, Counts: "DINT[10]",
+  Running: BOOL, Program:Main.Step: INT }` (BOOL, SINT, INT, DINT, LINT, USINT, UINT, UDINT, ULINT,
+  REAL, LREAL; `"TYPE[n]"` is an array of n). A fault rule's `area` is the tag and `address` the
+  element. Structures and strings are not done.
+- Requests: `{ read: Speed }`, `{ read: "Counts[3]", count: 2 }`, `{ write: Speed, value: 1.5 }`,
+  `{ write: "Counts[0]", type: DINT, values: [1, 2] }` (`type` defaults to DINT for whole numbers,
+  REAL otherwise), `{ identity: true }` (Identity object), `{ list_identity: true }`, or
+  `{ raw: "4C 03 91 03 41 42 43 00 01 00" }` (a CIP request: service, path size, path, data).
+  The client registers a session first. `slot: 0` sends through the backplane to that slot
+  (Unconnected Send); `connected: true` opens a connection (Forward Open) and sends in it.
+- The server answers ListIdentity, ListServices, ListInterfaces, RegisterSession / UnRegisterSession,
+  SendRRData and SendUnitData; Read Tag (0x4C), Write Tag (0x4D), their fragmented forms (0x52,
+  0x53), Multiple Service Packet (0x0A), Unconnected Send, Forward Open / Large Forward Open /
+  Forward Close, the Identity object, and the symbol list (class 0x6B, Get Instance Attribute List;
+  program tags under `Program:Name`), so tools like pycomm3 can open it and list its tags.
+  An unknown tag is general status 0x05; past the end 0xFF with extended status 0x2105; a write of
+  the wrong type 0xFF / 0x2107. The service names (`read_tag`, `write_tag`, ...) are the fault
+  rules' `function:` names.
+- The client ends a request as `exception` when the general status is not 0 (`expect: { exception: 5 }`).
+  A reply with another sender context (or, connected, sequence count) is discarded while waiting;
+  another session handle, encapsulation status or reply service is an `error`.
+- Faults: `exception` sends `exception_code` as the general status, `wrong_transaction_id` changes
+  the sender context (connected: the sequence count), `wrong_unit` the session handle,
+  `wrong_function` the reply service, `bad_checksum` makes the encapsulation length one byte short.
+- `tools/interop_pycomm3.py` checks the server with pycomm3 (`pip install pycomm3`, then run it
+  while `sekimori-cli serve --server examples/server-enip.yaml` is running).
 
 ### Values that change by themselves
 

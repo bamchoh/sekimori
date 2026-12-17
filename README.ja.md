@@ -6,7 +6,7 @@ FA 向けの通信プロトコルのテストツールです。機器にクラ�
 
 ## いまの状態
 
-M5 です。中核、Modbus TCP / RTU、FINS（UDP / TCP）、SLMP（3E / 4E、TCP / UDP）、故障注入、合否を出すシナリオ、コマンドライン、画面のウィンドウがあります。画面では、シナリオとサーバーの設定ファイルをフォーム（または YAML）で編集し、実行して結果をその場で見られます。内蔵サーバーの値と故障の設定は、動かしたまま画面で見て変えられます。内蔵サーバーは、値を自分で動かせます（数え上げるカウンター、点滅するビット、ゆらぐ読み取り値など。設定は `simulate:`）。値は、サーバーが動いている間だけ保たれます。メッセージと画面は日本語と英語を切り替えられます。プロトコルは共通のインターフェースに沿って足せます。Modbus のようなレジスタ型も、EtherNet/IP のようなタグ型も同じ形で扱います（手順は [docs/adding-a-protocol.md](docs/adding-a-protocol.md)、英語）。次は EtherNet/IP を足します。
+M5 です。中核、Modbus TCP / RTU、FINS（UDP / TCP）、SLMP（3E / 4E、TCP / UDP）、EtherNet/IP（エクスプリシットメッセージ、Logix のタグ）、故障注入、合否を出すシナリオ、コマンドライン、画面のウィンドウがあります。画面では、シナリオとサーバーの設定ファイルをフォーム（または YAML）で編集し、実行して結果をその場で見られます。内蔵サーバーの値と故障の設定は、動かしたまま画面で見て変えられます。内蔵サーバーは、値を自分で動かせます（数え上げるカウンター、点滅するビット、ゆらぐ読み取り値など。設定は `simulate:`）。値は、サーバーが動いている間だけ保たれます。メッセージと画面は日本語と英語を切り替えられます。プロトコルは共通のインターフェースに沿って足せます。Modbus のようなレジスタ型も、EtherNet/IP のようなタグ型も同じ形で扱います（手順は [docs/adding-a-protocol.md](docs/adding-a-protocol.md)、英語）。
 
 動くのは Windows だけです。ウィンドウの中は WebView2（Microsoft Edge WebView2 ランタイム）で描きます。Windows 10 / 11 は Windows Update で入っています。入っていなければ、Microsoft のページから入れてください。
 
@@ -34,7 +34,7 @@ sekimori-cli.exe run <シナリオ.yaml> [--json] [--verbose]
 言語の既定は環境変数 `SEKIMORI_LANG`、なければ OS の言語です。ウィンドウにも切り替えのボタンがあります。
 
 - `sekimori.exe` はウィンドウを開きます。ファイルはワークスペースのフォルダ（既定は `ドキュメント\sekimori`。なければ作ります）から読み、そこに保存します。PC のほかの場所のファイルを開くことと、保存することもできます。
-  - `--server` を付けると、テストする機器（クライアント）がつなぎに来る内蔵のサーバーを起動します。サーバーの設定ファイルのほか、シナリオも渡せます（シナリオの `server:` を、`target` の先で待ち受けます。`target` が `builtin` なら 127.0.0.1:502）。画面の「サーバーとして起動」も同じです。ほかの PC から Modbus TCP のサーバーとしてつなぎたいときは、「新規サーバー」（0.0.0.0:502 で待ち受けます）を押して「サーバーとして起動」を押し、Windows ファイアウォールの確認で許可してください。サーバーの設定ファイルは「実行」ではなく「サーバーとして起動」で動かします（「実行」はシナリオ用です）。画面は、新しいサーバーの設定を開いた状態で始まります。待ち受け・接続先の「種類」は、そのプロトコルで使えるものだけが出ます（Modbus TCP は TCP・UDP、Modbus RTU はシリアルと、RTU over TCP 用の TCP・UDP、FINS は UDP・TCP、SLMP は TCP・UDP）。入力欄も種類に合わせて変わります。
+  - `--server` を付けると、テストする機器（クライアント）がつなぎに来る内蔵のサーバーを起動します。サーバーの設定ファイルのほか、シナリオも渡せます（シナリオの `server:` を、`target` の先で待ち受けます。`target` が `builtin` なら 127.0.0.1:502）。画面の「サーバーとして起動」も同じです。ほかの PC から Modbus TCP のサーバーとしてつなぎたいときは、「新規サーバー」（0.0.0.0:502 で待ち受けます）を押して「サーバーとして起動」を押し、Windows ファイアウォールの確認で許可してください。サーバーの設定ファイルは「実行」ではなく「サーバーとして起動」で動かします（「実行」はシナリオ用です）。画面は、新しいサーバーの設定を開いた状態で始まります。待ち受け・接続先の「種類」は、そのプロトコルで使えるものだけが出ます（Modbus TCP は TCP・UDP、Modbus RTU はシリアルと、RTU over TCP 用の TCP・UDP、FINS は UDP・TCP、SLMP は TCP・UDP、EtherNet/IP は TCP）。入力欄も種類に合わせて変わります。
   - ウィンドウの裏で、HTTP API を 127.0.0.1 の空いているポートで受けます。ウィンドウだけが使います。ほかのアドレスでは待ち受けません。
   - `SEKIMORI_DEVTOOLS=1` で開発者ツールを開けます。
 - `sekimori-cli.exe run` はシナリオを実行して合否を出します。すべてのステップが合格したときだけ終了コードが 0 なので、CI でも使えます。`--json` を付けると、送受信のバイト列を含む結果を JSON で出します。
@@ -44,3 +44,5 @@ sekimori-cli.exe run <シナリオ.yaml> [--json] [--verbose]
 FINS（`protocol: fins`）は、オムロンの FINS を UDP（FINS/UDP）か TCP（FINS/TCP）で話します。既定のポートは 9600 です。エリアは `CIO`・`WR`・`HR`・`AR`・`DM`・`E0`（各 65536 ワード）と、タイマ・カウンタの現在値 `TIM`・`CNT` です。要求は `{ read: DM100, count: 3 }`、`{ write: CIO0.01, value: 1 }`、`{ read_multiple: [DM100, CIO0.02] }` のように書きます。終了コードが 0 でない応答は `exception` になり、`expect: { exception: 0x1104 }` で確かめられます。故障の `exception_code` は終了コードとして返します。詳しくは [README.md](README.md) の「FINS」にあります。例は `examples/fins-builtin.yaml` です。
 
 SLMP（`protocol: slmp`）は、三菱電機の SLMP（MC プロトコルの 3E・4E フレーム、バイナリコード）を TCP か UDP で話します。既定のポートは 5007 です。サーバーはどちらのフレームにも応答し、クライアントは `frame: 3e`（既定）か `4e` で送ります。デバイス（D・W・R・ZR・M・X・Y・B など）が、それぞれ 1 つのエリアです。要求は `{ read: D100, count: 3 }`、`{ write: X1E, values: [1, 1] }`、`{ read_random: [D0, M16], dwords: [D10] }` のように書きます。終了コードが 0 でない応答は `exception` になります（`expect: { exception: 0xC056 }`）。詳しくは [README.md](README.md) の「SLMP」にあります。例は `examples/slmp-builtin.yaml` です。
+
+EtherNet/IP（`protocol: enip`）は、EtherNet/IP のエクスプリシットメッセージで、Logix（ControlLogix / CompactLogix）のタグのサービスを TCP で話します。既定のポートは 44818 です。I/O 通信（UDP 2222）はありません。タグはサーバーの設定ファイルで `tags: { Speed: REAL, Counts: "DINT[10]", Program:Main.Step: INT }` のように宣言し、1 つのタグが 1 つのエリアです。要求は `{ read: "Counts[3]", count: 2 }`、`{ write: Speed, value: 1.5 }`、`{ identity: true }` のように書きます。一般ステータスが 0 でない応答は `exception` になります（`expect: { exception: 5 }`）。タグの一覧（シンボルの一覧）にも応答するので、pycomm3 などからつないでタグを読み書きできます（`tools/interop_pycomm3.py` で確かめます）。詳しくは [README.md](README.md) の「EtherNet/IP」にあります。例は `examples/enip-builtin.yaml` と `examples/server-enip.yaml` です。
