@@ -1,10 +1,13 @@
 #include "protocol.hpp"
 
-#include "../i18n.hpp"
+#include <cstdio>
+
 #include "../byte_order.hpp"
+#include "../i18n.hpp"
 #include "../protocol/request_client.hpp"
 #include "../protocol/server_base.hpp"
 #include "../yaml_util.hpp"
+#include "ascii.hpp"
 #include "slmp.hpp"
 
 namespace sekimori::slmp {
@@ -13,9 +16,10 @@ using namespace yaml_util;
 
 namespace {
 
-// Scenario keys: `frame` (3e / 4e), `network` and `pc` (the request's route).
+// Scenario keys: `frame` (3e / 4e), `code` (binary / ascii), `network` and `pc` (the request's route).
 struct ClientConfig : protocol::Options {
   bool four_e = false;
+  bool ascii = false;
   std::uint8_t network = 0;
   std::uint8_t pc = 0xFF;
 };
@@ -28,10 +32,11 @@ struct Step : protocol::Request {
   std::uint32_t dwords = 0;  // random
 };
 
-// SLMP frames say their length; a byte that cannot start one drops the buffer.
+// SLMP frames say their length, in binary or ASCII code; a byte that cannot start one drops the
+// buffer.
 protocol::FrameCutter make_cutter(bool response) {
   return protocol::FrameCutter([response](const Bytes& b) {
-    long n = frame_length(b, response);
+    long n = ascii::starts_frame(b) ? ascii::frame_length(b, response) : frame_length(b, response);
     if (n < 0) return protocol::Measured::bad(tr("not an SLMP frame; {0} bytes discarded", b.size()));
     return protocol::Measured::frame(static_cast<std::size_t>(n));
   });
@@ -56,13 +61,23 @@ class Server : public protocol::ServerBase<SessionState> {
  private:
   void on_frame(const SessionPtr& s, const Bytes& bytes) {
     std::string error;
-    auto req = parse_frame(bytes, false, error);
+    // Binary or ASCII code, whichever the request is in; the answer is in the same.
+    const bool text = ascii::starts_frame(bytes);
+    auto req = text ? ascii::parse_frame(bytes, false, error) : parse_frame(bytes, false, error);
     if (!req) {
       this->error(s, tr("{0}, no response", error));
       return;
     }
+    Bytes text_body;
     Bytes data;
-    std::uint16_t code = process(memory(), req->body, data);
+    std::uint16_t code = 0;
+    if (text) {
+      text_body = req->body;
+      auto bin = ascii::request_from_text(text_body, code);
+      if (bin) req->body = *bin;
+      else req->body.clear();
+    }
+    if (code == 0) code = process(memory(), req->body, data);
     Frame r;
     r.four_e = req->four_e;
     r.serial = req->serial;
@@ -74,12 +89,27 @@ class Server : public protocol::ServerBase<SessionState> {
     faults.wrong_transaction_id = [&] { r.serial = static_cast<std::uint16_t>(r.serial + 1); };
     faults.wrong_unit = [&] { r.route.pc = static_cast<std::uint8_t>(r.route.pc + 1); };
     faults.bad_checksum = [&](Bytes& out) {
-      std::size_t at = r.four_e ? 11 : 7;  // the length: one too small
+      // The length: one too small.
+      if (text) {
+        std::size_t at = r.four_e ? 22 : 14;
+        char buf[8];
+        std::snprintf(buf, sizeof buf, "%04X", static_cast<unsigned>((r.body.size() + 4 - 1) & 0xFFFF));
+        for (int i = 0; i < 4; ++i) out[at + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(buf[i]);
+        return;
+      }
+      std::size_t at = r.four_e ? 11 : 7;
       std::uint16_t len = static_cast<std::uint16_t>(get_le16(out, at) - 1);
       out[at] = static_cast<std::uint8_t>(len);
       out[at + 1] = static_cast<std::uint8_t>(len >> 8);
     };
     faults.edit(rule);
+    if (text) {
+      r.body = r.end_code != 0 ? ascii::error_info_text(r.route, text_body) : ascii::response_to_text(req->body, data);
+      Bytes out = ascii::build_response(r);
+      faults.finish(rule, out);
+      reply(s, std::move(out), rule);
+      return;
+    }
     if (r.end_code != 0) {
       // An error answer carries the request's route and command.
       Bytes info{r.route.network, r.route.pc};
@@ -119,6 +149,12 @@ class Client : public protocol::RequestClient {
     f.route.network = cfg_.network;
     f.route.pc = cfg_.pc;
     f.timer = static_cast<std::uint16_t>(std::clamp(timeout_ms_ / 250, 1, 0xFFFF));
+    if (cfg_.ascii) {
+      auto text = ascii::request_to_text(step->body, error);
+      if (!text) return std::nullopt;
+      f.body = *text;
+      return ascii::build_request(f);
+    }
     f.body = step->body;
     return build_request(f);
   }
@@ -152,7 +188,7 @@ class Client : public protocol::RequestClient {
     protocol::Result r;
     r.response = bytes;
     std::string error;
-    auto f = parse_frame(bytes, true, error);
+    auto f = cfg_.ascii ? ascii::parse_frame(bytes, true, error) : parse_frame(bytes, true, error);
     if (!f) {
       r.message = error;
       complete(std::move(r));
@@ -178,6 +214,15 @@ class Client : public protocol::RequestClient {
       r.message = end_code_text(f->end_code);
       complete(std::move(r));
       return;
+    }
+    if (cfg_.ascii) {
+      auto bin = ascii::response_from_text(step.body, f->body, error);
+      if (!bin) {
+        r.message = error;
+        complete(std::move(r));
+        return;
+      }
+      f->body = *bin;
     }
     const Bytes& d = f->body;
     std::size_t need = 0;
@@ -257,7 +302,7 @@ class SlmpProtocol : public protocol::Protocol {
   std::vector<std::string> transports() const override { return {"tcp", "udp"}; }
   protocol::AddressStyle address_style() const override { return protocol::AddressStyle::Registers; }
 
-  std::vector<std::string> client_keys() const override { return {"frame", "network", "pc"}; }
+  std::vector<std::string> client_keys() const override { return {"frame", "code", "network", "pc"}; }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();
@@ -265,6 +310,11 @@ class SlmpProtocol : public protocol::Protocol {
       std::string f = text(root["frame"], "frame");
       if (f != "3e" && f != "4e" && f != "3E" && f != "4E") fail(root["frame"], "frame must be 3e or 4e");
       o->four_e = f == "4e" || f == "4E";
+    }
+    if (root["code"]) {
+      std::string c = text(root["code"], "code");
+      if (c != "binary" && c != "ascii") fail(root["code"], "code must be binary or ascii");
+      o->ascii = c == "ascii";
     }
     if (root["network"]) o->network = static_cast<std::uint8_t>(integer_in(root["network"], "network", 0, 255));
     if (root["pc"]) o->pc = static_cast<std::uint8_t>(integer_in(root["pc"], "pc", 0, 255));

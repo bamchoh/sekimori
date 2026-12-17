@@ -20,6 +20,7 @@ add_library(sekimori_core STATIC
   core/fins/fins.cpp
   core/fins/protocol.cpp
   core/slmp/slmp.cpp
+  core/slmp/ascii.cpp
   core/slmp/protocol.cpp
   core/enip/cip.cpp
   core/enip/logix.cpp

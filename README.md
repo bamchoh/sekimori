@@ -204,9 +204,16 @@ The built-in target uses FINS/TCP framing in memory.
 
 ### SLMP
 
-`protocol: slmp` is Mitsubishi Electric SLMP (the MC protocol's 3E and 4E frames, binary code) over
-TCP (the usual one) or UDP, port 5007. The server answers both frames; the client sends
-`frame: 3e` (default) or `4e`, to `network` (default 0) and `pc` (default 255).
+`protocol: slmp` is Mitsubishi Electric SLMP (the MC protocol's 3E and 4E frames, binary or ASCII
+code) over TCP (the usual one) or UDP, port 5007. The server answers both frames in both codes
+(each request in its own); the client sends `frame: 3e` (default) or `4e`, `code: binary`
+(default) or `ascii`, to `network` (default 0) and `pc` (default 255).
+
+- ASCII code writes the same frame as hex text (`500000FF03FF000018000A04010001M*0001000008`):
+  device codes of 2 characters (`D*`, `ZR`), numbers of 6 digits (hex for X, Y, B, W, ...), bits
+  as one character each. It has only the MELSEC-Q / L device forms (subcommands 0000 / 0001), so
+  a decimal device number above 999999 cannot be sent; a long-form request gets C059. An error
+  answer carries the route, command and subcommand as text.
 
 - Devices (MELSEC-Q / L codes), one area each: bit devices `X`, `Y`, `B`, `SB`, `DX`, `DY` (numbers
   in hex), `M`, `L`, `F`, `V`, `SM`, `TS`, `TC`, `SS`, `SC`, `CS`, `CC` (BOOL), and word devices `D`,
@@ -228,7 +235,7 @@ TCP (the usual one) or UDP, port 5007. The server answers both frames; the clien
   network or PC, of the other frame type, or with the wrong data length is an `error`.
 - Faults: `exception` sends `exception_code` as the end code (with the error information),
   `wrong_transaction_id` changes the 4E serial number (3E has none), `wrong_unit` the PC number,
-  `bad_checksum` makes the length one byte short. `wrong_function` does not apply (a normal
+  `bad_checksum` makes the length one byte (ASCII: one character) short. `wrong_function` does not apply (a normal
   response has no command). A fault rule's `unit` is the request's PC number; `area` is the device.
 
 ### EtherNet/IP
