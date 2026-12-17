@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), KOYO DirectNET (serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet and FATEK: serial, or TCP/UDP through a serial gateway; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet, FATEK and DirectNET: serial, or TCP/UDP through a serial gateway; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -700,6 +700,39 @@ the detailed status are assumptions, not checked with a real PLC.
 ```yaml
 protocol: fatek
 station: 1
+```
+
+### KOYO DirectNET
+
+`protocol: koyo-directnet` is DirectNET, the serial protocol of KOYO / AutomationDirect
+DirectLOGIC PLCs (DL205, DL405, DL06), on a serial port or TCP / UDP through a serial gateway
+(port 10001). The server is a DirectNET slave. A transfer is a dialogue: the master's enquiry
+(`N`, slave + 20h, ENQ) is answered `N`, slave + 20h, ACK; the master's header (`SOH slave R/W
+type address blocks partial master ETB LRC`, 17 bytes; 18 in ASCII mode) is answered ACK; then
+the data blocks (`STX data ETB|ETX LRC`, 256 bytes each) go one way and are answered ACK, and EOT
+ends it (after a read the slave sends EOT, then the master). The LRC is an XOR: of the header's
+14 characters, of a block's data. `mode: hex` (default) sends the data as bytes, `mode: ascii` as
+hex characters (the LRC too). Words go low byte first. Data types: 31h V-memory (the address is
+the octal V address + 1: V2000 is 0401h), 32h inputs by bytes (0101h X0, 0181h SP0), 33h outputs
+and bits by bytes (0101h Y0, 0181h C0, 0281h S0, 0301h T0, 0321h CT0), 39h diagnostic status (read
+as zeros). The server keeps one area, `V` (65535 words, keyed by the word in decimal: V2000 is
+1024); X, Y, C, S, T, CT and SP are views of their V-memory words (X0..X17 in V40400), as in the
+PLC. A header that does not check, is for another slave or names bytes outside the map gets NAK;
+an enquiry for another `station:` (server, 1..90; unset: any) gets no answer. Requests take
+DirectLOGIC addresses in octal: `{ read: V2000, count: 3 }` (words), `{ write: V2100, values:
+[100, -1] }`, `{ read: X0, count: 16 }` (points), `{ write: Y10, values: [1, 0, 0, 0, 0, 0, 0, 1] }`
+(points in whole bytes), `{ read_raw: { type: 0x33, address: 0x0181 }, bytes: 2 }` and
+`{ write_raw: { type: 0x33, address: 0x0181 }, values: [0x0F] }`. A NAK or an EOT from the PLC is
+`exception` for the client. Fault rules' `function:` is `read` or `write`, `area: V` and
+`address:` the V word; `exception` answers the header NAK, `bad_checksum` spoils a read's LRC.
+The frames follow AutomationDirect's DirectNET manual (its LRC examples are in the tests) and the
+directNetAsyn driver; ASCII mode's block size (256 data bytes, like HEX mode) is an assumption,
+and nothing is checked with a real PLC.
+
+```yaml
+protocol: koyo-directnet
+station: 1
+mode: hex      # or ascii
 ```
 
 ### Values that change by themselves

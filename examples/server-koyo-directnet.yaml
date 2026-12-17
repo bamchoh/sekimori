@@ -1,0 +1,17 @@
+# A DirectLOGIC PLC (DL205 / DL405 / DL06) for a device under test (e.g. an HMI), on KOYO DirectNET.
+# Here it listens on TCP port 10001, as through a serial gateway. For a COM port (DL205 port 2
+# defaults to 9600 bps, 8 data bits, odd parity, 1 stop bit):
+#   listen: { type: serial, port: COM3, baud_rate: 9600, data_bits: 8, parity: odd, stop_bits: 1 }
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-koyo-directnet.yaml
+# data: keys are V-memory words in decimal (V2000 = 1024, V40400 = X0..X17 = 16640).
+protocol: koyo-directnet
+listen: { type: tcp, host: 0.0.0.0, port: 10001 }
+station: 1
+mode: hex
+data:
+  V: { 1024: [100, 200, 300], 16640: [0x0005] }
+faults:
+  # writes are refused (NAK to the header) one time in ten
+  - { action: exception, function: write, probability: 0.1 }
+simulate:
+  - { action: increment, area: V, address: 1024, every_ms: 1000 }
