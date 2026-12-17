@@ -4,7 +4,7 @@ import YAML from "yaml";
 import { STATUSES, isWrite as isModbusWrite, stepKind, type Expect, type Request, type Step, type StepKind } from "../model";
 import { useT } from "../i18n";
 import type { ProtocolInfo } from "../protocols";
-import { IconButton, ListInput, NumInput, Select, TextInput } from "./Fields";
+import { IconButton, TrashIcon, ListInput, NumInput, Select, TextInput } from "./Fields";
 import { FaultList } from "./FaultList";
 
 // A request the form has no fields for (a protocol whose request_form is "yaml"): its YAML.
@@ -94,7 +94,7 @@ export function StepEditor(props: {
           ⧉
         </IconButton>
         <IconButton title={t("form.remove")} onClick={props.onRemove}>
-          ✕
+          <TrashIcon />
         </IconButton>
       </div>
 

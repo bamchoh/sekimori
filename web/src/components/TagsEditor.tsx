@@ -1,7 +1,7 @@
 // A tag protocol's tags (EtherNet/IP: `tags: { Speed: REAL, Counts: "DINT[10]" }`), one row each.
 import { useT } from "../i18n";
 import { TAG_TYPES, newTagName, tagRows, tagsFromRows, type TagRow } from "../tags";
-import { Field, IconButton, NumInput, Select } from "./Fields";
+import { Field, IconButton, TrashIcon, NumInput, Select } from "./Fields";
 
 export function TagsEditor(props: { tags: unknown; onChange: (tags: Record<string, string> | undefined) => void }) {
   const { t } = useT();
@@ -41,7 +41,7 @@ export function TagsEditor(props: { tags: unknown; onChange: (tags: Record<strin
             }}
           />
           <IconButton title={t("form.remove")} onClick={() => set(rows.filter((_, k) => k !== i))}>
-            ✕
+            <TrashIcon />
           </IconButton>
         </div>
       ))}

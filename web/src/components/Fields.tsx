@@ -108,3 +108,36 @@ export function IconButton(props: { title: string; onClick: () => void; children
     </button>
   );
 }
+
+// A trash can, for buttons that remove something.
+export function TrashIcon() {
+  return (
+    <svg className="trash" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M6 1h4a1 1 0 0 1 1 1v1h3a.75.75 0 0 1 0 1.5h-.6l-.8 9.6A1.5 1.5 0 0 1 11.1 15H4.9a1.5 1.5 0 0 1-1.5-1.4L2.6 4.5H2A.75.75 0 0 1 2 3h3V2a1 1 0 0 1 1-1Zm.5 2h3v-.5h-3V3ZM4.1 4.5l.8 9h6.2l.8-9H4.1Zm2.15 1.75a.75.75 0 0 1 .75.7l.25 5a.75.75 0 1 1-1.5.1l-.25-5a.75.75 0 0 1 .75-.8Zm3.5 0a.75.75 0 0 1 .75.8l-.25 5a.75.75 0 1 1-1.5-.1l.25-5a.75.75 0 0 1 .75-.7Z"
+      />
+    </svg>
+  );
+}
+
+// Removes a whole card (a fault, a changing value): the icon with a word, so it reads as
+// "remove this", not "clear a field". title says what goes ("Remove fault 2").
+export function RemoveButton(props: { label: string; title: string; onClick: () => void }) {
+  return (
+    <button type="button" className="remove" title={props.title} aria-label={props.title} onClick={props.onClick}>
+      <TrashIcon />
+      <span>{props.label}</span>
+    </button>
+  );
+}
+
+// A card's top line: its name on the left, the remove button on the right.
+export function CardHead(props: { title: string; children: ReactNode }) {
+  return (
+    <div className="card-head">
+      <span className="card-title">{props.title}</span>
+      {props.children}
+    </div>
+  );
+}
