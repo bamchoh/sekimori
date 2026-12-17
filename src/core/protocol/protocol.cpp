@@ -4,6 +4,7 @@
 
 #include "../fins/protocol.hpp"
 #include "../modbus/protocol.hpp"
+#include "../slmp/protocol.hpp"
 #include "../yaml_util.hpp"
 
 namespace sekimori::protocol {
@@ -66,6 +67,7 @@ Registry& registry() {
     // Protocols are listed here. A new protocol: one line.
     for (auto& p : modbus::make_protocols()) reg.add(std::move(p));
     reg.add(fins::make_protocol());
+    reg.add(slmp::make_protocol());
     return reg;
   }();
   return r;

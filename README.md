@@ -11,13 +11,13 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 ## Status
 
-Milestone 5: the core, Modbus TCP / RTU, FINS (UDP / TCP), fault injection, scenarios with verdicts, a command line
+Milestone 5: the core, Modbus TCP / RTU, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
 values last while it runs. Messages and the UI are in Japanese or English. Protocols plug into a common interface, for
 register protocols like Modbus and tag protocols like EtherNet/IP alike
-([docs/adding-a-protocol.md](docs/adding-a-protocol.md)); SLMP and EtherNet/IP come next.
+([docs/adding-a-protocol.md](docs/adding-a-protocol.md)); EtherNet/IP comes next.
 
 sekimori runs on Windows only. The window is drawn by WebView2 (the Microsoft Edge WebView2
 Runtime, part of Windows 10 / 11 as installed by Windows Update; otherwise install it from
@@ -61,7 +61,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU: serial, or TCP/UDP for RTU over TCP; FINS: UDP or TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU: serial, or TCP/UDP for RTU over TCP; FINS: UDP or TCP; SLMP: TCP or UDP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -72,7 +72,7 @@ its own switch too.
 
 ```yaml
 name: read and timeout
-protocol: modbus-tcp            # or modbus-rtu, fins
+protocol: modbus-tcp            # or modbus-rtu, fins, slmp
 target: { type: builtin }       # tcp / udp (host, port), serial (port, baud_rate, data_bits, parity, stop_bits); Modbus TCP: tcp/udp, Modbus RTU: serial/tcp/udp
 unit: 1
 timeout_ms: 300
@@ -195,6 +195,35 @@ The built-in target uses FINS/TCP framing in memory.
   `wrong_unit` the responding node (SA1), `wrong_function` the command code, `bad_checksum` makes the
   FINS/TCP length one byte short (FINS/UDP: the response bit of ICF off). A fault rule's `unit` is
   the destination node of the request. For `multiple_read`, `area` and `address` look at its first item.
+
+### SLMP
+
+`protocol: slmp` is Mitsubishi Electric SLMP (the MC protocol's 3E and 4E frames, binary code) over
+TCP (the usual one) or UDP, port 5007. The server answers both frames; the client sends
+`frame: 3e` (default) or `4e`, to `network` (default 0) and `pc` (default 255).
+
+- Devices (MELSEC-Q / L codes), one area each: bit devices `X`, `Y`, `B`, `SB`, `DX`, `DY` (numbers
+  in hex), `M`, `L`, `F`, `V`, `SM`, `TS`, `TC`, `SS`, `SC`, `CS`, `CC` (BOOL), and word devices `D`,
+  `R`, `ZR`, `SD`, `TN`, `SN`, `CN`, `Z`, `W` and `SW` (hex) (UINT). A word access to a bit device
+  takes 16 points from the number (the first is bit 0).
+- Requests: `{ read: D100, count: 3 }`, `{ read: M0, count: 8 }` (bit devices in bits; `units: word`
+  reads 16 points per word), `{ write: D200, values: [1, 2] }`, `{ write: X1E, values: [1, 1] }`,
+  `{ read_random: [D0, M16], dwords: [D10] }` (values: the words, then the double words),
+  `{ write_random: { D0: 1, D5: 2 } }` (all word or all bit devices), `{ command: read_type_name }`,
+  `{ command: loopback, data: ABC }`, or `{ raw: "01 04 00 00 64 00 00 A8 01 00" }` (command,
+  subcommand and data as sent).
+- The server answers batch read / write (0401 / 1401, word and bit units, also the long device
+  form of subcommands 0002 / 0003), random read / write (0403 / 1402), read type name (0101,
+  `Q03UDECPU`) and loopback (0619); the route and monitoring timer are not checked. Others get end
+  code C059; past a device's end C056; too many points C051; bits of a word device C05C; a data
+  length that does not fit C061. The command names are the fault rules' `function:` names.
+- The client ends a request as `exception` when the end code is not 0 (`expect: { exception: 0xC056 }`).
+  4E: a response with another serial number is discarded while waiting. A response for another
+  network or PC, of the other frame type, or with the wrong data length is an `error`.
+- Faults: `exception` sends `exception_code` as the end code (with the error information),
+  `wrong_transaction_id` changes the 4E serial number (3E has none), `wrong_unit` the PC number,
+  `bad_checksum` makes the length one byte short. `wrong_function` does not apply (a normal
+  response has no command). A fault rule's `unit` is the request's PC number; `area` is the device.
 
 ### Values that change by themselves
 

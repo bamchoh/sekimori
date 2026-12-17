@@ -1,0 +1,16 @@
+# An SLMP server for a device under test (an SLMP / MC protocol client, such as an HMI).
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-slmp.yaml
+protocol: slmp
+listen: { type: tcp, host: 0.0.0.0, port: 5007 }
+data:
+  D: { 0: [1, 2, 3, 4, 5] }
+faults:
+  # reads and writes of D100..D109 get end code C056 (device out of range)
+  - { action: exception, area: D, address: 100..109, exception_code: 0xC056 }
+  # every 10th batch write is not answered
+  - { action: no_response, function: batch_write, probability: 0.1 }
+simulate:
+  # a counter at D10, once a second
+  - { action: increment, area: D, address: 10, every_ms: 1000 }
+  # a blinking M0
+  - { action: toggle, area: M, address: 0, every_ms: 500 }
