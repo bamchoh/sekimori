@@ -1,5 +1,5 @@
 // A protocol's own keys as fields: numbers (Modbus: unit; FINS: node, source_node; SLMP: network, pc;
-// EtherNet/IP: slot; MC serial: station; ADS: ams_port, source_port), choices (SLMP: frame, code; MC serial: mc_frame, format, sum_check; DF1: check) and switches (EtherNet/IP: connected). A tag protocol's
+// EtherNet/IP: slot; MC serial: station; ADS: ams_port, source_port), choices (SLMP: frame, code; MC serial: mc_frame, format, sum_check; DF1: check; LS XGT: cpu, bit_index) and switches (EtherNet/IP: connected). A tag protocol's
 // tags have their own editor (TagsEditor); other keys are written in the YAML.
 import { useT, type Key } from "../i18n";
 import type { Scalar } from "../model";
@@ -28,6 +28,9 @@ const CHOICE_KEYS: Record<string, { label: Key; values: string[] }> = {
   sum_check: { label: "form.sumCheck", values: ["on", "off"] },
   // DF1
   check: { label: "form.check", values: ["crc", "bcc"] },
+  // LS ELECTRIC XGT
+  cpu: { label: "form.cpu", values: ["xgk", "xgi", "xgr"] },
+  bit_index: { label: "form.bitIndex", values: ["decimal", "hex"] },
 };
 
 // Keys that are true or false (EtherNet/IP: connected), false when left out.

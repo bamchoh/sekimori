@@ -1,0 +1,15 @@
+# An LS ELECTRIC XGT CPU with an FEnet port, for a device under test (e.g. an HMI), on the XGT
+# dedicated protocol. TCP port 2004 (UDP is 2005: listen: { type: udp, port: 2005 }).
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-ls-xgt.yaml
+protocol: ls-xgt
+listen: { type: tcp, host: 0.0.0.0, port: 2004 }
+cpu: xgk
+bit_index: decimal   # %MX160 = M10 bit 0; hex: %MX100 = M10 bit 0
+data:
+  D: { 0: [100, 200, 300] }
+  M: { 0: [0x00FF] }
+faults:
+  # writes to D10 are refused with NAK 0004
+  - { action: exception, area: D, address: 10, function: write, exception_code: 4 }
+simulate:
+  - { action: increment, area: D, address: 0, every_ms: 1000 }

@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F and DF1: serial, or TCP/UDP through a serial gateway; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1 and LS XGT Cnet: serial, or TCP/UDP through a serial gateway; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -617,6 +617,61 @@ I: 1024, Q: 1024 }`, 0 leaves one out). It answers any AMS NetId and port, or on
   handle, symbol info, arrays and elements, STRING, sum read / write, `%MB` / `%MX`, an unknown symbol,
   write control (`tools/interop_pyads.py`). Not checked: a real TwinCAT runtime, the symbol upload
   (F00Bh / F00Fh), notifications, the ADS discovery on UDP 48899.
+
+### LS ELECTRIC XGT (FEnet and Cnet)
+
+`protocol: ls-xgt` is the XGT dedicated protocol of LS ELECTRIC (formerly LSIS) XGK / XGI / XGR
+CPUs and their FEnet Ethernet modules, on TCP port 2004 (UDP: 2005). A frame is a 20-byte header
+(the company ID `LSIS-XGT`, the invoke ID and a BCC) and an instruction: read (54h) or write (58h)
+of up to 16 named variables, a continuous read or write of up to 1400 bytes, or the CPU status
+(B0h). Errors come back as a NAK code (1 too many blocks, 2 data type, 3 device, 4 out of range,
+5 / 6 too long, 75h company ID, 76h length or BCC, 77h command): the client's `exception`.
+
+Variables are written `%` device size index: `%MW100` (word 100 of M), `%DD10` (words 20 and 21 of
+D, low word first), `%MB201` (the high byte of M100), `%MX1600` (bit 0 of M100). The devices are
+P, M, K, F, T, C, L, N, D, R and Z, each a word area (XGK-CPUUN sizes; D: 65536 words); the other
+sizes are views of the words. T and C hold the current values. `bit_index: hex` (server and client)
+writes bits the XGK way, the word in decimal and the bit as the last hex digit: `%MX100F`.
+
+```yaml
+protocol: ls-xgt
+cpu: xgk            # xgk (default), xgi or xgr: the CPU info and type in the answers
+bit_index: decimal  # or hex
+```
+
+Client requests:
+
+```yaml
+- request: { read: "%DW0", count: 3 }                      # 3 words in a row (up to 16)
+- request: { read: ["%MX160", "%MX170"] }                  # named variables, one size
+- request: { write: "%DW10", values: [1, 2] }              # %DW10 and %DW11
+- request: { write: ["%DD5", "%DD8"], values: [70000, 1] }
+- request: { read_continuous: "%DB100", count: 20 }        # bytes (a byte variable)
+- request: { write_continuous: "%DB100", values: [1, 2, 3] }
+- request: { command: status }
+- request: { raw: "54 00 02 00 00 00 01 00 06 00 25 4D 57 31 30 30" }  # the instruction
+```
+
+Fault rules' `function:` is read, write or status; `area:` is the device letter and `address:` its
+word. `exception` answers that NAK code (a 16-bit value: real CPUs also answer codes like 1201h).
+The frame format follows Wireshark's XGT dissector and the VagabondK.Protocols library; it is not
+checked with a real CPU.
+
+`protocol: ls-xgt-cnet` is the same protocol on serial lines (Cnet: XGL-C22A, XGB built-in ports),
+in ASCII: `ENQ station R/W SS|SB data EOT [BCC]`, answered `ACK ... ETX [BCC]` or `NAK ... code
+ETX [BCC]`. A lowercase command (`r`, `w`) carries the BCC (the sum of the bytes, 2 hex
+characters); the server answers the way it was asked. The variables, devices, `bit_index` and the
+requests are FEnet's, but a continuous access counts variables of any size (up to 120 bytes) and
+there is no status command; `raw:` is the command, type and data as text (`"RSS0106%MW100"`).
+NAK codes: 0003 too many blocks, 0004 name length, 0007 size letter, 0011 data, 1132 device,
+1232 too much data, 1234 extra data, 1332 sizes differ, 1432 not hex, 7132 out of range. A frame
+for another `station:` (server, 0..31; unset: any) or with a wrong BCC gets no answer.
+
+```yaml
+protocol: ls-xgt-cnet
+station: 1
+sum_check: on       # client: lowercase commands with the BCC (default on)
+```
 
 ### Values that change by themselves
 
