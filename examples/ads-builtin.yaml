@@ -1,0 +1,71 @@
+# Beckhoff ADS (a TwinCAT 3 PLC runtime) against the built-in server, with no network port.
+# Run: sekimori-cli run examples/ads-builtin.yaml
+name: Beckhoff ADS - normal and abnormal cases
+protocol: ads
+target: { type: builtin }
+net_id: 5.1.2.3.1.1   # the PLC's AMS NetId
+ams_port: 851         # TwinCAT 3 PLC 1 (TwinCAT 2: 801)
+timeout_ms: 300
+
+server:
+  net_id: 5.1.2.3.1.1
+  tags:
+    MAIN.Counter: INT
+    MAIN.Speed: REAL
+    MAIN.Levels: "DINT[10]"
+    GVL.Message: STRING
+  data:
+    MAIN.Speed: { 0: [12.5] }
+    MAIN.Levels: { 0: [10, 20, 30] }
+
+steps:
+  - name: read a symbol by name
+    request: { read: MAIN.Speed, type: REAL }
+    expect: { status: ok, values: [12.5], max_ms: 100 }
+
+  - name: write by name (handle, write, release), then read back
+    request: { write: MAIN.Counter, type: INT, value: -7 }
+  - request: { read: MAIN.Counter, type: INT }
+    expect: { values: [-7] }
+
+  - name: an array and one element
+    request: { read: MAIN.Levels, type: DINT, count: 3 }
+    expect: { values: [10, 20, 30] }
+  - request: { write: "MAIN.Levels[1]", type: DINT, value: 21 }
+  - request: { read: "MAIN.Levels[1]", type: DINT }
+    expect: { values: [21] }
+
+  - name: a STRING
+    request: { write: GVL.Message, type: STRING, value: "hello" }
+  - request: { read: GVL.Message, type: STRING }
+    expect: { values: ["hello"] }
+
+  - name: "%MB and %MX by index group"
+    request: { write: { group: 0x4020, offset: 4 }, type: BYTE, values: [1, 2] }
+  - request: { read: { group: 0x4021, offset: 32 }, length: 2 }
+    expect: { values: [1, 0] }
+
+  - name: device info and state
+    request: { device_info: true }
+    expect: { status: ok }
+  - request: { read_state: true }
+    expect: { values: [5, 0] }
+
+  - name: an unknown symbol (0x710)
+    request: { read: MAIN.Nope, type: INT }
+    expect: { status: exception, exception: 0x710 }
+
+  - name: the server answers an error on purpose (0x706)
+    request: { read: MAIN.Speed, type: REAL }
+    faults: [ { action: exception, exception_code: 0x706, function: read_write } ]
+    expect: { status: exception, exception: 0x706 }
+
+  - name: no answer is a timeout
+    request: { read: MAIN.Speed, type: REAL }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }
+
+  - name: an answer for another invoke id is not ours
+    request: { read: MAIN.Speed, type: REAL }
+    faults: [ { action: wrong_transaction_id } ]
+    expect: { status: timeout }

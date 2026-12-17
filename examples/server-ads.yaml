@@ -1,0 +1,24 @@
+# A Beckhoff ADS server (a TwinCAT 3 PLC runtime) for a device under test, e.g. an HMI that reads
+# symbols by name or %MB / %MX by index group. AMS/TCP listens on 48898. Clients must know the
+# AMS NetId and port they talk to; this server answers any (set net_id / ams_port to answer only
+# those: others get router errors 7 / 6).
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-ads.yaml
+protocol: ads
+listen: { type: tcp, host: 0.0.0.0, port: 48898 }
+tags:
+  MAIN.Counter: INT
+  MAIN.Speed: REAL
+  MAIN.Running: BOOL
+  MAIN.Levels: "DINT[10]"
+  GVL.Total: LREAL
+  GVL.Message: STRING
+memory: { M: 4096, I: 1024, Q: 1024 }
+data:
+  MAIN.Speed: { 0: [12.5] }
+  MAIN.Levels: { 0: [10, 20, 30] }
+  "%M": { 0: [1, 2] }
+faults:
+  # writes to MAIN.Levels[9] are refused with 0x706 (invalid data)
+  - { action: exception, area: MAIN.Levels, address: 9, function: write, exception_code: 0x706 }
+simulate:
+  - { action: increment, area: MAIN.Counter, address: 0, every_ms: 1000 }
