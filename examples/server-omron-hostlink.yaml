@@ -1,0 +1,16 @@
+# An Omron Host Link server (C-mode and FINS in "FA" frames) for a device under test. Host Link is a
+# serial protocol; here it listens on TCP, as through a serial-to-Ethernet gateway. For a COM port:
+#   listen: { type: serial, port: COM3, baud_rate: 9600, data_bits: 7, parity: even, stop_bits: 2 }
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-omron-hostlink.yaml
+protocol: omron-hostlink
+listen: { type: tcp, host: 0.0.0.0, port: 9600 }
+unit: 0
+data:
+  DM: { 0: [0, 100, 200, 300] }
+faults:
+  # writes to DM100..109 (WD, or a FINS memory write) get end code 01 / 0x2101
+  - { action: exception, area: DM, address: 100..109, function: WD, exception_code: 0x01 }
+  - { action: exception, area: DM, address: 100..109, function: memory_write, exception_code: 0x2101 }
+simulate:
+  # DM0 counts up once a second
+  - { action: increment, area: DM, address: 0, every_ms: 1000 }

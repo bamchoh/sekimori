@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP: TCP or UDP; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link: serial, or TCP/UDP through a serial gateway; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -389,6 +389,44 @@ UDP, port 12289) or a serial line (`frame: serial`).
   computer link module manual for the frame and the sum). Not checked against a real CPU: the Ethernet
   error answer and EC2, and the end of an Ethernet line (CR LF). Not done: binary code, the fill,
   monitor, program and status commands.
+
+### Omron Host Link
+
+`protocol: omron-hostlink` is Omron's Host Link (SYSMAC WAY): C-mode commands and FINS commands in text
+frames, over a serial line (or TCP / UDP through a serial gateway; the default port is 9600). Both
+work on the FINS areas (`CIO`, `WR`, `HR`, `AR`, `DM`, `TIM`, `CNT`, `E0`), so a C-mode write is seen
+by a FINS read.
+
+- C-mode: `@`, the unit (2 digits, key `unit`, 0..31), the header (2 letters), the text, the FCS (XOR
+  of the characters from `@`, 2 hex digits), `*` and CR (`@00RD00000002` FCS `*`). The answer has the
+  header, the end code (2 hex digits, `00` normal) and the data. Word numbers and counts are 4 BCD
+  digits, data 4 hex digits a word. A read answer of more than 30 words comes in frames: the first holds
+  30 words and ends in FCS CR without `*`, each CR the host sends brings the next 31; the client does
+  this by itself.
+- C-mode headers (CS / CJ mapping): `RR` / `WR` (CIO 0..6143), `RL` / `WL` (LR 0..199 = CIO 1000..1199),
+  `RH` / `WH` (HR 0..511), `RJ` / `WJ` (AR 0..959), `RD` / `WD` (DM 0..9999), `RC` / `WC` (timer present
+  values, TIM 0..4095), `TS` (the text comes back). A header the server does not know gets `IC`. End
+  codes the server gives: 13 (FCS), 14 (format), 15 (a number past the area or not BCD).
+- FINS (header `FA`): `@`, the unit, `FA`, the response wait (1 hex digit, ignored), the FINS frame in
+  hex, FCS, `*`, CR. The FINS part has the whole 10-byte header when the ICF's top bit is set, otherwise
+  the short form ICF DA2 SA2 SID; the answer uses the same form (the short answer's ICF is 40) after the
+  Host Link end code `00`. The FINS commands are those of `protocol: fins` (memory read / write / fill,
+  multiple read, CPU unit data, status, clock). The client sends the short form.
+- Requests: `{ read: DM100, count: 3 }` (C-mode, names `CIO`, `LR`, `HR`, `AR`, `DM`, `TC`), `{ write:
+  DM100, values: [1, 2] }`, `{ test: "ABC" }`, `{ raw: "RD00000001" }` (the header and text; the frame
+  around them is added), and `{ fins: { read: DM100, count: 3 } }` with any `protocol: fins` request
+  inside. The fault rules' `function:` names are the C-mode headers and the FINS commands; `area:` and
+  `address:` are the FINS areas and words (LR 0 is `area: CIO, address: 1000`).
+- The client ends a request as `exception` on a C-mode end code other than 00 (`expect: { exception:
+  0x15 }`) or a FINS end code (`expect: { exception: 0x1104 }`); `IC`, another unit, another header, a
+  wrong FCS or data of the wrong length is an `error`.
+- Faults: `exception` answers `exception_code` as the C-mode end code (FINS: the FINS end code),
+  `wrong_unit` the next unit, `wrong_function` `RR` for `RD` (and the other way; FINS: the next command
+  code), `bad_checksum` a wrong FCS.
+- Checked against Omron's manuals (C-mode commands, end codes and answers in frames) and an exchange with
+  a real PLC (FINS with the whole header). Not checked against a real PLC: C-mode, the short FINS form,
+  answers in frames. Not done: the other C-mode commands (status, forced set, ...), FINS commands sent
+  in frames.
 
 ### Values that change by themselves
 
