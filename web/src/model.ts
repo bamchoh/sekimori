@@ -87,7 +87,6 @@ export interface ServerConfig {
   [key: string]: unknown; // the protocol's own keys (Modbus: unit; tag protocols: tags)
   faults?: Fault[];
   simulate?: SimRule[];
-  persist?: string;
 }
 
 export interface Scenario {
@@ -223,7 +222,7 @@ export const NEW_SERVER: ServerConfig = {
 // A server file has what the built-in server needs and nothing of a scenario.
 export function isServerFile(v: object): boolean {
   const o = v as Record<string, unknown>;
-  return o.steps === undefined && o.target === undefined && (o.listen !== undefined || o.faults !== undefined || o.data !== undefined || o.simulate !== undefined || o.persist !== undefined);
+  return o.steps === undefined && o.target === undefined && (o.listen !== undefined || o.faults !== undefined || o.data !== undefined || o.simulate !== undefined);
 }
 
 export class YamlError extends Error {}

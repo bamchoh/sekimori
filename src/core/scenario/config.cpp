@@ -203,7 +203,7 @@ ServerConfig parse_server(const YAML::Node& node, const protocol::Protocol& defa
     sc.options = sc.protocol->parse_server_options(YAML::Node());
     return sc;
   }
-  std::vector<std::string> keys{"protocol", "listen", "data", "faults", "simulate", "persist"};
+  std::vector<std::string> keys{"protocol", "listen", "data", "faults", "simulate"};
   for (const auto& k : sc.protocol->server_keys()) keys.push_back(k);
   check_keys(node, keys);
   sc.options = sc.protocol->parse_server_options(node);
@@ -212,10 +212,6 @@ ServerConfig parse_server(const YAML::Node& node, const protocol::Protocol& defa
   sc.data = parse_data(node["data"]);
   sc.faults = parse_faults(node["faults"], *sc.protocol);
   sc.simulate = parse_simulate(node["simulate"]);
-  if (node["persist"]) {
-    sc.persist = text(node["persist"], "persist");
-    if (sc.persist.empty()) fail(node["persist"], "persist must be a file name");
-  }
   check_server(node, sc);
   return sc;
 }
@@ -304,38 +300,6 @@ std::string apply_data(protocol::Memory& memory, const std::vector<InitialData>&
     }
   }
   return "";
-}
-
-std::string data_to_yaml(const protocol::Memory& memory) {
-  std::string out;
-  std::lock_guard lock(memory.mutex());
-  for (std::size_t area = 0; area < memory.areas().size(); ++area) {
-    const auto& info = memory.areas()[area];
-    std::string lines;
-    for (std::size_t a = 0; a < info.size;) {
-      if (memory.is_zero(area, a)) {
-        ++a;
-        continue;
-      }
-      std::size_t start = a;
-      std::string values;
-      for (; a < info.size && !memory.is_zero(area, a); ++a) {
-        values += (values.empty() ? "" : ", ") + memory.get_json(area, a).dump();
-      }
-      lines += "  " + std::to_string(start) + ": [" + values + "]\n";
-    }
-    if (!lines.empty()) out += info.name + ":\n" + lines;
-  }
-  return out;
-}
-
-std::vector<InitialData> parse_data_text(const std::string& yaml) {
-  auto root = load_yaml(yaml);
-  try {
-    return parse_data(root);
-  } catch (const YAML::Exception& e) {
-    fail_yaml(e);
-  }
 }
 
 ServerConfig parse_server_text(const std::string& yaml) {

@@ -78,7 +78,6 @@ export interface ServerState {
   listen?: string;
   faults?: Record<string, unknown>[];
   simulate?: number;
-  persist?: string;
 }
 export interface Memory {
   area: string;

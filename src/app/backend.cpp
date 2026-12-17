@@ -34,7 +34,7 @@ std::string Backend::start(const BackendOptions& options) {
     if (!read_file(options.server_file, text)) return tr("cannot read {0}", utf8(options.server_file));
     try {
       auto cfg = scenario::server_from_text(text);
-      std::string err = host_server_.start(cfg, options.workspace);
+      std::string err = host_server_.start(cfg);
       if (!err.empty()) return err;
     } catch (const scenario::ConfigError& e) {
       return utf8(options.server_file) + ": " + e.what();

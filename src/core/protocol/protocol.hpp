@@ -1,6 +1,6 @@
 #pragma once
 // The interface every protocol implements. Everything else (scenarios and their verdicts, the
-// built-in server's listeners, data, simulate, persist and faults, the HTTP API and the UI) uses
+// built-in server's listeners, data, simulate and faults, the HTTP API and the UI) uses
 // only this, so a new protocol is one class plus one line in the registry (protocol.cpp).
 // docs/adding-a-protocol.md walks through it.
 //

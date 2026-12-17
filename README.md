@@ -14,8 +14,8 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 Milestone 5: the core, Modbus TCP / RTU, fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
-The built-in server can change values by itself (counters, blinking bits, random readings) and
-keep them between runs. Messages and the UI are in Japanese or English. Protocols plug into a common interface, for
+The built-in server can change values by itself (counters, blinking bits, random readings); its
+values last while it runs. Messages and the UI are in Japanese or English. Protocols plug into a common interface, for
 register protocols like Modbus and tag protocols like EtherNet/IP alike
 ([docs/adding-a-protocol.md](docs/adding-a-protocol.md)); more protocols come next.
 
@@ -187,13 +187,6 @@ simulate:
 changes that many addresses the same way, `every_ms` is 1000 unless given (10 or more). `min` and
 `max` default to the area's type: 0 and 1 for BOOL, 0 and the largest value for integers (65535
 for UINT; a negative `min` reads the values as signed, so INT/UINT max 32767), 0 and 100 for REAL.
-
-### Keeping the values
-
-A server file with `persist: state/values.yaml` (a path in the workspace) saves the server's values
-there every second when they changed and when it stops, and reads them back at the next start
-(they replace `data`). The file has the same shape as `data`, only non-zero values. A file that
-cannot be read stops the start instead of losing the values. Scenarios cannot use it.
 
 ## HTTP API
 

@@ -109,7 +109,6 @@ Scenario parse_scenario(const std::string& yaml) {
     if (root["server"] || sc.target.type == "builtin") {
       sc.server = parse_server(root["server"], *sc.protocol);
       if (sc.server->protocol != sc.protocol) fail(root["server"], "server protocol differs from the scenario protocol");
-      if (!sc.server->persist.empty()) fail(root["server"]["persist"], "persist is for server files (sekimori serve), not scenarios");
       if (!root["server"] || !root["server"]["listen"]) {
         sc.server->listen = sc.target;  // a built-in server listens where the client connects
       }

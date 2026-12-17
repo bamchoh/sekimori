@@ -4,7 +4,7 @@
 //   Modbus:      4 areas fixed by the protocol (coils: BOOL[65536], holding_registers: UINT[65536], ...)
 //   tag based:   (EtherNet/IP and the like) the server file declares them (Counter: DINT, Speed: REAL[10])
 //
-// The common parts (`data:`, `simulate:`, `persist:`, the UI's value table, the HTTP API) only use
+// The common parts (`data:`, `simulate:`, the UI's value table, the HTTP API) only use
 // this; a protocol maps its requests onto it.
 #include <cstdint>
 #include <mutex>

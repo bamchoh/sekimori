@@ -19,5 +19,3 @@ simulate:
   - { action: toggle, area: coils, address: 0, every_ms: 500 }
   # a reading that wanders between 200 and 250
   - { action: random, area: input_registers, address: 0, min: 200, max: 250, every_ms: 200 }
-# Keep the values between runs (a path in the workspace):
-# persist: state/values.yaml

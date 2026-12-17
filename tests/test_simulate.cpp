@@ -98,22 +98,6 @@ TEST_CASE("simulate rules are checked") {
   CHECK_THROWS_WITH_AS(rules("[{ action: toggle, address: 0, every_ms: 1 }]"), doctest::Contains("every_ms"), ConfigError);
 }
 
-TEST_CASE("data_to_yaml writes non-zero runs and reads back") {
-  Store store;
-  store.set_hr(0, 1);
-  store.set_hr(1, 2);
-  store.set_hr(10, 65535);
-  store.set_coil(7, true);
-  std::string text = data_to_yaml(store.m);
-  CHECK(text == "coils:\n  7: [1]\nholding_registers:\n  0: [1, 2]\n  10: [65535]\n");
-  Store back;
-  CHECK(apply_data(back.m, parse_data_text(text)) == "");
-  CHECK(back.hr(1) == 2);
-  CHECK(back.hr(10) == 65535);
-  CHECK(back.coil(7));
-  CHECK(data_to_yaml(back.m) == text);
-}
-
 TEST_CASE("a scenario's built-in server runs its simulate rules") {
   auto result = run_scenario(parse_scenario(R"(
 name: counter
@@ -134,19 +118,11 @@ steps:
   CHECK(v <= 7);
 }
 
-TEST_CASE("a scenario cannot keep values") {
-  CHECK_THROWS_WITH_AS(parse_scenario("target: { type: builtin }\nserver: { persist: v.yaml }\nsteps: []"),
-                       doctest::Contains("persist is for server files"), ConfigError);
-}
-
-TEST_CASE("the server host keeps values in its persist file") {
-  auto dir = std::filesystem::temp_directory_path() / ("sekimori-persist-" + std::to_string(std::random_device{}()));
-  std::filesystem::create_directories(dir);
+TEST_CASE("the server host holds values while it runs") {
   LogBuffer log;
   ServerHost host(log);
-  auto cfg = parse_server_text("listen: { type: tcp, host: 127.0.0.1, port: 0 }\ndata: { holding_registers: { 0: [5] } }\npersist: state/values.yaml");
-
-  REQUIRE(host.start(cfg, dir) == "");
+  auto cfg = parse_server_text("listen: { type: tcp, host: 127.0.0.1, port: 0 }\ndata: { holding_registers: { 0: [5] } }");
+  REQUIRE(host.start(cfg) == "");
   CHECK(host.write_memory("holding_registers", 3, {42, 0}) == "");
   CHECK(host.write_memory("holding_registers", 0, {0}) == "");  // a zero over an initial value
   CHECK(host.write_memory("coils", 2, {1}) == "");
@@ -155,21 +131,14 @@ TEST_CASE("the server host keeps values in its persist file") {
   CHECK(host.read_memory("holding_registers", 0, 5, v) == "");
   CHECK(v == std::vector<nlohmann::json>{0, 0, 0, 42, 0});
   CHECK(host.read_memory("nope", 0, 1, v) != "");
-  host.stop();
-  CHECK(std::filesystem::exists(dir / "state" / "values.yaml"));
-
-  REQUIRE(host.start(cfg, dir) == "");
+  // Starting again starts from `data`.
+  REQUIRE(host.start(cfg) == "");
   CHECK(host.read_memory("holding_registers", 0, 4, v) == "");
-  CHECK(v == std::vector<nlohmann::json>{0, 0, 0, 42});
-  CHECK(host.read_memory("coils", 2, 1, v) == "");
-  CHECK(v == std::vector<nlohmann::json>{1});
+  CHECK(v == std::vector<nlohmann::json>{5, 0, 0, 0});
   host.stop();
   CHECK(host.read_memory("coils", 0, 1, v) != "");
-
-  // A broken file stops the start instead of silently losing the values.
-  std::ofstream(dir / "state" / "values.yaml") << "holding_registers: [";
-  CHECK(host.start(cfg, dir) != "");
-  std::filesystem::remove_all(dir);
+  // `persist:` is gone.
+  CHECK_THROWS_WITH_AS(parse_server_text("persist: v.yaml"), doctest::Contains("unknown key"), ConfigError);
 }
 
 TEST_CASE("a scenario's server section can be started as a server") {

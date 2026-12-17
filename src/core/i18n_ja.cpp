@@ -189,7 +189,6 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
        "これはサーバーの設定ファイルです（シナリオではありません）。起動するには「サーバーとして起動」を押してください"},
       {"the body must be JSON: {\"area\": ..., \"address\": ..., \"values\": [...]}",
        "本文は JSON にしてください: {\"area\": ..., \"address\": ..., \"values\": [...]}"},
-      {"persist must be a file name", "persist にはファイル名を書いてください"},
       {"simulate must be a list", "simulate はリストにしてください"},
       {"a simulate rule must be a map with an action", "simulate の 1 つは、action を持つマップにしてください"},
       {"a simulate rule needs an action", "simulate に action がありません"},
@@ -197,12 +196,8 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
        "知らない action「{0}」です（increment, decrement, toggle, random, sequence）"},
       {"wrap must be true or false", "wrap は true か false にしてください"},
       {"sequence needs values", "sequence には values が要ります"},
-      {"persist is for server files (sekimori serve), not scenarios",
-       "persist はサーバーの設定ファイル（sekimori serve）用です。シナリオには書けません"},
       {"{0} simulate rules running", "値を動かす設定 {0} 件を動かしています"},
       {"written from the UI: {0} {1} = [{2}]", "画面から書きました: {0} {1} = [{2}]"},
-      {"values restored from {0}", "{0} から値を読み込みました"},
-      {"cannot read the kept values in {0}: {1}", "{0} に残した値を読めません: {1}"},
   };
   return m;
 }

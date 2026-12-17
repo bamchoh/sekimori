@@ -88,7 +88,6 @@ export function ServerPanel(props: { state: ServerState | null; onState: (s: Ser
           <button type="button" role="tab" aria-selected={tab === "faults"} className={tab === "faults" ? "selected" : ""} onClick={() => setTab("faults")}>
             {t("server.tabFaults")} {draft?.length ? `(${draft.length})` : ""}
           </button>
-          {state.persist && <span className="message muted">{t("server.persist", state.persist)}</span>}
         </div>
       )}
       {state?.running && tab === "values" ? (
