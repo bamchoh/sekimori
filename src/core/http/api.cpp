@@ -42,7 +42,7 @@ json fault_json(const FaultRule& r) {
   if (r.probability < 1.0) j["probability"] = r.probability;
   if (r.delay_ms) j["delay_ms"] = r.delay_ms;
   switch (r.action) {
-    case FaultAction::Exception: j["exception_code"] = r.exception_code; break;
+    case FaultAction::Exception: j["exception_code"] = r.exc_code; break;
     case FaultAction::Corrupt: j["offset"] = r.offset; j["xor"] = r.xor_mask; break;
     case FaultAction::Truncate: j["length"] = r.length; break;
     case FaultAction::Garbage: j["data"] = to_hex(r.data); break;

@@ -19,7 +19,7 @@ namespace sekimori {
 enum class FaultAction {
   Delay,               // answer normally, after delay_ms
   NoResponse,          // do not answer
-  Exception,           // answer with exception_code instead
+  Exception,           // answer with exc_code (YAML: exception_code) instead
   Corrupt,             // XOR one byte of the response with xor_mask
   Truncate,            // send only the first `length` bytes
   BadChecksum,         // RTU: wrong CRC. TCP: wrong MBAP length
@@ -48,7 +48,7 @@ struct FaultRule {
   double probability = 1.0;
   // Parameters.
   int delay_ms = 0;  // for every action: wait this long before acting
-  std::uint8_t exception_code = 0x04;
+  std::uint8_t exc_code = 0x04;
   int offset = -1;   // Corrupt: byte index, negative counts from the end
   std::uint8_t xor_mask = 0xFF;
   int length = -1;   // Truncate: bytes to keep (-1 = all but the last)

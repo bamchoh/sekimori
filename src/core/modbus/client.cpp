@@ -197,8 +197,8 @@ void Client::on_frame(const Bytes& frame) {
   }
   if (data->is_exception) {
     r.status = Status::Exception;
-    r.exception_code = data->exception_code;
-    r.message = exception_name(data->exception_code);
+    r.exc_code = data->exc_code;
+    r.message = exception_name(data->exc_code);
   } else {
     r.status = Status::Ok;
     r.words = std::move(data->words);

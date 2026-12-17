@@ -85,7 +85,7 @@ TEST_CASE("responses are checked against the request") {
   auto ex = decode_response(r, hex("83 02"), error);
   REQUIRE(ex);
   CHECK(ex->is_exception);
-  CHECK(ex->exception_code == 2);
+  CHECK(ex->exc_code == 2);
 
   CHECK_FALSE(decode_response(r, hex("03 02 00 01"), error));        // too few registers
   CHECK_FALSE(decode_response(r, hex("04 04 00 01 00 02"), error));  // other function

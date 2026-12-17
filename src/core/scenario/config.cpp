@@ -76,7 +76,7 @@ std::vector<FaultRule> parse_faults(const YAML::Node& node) {
       if (r.probability < 0 || r.probability > 1) fail(n["probability"], "probability must be 0..1");
     }
     if (n["delay_ms"]) r.delay_ms = static_cast<int>(integer_in(n["delay_ms"], "delay_ms", 0, 3600000));
-    if (n["exception_code"]) r.exception_code = static_cast<std::uint8_t>(integer_in(n["exception_code"], "exception_code", 0, 255));
+    if (n["exception_code"]) r.exc_code = static_cast<std::uint8_t>(integer_in(n["exception_code"], "exception_code", 0, 255));
     if (n["offset"]) r.offset = static_cast<int>(integer_in(n["offset"], "offset", -260, 260));
     if (n["xor"]) r.xor_mask = static_cast<std::uint8_t>(integer_in(n["xor"], "xor", 1, 255));
     if (n["length"]) r.length = static_cast<int>(integer_in(n["length"], "length", 0, 260));

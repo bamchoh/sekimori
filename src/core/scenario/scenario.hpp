@@ -32,7 +32,7 @@ namespace sekimori::scenario {
 
 struct Expect {
   std::optional<modbus::Status> status;  // default: ok
-  std::optional<std::uint8_t> exception_code;
+  std::optional<std::uint8_t> exc_code;
   std::optional<std::vector<std::uint16_t>> values;  // words, or bits as 0/1
   std::optional<Bytes> response;                     // the whole ADU
   std::optional<double> max_ms;

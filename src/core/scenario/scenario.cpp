@@ -76,7 +76,7 @@ Expect parse_expect(const YAML::Node& n) {
     e.status = *s;
   }
   if (n["exception"]) {
-    e.exception_code = static_cast<std::uint8_t>(integer_in(n["exception"], "exception", 0, 255));
+    e.exc_code = static_cast<std::uint8_t>(integer_in(n["exception"], "exception", 0, 255));
     if (!e.status) e.status = modbus::Status::Exception;
   }
   if (n["values"]) e.values = word_list(n["values"]);
@@ -339,8 +339,8 @@ class Runner {
       reasons.push_back(std::string("status is ") + modbus::status_name(r.status) + ", expected " + modbus::status_name(want) +
                         (r.message.empty() ? "" : " (" + r.message + ")"));
     }
-    if (e.exception_code && r.status == modbus::Status::Exception && r.exception_code != *e.exception_code) {
-      reasons.push_back("exception code " + std::to_string(r.exception_code) + ", expected " + std::to_string(*e.exception_code));
+    if (e.exc_code && r.status == modbus::Status::Exception && r.exc_code != *e.exc_code) {
+      reasons.push_back("exception code " + std::to_string(r.exc_code) + ", expected " + std::to_string(*e.exc_code));
     }
     if (e.values && r.status == modbus::Status::Ok) {
       std::vector<std::uint16_t> got = r.words;
@@ -407,7 +407,7 @@ nlohmann::json to_json(const RunResult& r) {
       j["elapsed_ms"] = res.elapsed_ms;
       j["request"] = to_hex(res.request);
       j["response"] = to_hex(res.response);
-      if (res.status == modbus::Status::Exception) j["exception_code"] = res.exception_code;
+      if (res.status == modbus::Status::Exception) j["exception_code"] = res.exc_code;
       if (!res.words.empty()) j["values"] = res.words;
       if (!res.bits.empty()) {
         std::vector<int> bits;

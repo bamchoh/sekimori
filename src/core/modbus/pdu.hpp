@@ -23,12 +23,12 @@ inline constexpr std::uint8_t write_multiple_coils = 0x0F;
 inline constexpr std::uint8_t write_multiple_registers = 0x10;
 }  // namespace fc
 
-namespace exception_code {
+namespace exc_code {
 inline constexpr std::uint8_t illegal_function = 0x01;
 inline constexpr std::uint8_t illegal_data_address = 0x02;
 inline constexpr std::uint8_t illegal_data_value = 0x03;
 inline constexpr std::uint8_t server_device_failure = 0x04;
-}  // namespace exception_code
+}  // namespace exc_code
 
 // Function code from a name ("read_holding_registers") or a number ("3", "0x03").
 std::optional<std::uint8_t> parse_function(const std::string& text);
@@ -50,7 +50,7 @@ std::optional<Bytes> encode_request(const Request& request, std::string& error);
 
 struct ResponseData {
   bool is_exception = false;
-  std::uint8_t exception_code = 0;
+  std::uint8_t exc_code = 0;
   std::vector<std::uint16_t> words;  // read_holding/input_registers
   std::vector<bool> bits;            // read_coils/discrete_inputs
 };

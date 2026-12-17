@@ -32,7 +32,7 @@ std::optional<Status> parse_status(const std::string& text);
 struct Result {
   Status status = Status::Error;
   std::string message;
-  std::uint8_t exception_code = 0;
+  std::uint8_t exc_code = 0;
   std::vector<std::uint16_t> words;
   std::vector<bool> bits;
   Bytes request;        // the ADU sent

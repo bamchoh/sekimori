@@ -141,7 +141,7 @@ void Server::respond(const std::shared_ptr<Session>& s, const Adu& request, Byte
       send_later(s, r.delay_ms, [ch] { ch->abort(); });
       return;
     case FaultAction::Exception:
-      response.pdu = {static_cast<std::uint8_t>(request.pdu[0] | 0x80), r.exception_code};
+      response.pdu = {static_cast<std::uint8_t>(request.pdu[0] | 0x80), r.exc_code};
       break;
     case FaultAction::WrongTransactionId:
       response.transaction_id = static_cast<std::uint16_t>(response.transaction_id + 1);

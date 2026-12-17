@@ -146,7 +146,7 @@ std::optional<ResponseData> decode_response(const Request& r, const Bytes& pdu, 
       return std::nullopt;
     }
     out.is_exception = true;
-    out.exception_code = pdu[1];
+    out.exc_code = pdu[1];
     return out;
   }
   if (pdu[0] != function) {
@@ -204,10 +204,10 @@ DataStore::DataStore()
     : coils(65536, false), discrete_inputs(65536, false), holding_registers(65536, 0), input_registers(65536, 0) {}
 
 Bytes process_request(DataStore& store, const Bytes& req) {
-  if (req.empty()) return exception_pdu(0, exception_code::illegal_function);
+  if (req.empty()) return exception_pdu(0, exc_code::illegal_function);
   std::uint8_t f = req[0];
-  auto bad_value = [&] { return exception_pdu(f, exception_code::illegal_data_value); };
-  auto bad_address = [&] { return exception_pdu(f, exception_code::illegal_data_address); };
+  auto bad_value = [&] { return exception_pdu(f, exc_code::illegal_data_value); };
+  auto bad_address = [&] { return exception_pdu(f, exc_code::illegal_data_address); };
   std::lock_guard lock(store.mutex());
 
   switch (f) {
@@ -266,7 +266,7 @@ Bytes process_request(DataStore& store, const Bytes& req) {
       return Bytes(req.begin(), req.begin() + 5);
     }
   }
-  return exception_pdu(f, exception_code::illegal_function);
+  return exception_pdu(f, exc_code::illegal_function);
 }
 
 }  // namespace sekimori::modbus
