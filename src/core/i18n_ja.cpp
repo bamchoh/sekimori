@@ -485,6 +485,23 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
       {"completion code 56: the device is wrong", "終了コード 56: デバイスの指定が違います"},
       {"completion code 57: the points or the data do not fit", "終了コード 57: 点数かデータが合いません"},
       {"completion code {0}", "終了コード {0}"},
+      {"{0} bytes that are not a {1} frame; discarded", "{1} のフレームでない {0} バイトを読み捨てました"},
+      {"no node number; no response", "号機番号がないので応答しません"},
+      {"the BCC does not match the answer", "応答の BCC が合いません"},
+      {"the answer is from node {0}, expected {1}", "応答は号機 {0} からです（待っていたのは {1}）"},
+      {"response code 0401: unsupported command", "応答コード 0401: 対応していないコマンドです"},
+      {"response code 1001: command too long", "応答コード 1001: コマンドが長すぎます"},
+      {"response code 1002: command too short", "応答コード 1002: コマンドが短すぎます"},
+      {"response code 1003: the count and the data do not match", "応答コード 1003: 要素数とデータが合いません"},
+      {"response code 1100: parameter error", "応答コード 1100: パラメーターの誤りです"},
+      {"response code 1101: area type error", "応答コード 1101: 変数種別の誤りです"},
+      {"response code 1103: start address out of range", "応答コード 1103: 先頭アドレスが範囲外です"},
+      {"response code 1104: end address out of range", "応答コード 1104: 終わりのアドレスが範囲外です"},
+      {"response code {0}", "応答コード {0}"},
+      {"\"{0}\" is not a variable (C1:0003: type C0, C1, C3, 80, 81 or 83, then the address in hex)", "「{0}」は変数ではありません（C1:0003 の形。種別 C0・C1・C3・80・81・83 と、16 進のアドレス）"},
+      {"raw is MRC SRC and the data (\"0101C00000000001\")", "raw は MRC SRC とデータです（\"0101C00000000001\"）"},
+      {"command is read_attributes or read_status (use read, write, echoback, operation or raw for others)", "command は read_attributes か read_status にしてください（ほかは read・write・echoback・operation・raw）"},
+      {"operation is the instruction code and its information, 4 hex digits (\"0100\": run)", "operation は指令コードと関連情報の 16 進 4 桁です（\"0100\": 運転）"},
   };
   return m;
 }

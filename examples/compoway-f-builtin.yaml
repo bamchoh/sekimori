@@ -1,0 +1,58 @@
+# Omron CompoWay/F (a temperature controller such as the E5CN) against the built-in server, with no
+# network port. Run: sekimori-cli run examples/compoway-f-builtin.yaml
+name: Omron CompoWay/F - normal and abnormal cases
+protocol: compoway-f
+target: { type: builtin }
+node: 1
+timeout_ms: 300
+
+server:
+  node: 1
+  data:
+    C0: { 0: [253] }          # the present value (read-only)
+    C1: { 3: [250, -10] }
+
+steps:
+  - name: read the present value (C0, double word)
+    request: { read: "C0:0000" }
+    expect: { status: ok, values: [253], max_ms: 100 }
+
+  - name: the answer on the wire (STX, node, sub-address, end code, MRC SRC, MRES SRES, data, ETX, BCC)
+    request: { read: "C0:0000" }
+    expect: { response: "02 30 31 30 30 30 30 30 31 30 31 30 30 30 30 30 30 30 30 30 30 46 44 03 00" }
+
+  - name: write then read back (C1), negative values too
+    request: { write: "C1:0010", values: [300, -1] }
+  - request: { read: "C1:0010", count: 2 }
+    expect: { values: [300, -1] }
+
+  - name: the same area as words (81)
+    request: { read: "81:0003", count: 2 }
+    expect: { values: [250, -10] }
+
+  - name: C0 is read-only (response code 1100)
+    request: { write: "C0:0000", value: 1 }
+    expect: { status: exception, exception: 0x1100 }
+
+  - name: attributes, echoback and an operation command
+    request: { command: read_attributes }
+    expect: { status: ok }
+  - request: { echoback: "HELLO" }
+    expect: { status: ok }
+  - request: { operation: "0100" }
+    expect: { status: ok }
+
+  - name: the server answers a response code on purpose
+    request: { read: "C1:0003" }
+    faults: [ { action: exception, exception_code: 0x2203, function: read_variable } ]
+    expect: { status: exception, exception: 0x2203 }
+
+  - name: no answer is a timeout
+    request: { read: "C1:0003" }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }
+
+  - name: a bad BCC in the answer is an error
+    request: { read: "C1:0003" }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }

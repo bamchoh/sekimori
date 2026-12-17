@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link and the MC protocol (serial): serial, or TCP/UDP through a serial gateway; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial) and CompoWay/F: serial, or TCP/UDP through a serial gateway; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -498,6 +498,38 @@ FX3U-ENET), over TCP or UDP (no standard port; the default here is 5000). The de
 - Checked: the batch read example (M100, 12 points) of the FX3U-ENET user's manual, in binary and ASCII
   code, and its device codes. Not checked: the completion codes, the PC model code, the loopback layout,
   and any real PLC. X and Y numbers are taken as they are in the frame (FX numbers them in octal).
+
+### Omron CompoWay/F
+
+`protocol: compoway-f` is Omron's CompoWay/F, the protocol of its components (temperature controllers
+such as the E5CN / E5AN, panel meters, ...), over a serial line (or TCP / UDP through a serial gateway;
+the default port here is 2001). The server plays the component; its areas are `C0` (read-only), `C1`
+and `C3`, 65536 double words each.
+
+- Command: `STX`, node (2 decimal digits, key `node`, 0..99; `XX` broadcasts and gets no answer),
+  sub-address (`00`), SID (`0`), MRC and SRC (4 hex digits), the data, `ETX`, BCC (the XOR of the bytes
+  from the node to `ETX`). Answer: `STX`, node, sub-address, end code (2), MRC SRC, MRES SRES (4,
+  `0000` normal), the data, `ETX`, BCC. End codes are about the frame (13 BCC, 14 format, 0F FINS
+  command error); an answer with one has no MRC onwards.
+- Commands: `0101` read and `0102` write the variable area (variable type 2, address 4, bit position
+  `00`, count 4, data; types `C0` / `C1` / `C3` are 8 hex digits a value, `80` / `81` / `83` the same
+  areas as 4 digits, the low word), `0503` controller attributes (`E5CN      00D9`), `0601` status
+  (`0000`), `0801` echoback, `3005` operation command (4 hex digits, accepted, nothing done).
+- Response codes the server gives: 0401 (unsupported command), 1001 / 1002 (too long / short), 1003
+  (count and data differ), 1100 (parameter: a bit position other than 00, a write to C0), 1101 (variable
+  type), 1104 (past the area).
+- Requests: `{ read: "C1:0003", count: 2 }`, `{ write: "C1:0003", values: [250, -5] }` (values are
+  signed: double words -2147483648..4294967295, words -32768..65535), `{ command: read_attributes }`,
+  `{ command: read_status }`, `{ echoback: "TEXT" }`, `{ operation: "0100" }` and `{ raw:
+  "0101C00000000001" }` (MRC SRC and the data). The fault rules' `function:` names are
+  `read_variable`, `write_variable`, `read_attributes`, `read_status`, `echoback`, `operation`.
+- The client ends a request as `exception` on an end code other than 00 (`expect: { exception: 0x14 }`)
+  or a response code other than 0000 (`expect: { exception: 0x1101 }`).
+- Faults: `exception` answers `exception_code` as the end code when it is 0xFF or less, otherwise as the
+  response code; `wrong_unit` the next node, `wrong_function` the next SRC, `bad_checksum` a wrong BCC.
+- Checked: the frame layout, BCC example, end codes and response codes of the E5AN / E5EN
+  communications manual. Not checked: the layouts of 0503 / 0601 answers, which E5 parameters live at
+  which address (the server holds what it is given), and any real controller.
 
 ### Values that change by themselves
 
