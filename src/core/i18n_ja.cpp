@@ -15,6 +15,16 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
       {"use {0}", "{0} のどれかを使ってください"},
       {"step {0}", "ステップ {0}"},
 
+      // protocol SDK (src/core/protocol) and the protocol template (tools/protocol_template)
+      {"a datagram of {0} bytes is shorter than a frame", "{0} バイトのデータグラムは、フレームより短いです"},
+      {"a datagram of {0} bytes holds a frame of {1} bytes", "{0} バイトのデータグラムに、{1} バイトのフレームが入っています"},
+      {"not a {0} request", "{0} の要求ではありません"},
+      {"id {0} is not the one waited for ({1}); discarded", "ID {0} は待っているもの（{1}）ではないので捨てました"},
+      {"the response does not match the request (unit {0}, function {1})", "応答が要求と合いません（ユニット {0}、ファンクション {1}）"},
+      {"status {0}", "ステータス {0}"},
+      {"request must be a map: {0}", "request はマップにしてください: {0}"},
+      {"length {0} is out of range; {1} bytes discarded", "長さ {0} は範囲外です。{1} バイトを捨てました"},
+
       // protocols, values
       {"address must be 0 or more and count 1..2000", "address は 0 以上、count は 1..2000 にしてください"},
       {"not a Modbus request", "Modbus の要求ではありません"},

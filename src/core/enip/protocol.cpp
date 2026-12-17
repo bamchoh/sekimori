@@ -1,10 +1,11 @@
 #include "protocol.hpp"
 
 #include <map>
-#include <set>
 
+#include "../byte_order.hpp"
 #include "../i18n.hpp"
 #include "../protocol/request_client.hpp"
+#include "../protocol/server_base.hpp"
 #include "../yaml_util.hpp"
 #include "cip.hpp"
 
@@ -13,17 +14,6 @@ namespace sekimori::enip {
 using namespace yaml_util;
 
 namespace {
-
-void put16(Bytes& b, std::uint32_t v) {
-  b.push_back(static_cast<std::uint8_t>(v));
-  b.push_back(static_cast<std::uint8_t>(v >> 8));
-}
-void put32(Bytes& b, std::uint32_t v) {
-  put16(b, v & 0xFFFF);
-  put16(b, v >> 16);
-}
-std::uint32_t le16(const Bytes& b, std::size_t at) { return static_cast<std::uint32_t>(b[at] | b[at + 1] << 8); }
-std::uint32_t le32(const Bytes& b, std::size_t at) { return le16(b, at) | le16(b, at + 2) << 16; }
 
 const Bytes kConnectionManager = {0x20, 0x06, 0x24, 0x01};
 constexpr std::size_t kUnconnectedReply = 504;
@@ -50,95 +40,53 @@ struct Step : protocol::Request {
 // ---------------------------------------------------------------------------------------------
 // Server
 
-class Server : public protocol::Server, public std::enable_shared_from_this<Server> {
+struct Connection {
+  std::uint32_t t_o = 0;  // the id the server sends with
+  std::uint16_t serial = 0;
+};
+
+// Encapsulation packets say their length (24-byte header + length field).
+protocol::FrameCutter make_cutter() {
+  return protocol::FrameCutter([](const Bytes& b) {
+    if (b.size() < encap_header) return protocol::Measured::need_more();
+    return protocol::Measured::frame(encap_header + get_le16(b, 2));
+  });
+}
+
+struct SessionState {
+  protocol::FrameCutter cutter = make_cutter();
+  std::uint32_t handle = 0;
+  std::map<std::uint32_t, Connection> connections;  // by the O->T id the client sends with
+};
+
+class Server : public protocol::ServerBase<SessionState> {
  public:
-  Server(asio::io_context& io, protocol::ServerSettings s) : io_(io), s_(std::move(s)) {
-    if (const auto* o = dynamic_cast<const ServerConfig*>(s_.options.get())) controller_ = o->controller;
+  Server(asio::io_context& io, protocol::ServerSettings s) : ServerBase(io, std::move(s)) {
+    if (const auto* o = options<ServerConfig>()) controller_ = o->controller;
     if (!controller_) controller_ = std::make_shared<Controller>();
     if (controller_->udts.empty()) controller_->add_udt("", {});
   }
 
-  void attach(transport::ChannelPtr ch, const std::string&) override {
-    auto session = std::make_shared<Session>();
-    session->channel = ch;
-    sessions_.insert(session);
-    std::weak_ptr<Server> weak = shared_from_this();
-    std::weak_ptr<Session> ws = session;
-    std::string peer = ch->peer();
-    log(LogKind::Info, peer, {}, tr("connected"));
-    transport::ChannelEvents ev;
-    ev.on_data = [weak, ws](const Bytes& data) {
-      auto self = weak.lock();
-      auto s = ws.lock();
-      if (self && s) self->on_data(s, data);
-    };
-    ev.on_sent = [weak, peer](const Bytes& d) {
-      if (auto self = weak.lock()) self->log(LogKind::Tx, peer, d, "");
-    };
-    ev.on_closed = [weak, ws, peer](const std::string& reason) {
-      auto self = weak.lock();
-      if (!self) return;
-      self->log(LogKind::Info, peer, {}, tr("disconnected: {0}", reason));
-      if (auto s = ws.lock()) self->sessions_.erase(s);
-    };
-    ch->start(std::move(ev));
+ protected:
+  void on_data(const SessionPtr& s, const Bytes& data) override {
+    for (auto& packet : frames(s, s->cutter, data)) on_packet(s, parse_encap(packet));
   }
-
-  void stop() override {
-    auto sessions = sessions_;
-    for (auto& s : sessions) s->channel->abort();
-  }
-  void set_log(LogSink sink) override { log_ = std::move(sink); }
 
  private:
-  struct Connection {
-    std::uint32_t t_o = 0;  // the id the server sends with
-    std::uint16_t serial = 0;
-  };
-  struct Session {
-    transport::ChannelPtr channel;
-    Bytes buffer;
-    std::uint32_t handle = 0;
-    std::map<std::uint32_t, Connection> connections;  // by the O->T id the client sends with
-  };
-
-  void log(LogKind kind, const std::string& peer, Bytes data, std::string text) {
-    if (!log_) return;
-    LogEntry e;
-    e.source = "server";
-    e.kind = kind;
-    e.peer = peer;
-    e.data = std::move(data);
-    e.text = std::move(text);
-    log_(e);
-  }
-
-  void on_data(const std::shared_ptr<Session>& s, const Bytes& data) {
-    log(LogKind::Rx, s->channel->peer(), data, "");
-    if (s->channel->is_datagram()) {
-      if (data.size() >= encap_header && encap_length(data) == data.size()) on_packet(s, parse_encap(data));
-      return;
-    }
-    s->buffer.insert(s->buffer.end(), data.begin(), data.end());
-    while (std::size_t n = encap_length(s->buffer)) {
-      Bytes packet(s->buffer.begin(), s->buffer.begin() + static_cast<long>(n));
-      s->buffer.erase(s->buffer.begin(), s->buffer.begin() + static_cast<long>(n));
-      on_packet(s, parse_encap(packet));
-    }
-  }
-
-  void reply(const std::shared_ptr<Session>& s, Encap e, const std::optional<FaultRule>& rule = std::nullopt) {
+  void reply_encap(const SessionPtr& s, const Encap& e, const std::optional<FaultRule>& rule = std::nullopt) {
     Bytes out = build_encap(e);
-    if (rule && rule->action == FaultAction::BadChecksum) {
-      std::uint32_t len = le16(out, 2) - 1;  // one byte short
-      out[2] = static_cast<std::uint8_t>(len);
-      out[3] = static_cast<std::uint8_t>(len >> 8);
-    }
-    protocol::send_faulted(io_, s->channel, std::move(out), rule);
+    protocol::ResponseFaults faults;
+    faults.bad_checksum = [](Bytes& b) {
+      std::uint16_t len = static_cast<std::uint16_t>(get_le16(b, 2) - 1);  // one byte short
+      b[2] = static_cast<std::uint8_t>(len);
+      b[3] = static_cast<std::uint8_t>(len >> 8);
+    };
+    faults.finish(rule, out);
+    reply(s, std::move(out), rule);
   }
 
-  void on_packet(const std::shared_ptr<Session>& s, const Encap& req) {
-    const auto peer = s->channel->peer();
+  void on_packet(const SessionPtr& s, const Encap& req) {
+    const auto& peer = s->peer;
     Encap r;
     r.command = req.command;
     r.session = req.session;
@@ -148,53 +96,53 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
         return;
       case encap::list_identity:
         r.data = identity_item(controller_->identity, 44818);
-        reply(s, r);
+        reply_encap(s, r);
         return;
       case encap::list_services: {
         Bytes d;
-        put16(d, 1);       // version
-        put16(d, 0x0120);  // CIP over TCP, class 0/1 over UDP
+        put_le16(d, 1);       // version
+        put_le16(d, 0x0120);  // CIP over TCP, class 0/1 over UDP
         std::string name = "Communications";
         name.resize(16, '\0');
         d.insert(d.end(), name.begin(), name.end());
         r.data = build_cpf({{0x0100, d}});
-        reply(s, r);
+        reply_encap(s, r);
         return;
       }
       case encap::list_interfaces:
         r.data = build_cpf({});
-        reply(s, r);
+        reply_encap(s, r);
         return;
       case encap::register_session:
         if (req.data.size() != 4) {
           r.status = encap::invalid_length;
-        } else if (le16(req.data, 0) != 1) {
+        } else if (get_le16(req.data, 0) != 1) {
           r.status = encap::unsupported_version;
           r.data = req.data;
         } else {
           s->handle = r.session = next_handle_++;
           r.data = req.data;
-          log(LogKind::Info, peer, {}, tr("session {0} registered", s->handle));
+          log(LogKind::Info, peer, tr("session {0} registered", s->handle));
         }
-        reply(s, r);
+        reply_encap(s, r);
         return;
       case encap::unregister_session:
-        log(LogKind::Info, peer, {}, tr("session {0} unregistered", req.session));
+        log(LogKind::Info, peer, tr("session {0} unregistered", req.session));
         s->channel->close();
         return;
       case encap::send_rr_data:
       case encap::send_unit_data:
         break;
       default:
-        log(LogKind::Error, peer, {}, tr("encapsulation command 0x{0} is not supported", hex4(req.command)));
+        log(LogKind::Error, peer, tr("encapsulation command 0x{0} is not supported", hex4(req.command)));
         r.status = encap::invalid_command;
-        reply(s, r);
+        reply_encap(s, r);
         return;
     }
     if (s->handle == 0 || req.session != s->handle) {
-      log(LogKind::Error, peer, {}, tr("session handle {0} is not registered", req.session));
+      log(LogKind::Error, peer, tr("session handle {0} is not registered", req.session));
       r.status = encap::invalid_session;
-      reply(s, r);
+      reply_encap(s, r);
       return;
     }
     auto items = req.data.size() >= 6 ? parse_cpf(req.data, 6) : std::nullopt;
@@ -202,23 +150,23 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
     std::uint16_t want_addr = connected ? 0x00A1 : 0x0000, want_data = connected ? 0x00B1 : 0x00B2;
     if (!items || items->size() < 2 || (*items)[0].type != want_addr || (*items)[1].type != want_data ||
         (connected && ((*items)[0].data.size() != 4 || (*items)[1].data.size() < 2))) {
-      log(LogKind::Error, peer, {}, tr("the common packet format items are not the expected ones"));
+      log(LogKind::Error, peer, tr("the common packet format items are not the expected ones"));
       r.status = encap::incorrect_data;
-      reply(s, r);
+      reply_encap(s, r);
       return;
     }
     Bytes message = (*items)[1].data;
     std::uint32_t sequence = 0;
     Connection conn;
     if (connected) {
-      std::uint32_t id = le32((*items)[0].data, 0);
+      std::uint32_t id = get_le32((*items)[0].data, 0);
       auto it = s->connections.find(id);
       if (it == s->connections.end()) {
-        log(LogKind::Error, peer, {}, tr("connection id {0} is not open; no response", id));
+        log(LogKind::Error, peer, tr("connection id {0} is not open; no response", id));
         return;
       }
       conn = it->second;
-      sequence = le16(message, 0);
+      sequence = get_le16(message, 0);
       message.erase(message.begin(), message.begin() + 2);
     }
     auto mr = parse_mr_request(message);
@@ -235,38 +183,29 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
       } else if (to_cm && mr->service == service::forward_close) {
         out = forward_close(s, *mr);
       } else {
-        out = process(*s_.memory, *controller_, *mr, connected ? kConnectedReply : kUnconnectedReply);
+        out = process(memory(), *controller_, *mr, connected ? kConnectedReply : kUnconnectedReply);
       }
-      rule = s_.faults->select(fault_request(*s_.memory, *controller_, *mr));
+      rule = select_fault(s, fault_request(memory(), *controller_, *mr));
     }
-    if (rule) {
-      log(LogKind::Fault, peer, {}, fault_action_name(rule->action));
-      switch (rule->action) {
-        case FaultAction::Exception:
-          out.general = static_cast<std::uint8_t>(rule->exc_code);
-          out.extended.clear();
-          out.data.clear();
-          break;
-        case FaultAction::WrongTransactionId:
-          if (connected) sequence = (sequence + 1) & 0xFFFF;
-          else r.context += 1;
-          break;
-        case FaultAction::WrongUnit:
-          r.session += 1;
-          break;
-        case FaultAction::WrongFunction:
-          out.service = static_cast<std::uint8_t>(((out.service + 1) & 0x7F) | 0x80);
-          break;
-        default:
-          break;
-      }
-    }
+    protocol::ResponseFaults faults;
+    faults.exception = [&](std::uint32_t code) {
+      out.general = static_cast<std::uint8_t>(code);
+      out.extended.clear();
+      out.data.clear();
+    };
+    faults.wrong_transaction_id = [&] {
+      if (connected) sequence = (sequence + 1) & 0xFFFF;
+      else r.context += 1;
+    };
+    faults.wrong_unit = [&] { r.session += 1; };
+    faults.wrong_function = [&] { out.service = static_cast<std::uint8_t>(((out.service + 1) & 0x7F) | 0x80); };
+    faults.edit(rule);
     Bytes body = build_mr_reply(out);
     std::vector<CpfItem> reply_items;
     if (connected) {
       Bytes id, data;
-      put32(id, conn.t_o);
-      put16(data, sequence);
+      put_le32(id, conn.t_o);
+      put_le16(data, sequence);
       data.insert(data.end(), body.begin(), body.end());
       reply_items = {{0x00A1, id}, {0x00B1, data}};
     } else {
@@ -275,10 +214,10 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
     r.data = {0, 0, 0, 0, 0, 0};  // interface handle, timeout
     Bytes cpf = build_cpf(reply_items);
     r.data.insert(r.data.end(), cpf.begin(), cpf.end());
-    reply(s, r, rule);
+    reply_encap(s, r, rule);
   }
 
-  MrReply forward_open(const std::shared_ptr<Session>& s, const MrRequest& req) {
+  MrReply forward_open(const SessionPtr& s, const MrRequest& req) {
     MrReply r;
     r.service = static_cast<std::uint8_t>(req.service | 0x80);
     bool large = req.service == service::large_forward_open;
@@ -289,21 +228,21 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
       return r;
     }
     std::uint32_t o_t = next_connection_++;
-    std::uint32_t t_o = le32(d, 6);
-    std::uint16_t serial = static_cast<std::uint16_t>(le16(d, 10));
+    std::uint32_t t_o = get_le32(d, 6);
+    std::uint16_t serial = static_cast<std::uint16_t>(get_le16(d, 10));
     s->connections[o_t] = Connection{t_o, serial};
-    put32(r.data, o_t);
-    put32(r.data, t_o);
+    put_le32(r.data, o_t);
+    put_le32(r.data, t_o);
     r.data.insert(r.data.end(), d.begin() + 10, d.begin() + 18);  // serial, vendor, originator serial
-    put32(r.data, le32(d, 22));    // O->T API = RPI
-    put32(r.data, le32(d, rpi2));  // T->O API
+    put_le32(r.data, get_le32(d, 22));    // O->T API = RPI
+    put_le32(r.data, get_le32(d, rpi2));  // T->O API
     r.data.push_back(0);
     r.data.push_back(0);
-    log(LogKind::Info, s->channel->peer(), {}, tr("connection opened: O->T {0}, T->O {1}", o_t, t_o));
+    log(LogKind::Info, s->peer, tr("connection opened: O->T {0}, T->O {1}", o_t, t_o));
     return r;
   }
 
-  MrReply forward_close(const std::shared_ptr<Session>& s, const MrRequest& req) {
+  MrReply forward_close(const SessionPtr& s, const MrRequest& req) {
     MrReply r;
     r.service = static_cast<std::uint8_t>(req.service | 0x80);
     const Bytes& d = req.data;
@@ -311,7 +250,7 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
       r.general = status::not_enough_data;
       return r;
     }
-    std::uint16_t serial = static_cast<std::uint16_t>(le16(d, 2));
+    std::uint16_t serial = static_cast<std::uint16_t>(get_le16(d, 2));
     for (auto it = s->connections.begin(); it != s->connections.end();) {
       it = it->second.serial == serial ? s->connections.erase(it) : std::next(it);
     }
@@ -327,13 +266,9 @@ class Server : public protocol::Server, public std::enable_shared_from_this<Serv
     return buf;
   }
 
-  asio::io_context& io_;
-  protocol::ServerSettings s_;
   std::shared_ptr<Controller> controller_;
   std::uint32_t next_handle_ = 0x10000001;
   std::uint32_t next_connection_ = 0x20000001;
-  std::set<std::shared_ptr<Session>> sessions_;
-  LogSink log_;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -378,9 +313,9 @@ class Client : public protocol::RequestClient {
     if (cfg_.connected) {
       e.command = encap::send_unit_data;
       Bytes id, data;
-      put32(id, o_t_);
+      put_le32(id, o_t_);
       sequence_ = static_cast<std::uint16_t>(sequence_ + 1);
-      put16(data, sequence_);
+      put_le16(data, sequence_);
       data.insert(data.end(), message.begin(), message.end());
       e.data = {0, 0, 0, 0, 0, 0};
       Bytes cpf = build_cpf({{0x00A1, id}, {0x00B1, data}});
@@ -412,7 +347,7 @@ class Client : public protocol::RequestClient {
     u.service = service::unconnected_send;
     u.path = kConnectionManager;
     u.data = {0x0A, 0x05};  // priority / tick time, timeout ticks
-    put16(u.data, static_cast<std::uint32_t>(message.size()));
+    put_le16(u.data, static_cast<std::uint32_t>(message.size()));
     u.data.insert(u.data.end(), message.begin(), message.end());
     if (message.size() % 2) u.data.push_back(0);
     u.data.push_back(1);  // route path: one word
@@ -437,16 +372,16 @@ class Client : public protocol::RequestClient {
     fo.path = kConnectionManager;
     Bytes& d = fo.data;
     d = {0x0A, 0x05};
-    put32(d, 0);                     // O->T id: the server picks it
-    put32(d, t_o_ = 0x5E000001 + (serial_ << 1));
-    put16(d, ++serial_);             // connection serial
-    put16(d, 0x1337);                // vendor
-    put32(d, 0x5E4B1A00);            // originator serial
+    put_le32(d, 0);                     // O->T id: the server picks it
+    put_le32(d, t_o_ = 0x5E000001 + (serial_ << 1));
+    put_le16(d, ++serial_);             // connection serial
+    put_le16(d, 0x1337);                // vendor
+    put_le32(d, 0x5E4B1A00);            // originator serial
     d.insert(d.end(), {0x03, 0, 0, 0});    // timeout multiplier, reserved
-    put32(d, 2000000);               // O->T RPI (µs)
-    put16(d, 0x43F4);                // point to point, 500 bytes
-    put32(d, 2000000);               // T->O RPI
-    put16(d, 0x43F4);
+    put_le32(d, 2000000);               // O->T RPI (µs)
+    put_le16(d, 0x43F4);                // point to point, 500 bytes
+    put_le32(d, 2000000);               // T->O RPI
+    put_le16(d, 0x43F4);
     d.push_back(0xA3);               // class 3, application object
     Bytes path = {0x01, static_cast<std::uint8_t>(cfg_.slot.value_or(0)), 0x20, 0x02, 0x24, 0x01};
     d.push_back(static_cast<std::uint8_t>(path.size() / 2));
@@ -494,7 +429,7 @@ class Client : public protocol::RequestClient {
         fail(tr("Forward Open failed: {0}", status_text(reply->general, reply->extended)), packet);
         return;
       }
-      o_t_ = le32(reply->data, 0);
+      o_t_ = get_le32(reply->data, 0);
       log(LogKind::Info, {}, tr("connection opened: O->T {0}, T->O {1}", o_t_, t_o_));
       handshake_done();
       return;
@@ -545,7 +480,7 @@ class Client : public protocol::RequestClient {
         fail(tr("the common packet format items are not the expected ones"), packet);
         return;
       }
-      std::uint32_t seq = le16((*items)[1].data, 0);
+      std::uint32_t seq = get_le16((*items)[1].data, 0);
       if (seq != sequence_) {
         log(LogKind::Info, {}, tr("sequence count {0} is not the one waited for ({1}); discarded", seq, sequence_));
         return;
@@ -575,13 +510,13 @@ class Client : public protocol::RequestClient {
     }
     if (step.reads_tag) {
       const Bytes& d = reply->data;
-      std::uint16_t code = d.size() >= 2 ? static_cast<std::uint16_t>(le16(d, 0)) : 0;
+      std::uint16_t code = d.size() >= 2 ? static_cast<std::uint16_t>(get_le16(d, 0)) : 0;
       if (code == kStructType && d.size() >= 4) {
         // A structure: STRING values as text, any other structure as its bytes.
-        std::uint16_t handle = static_cast<std::uint16_t>(le16(d, 2));
+        std::uint16_t handle = static_cast<std::uint16_t>(get_le16(d, 2));
         if (handle == kStringHandle && (d.size() - 4) % 88 == 0) {
           for (std::size_t at = 4; at < d.size(); at += 88) {
-            std::size_t len = std::min<std::size_t>(le32(d, at), 82);
+            std::size_t len = std::min<std::size_t>(get_le32(d, at), 82);
             r.values.push_back(std::string(d.begin() + static_cast<long>(at + 4), d.begin() + static_cast<long>(at + 4 + len)));
           }
         } else {
@@ -773,7 +708,7 @@ class EnipProtocol : public protocol::Protocol {
     if (n["read"]) {
       m.service = service::read_tag;
       m.path = symbolic_path(tag_text(n["read"], "read"));
-      put16(m.data, n["count"] ? static_cast<std::uint32_t>(integer_in(n["count"], "count", 1, 65535)) : 1);
+      put_le16(m.data, n["count"] ? static_cast<std::uint32_t>(integer_in(n["count"], "count", 1, 65535)) : 1);
       step->reads_tag = true;
       return step;
     }
@@ -793,7 +728,7 @@ class EnipProtocol : public protocol::Protocol {
       }
       auto bit = static_cast<std::uint32_t>(integer_in(n["bit"], "bit", 0, static_cast<long long>(size * 8 - 1)));
       bool on = integer_in(n["value"], "value", 0, 1) == 1;
-      put16(m.data, static_cast<std::uint32_t>(size));
+      put_le16(m.data, static_cast<std::uint32_t>(size));
       for (std::size_t k = 0; k < size; ++k) m.data.push_back(on && bit / 8 == k ? static_cast<std::uint8_t>(1u << (bit % 8)) : 0);
       for (std::size_t k = 0; k < size; ++k) m.data.push_back(!on && bit / 8 == k ? static_cast<std::uint8_t>(~(1u << (bit % 8))) : 0xFF);
       return step;
@@ -810,12 +745,12 @@ class EnipProtocol : public protocol::Protocol {
       } else {
         texts.push_back(text(v, "value"));
       }
-      put16(m.data, kStructType);
-      put16(m.data, kStringHandle);
-      put16(m.data, static_cast<std::uint32_t>(texts.size()));
+      put_le16(m.data, kStructType);
+      put_le16(m.data, kStringHandle);
+      put_le16(m.data, static_cast<std::uint32_t>(texts.size()));
       for (const auto& t : texts) {
         if (t.size() > 82) fail(v, "a STRING holds at most 82 characters");
-        put32(m.data, static_cast<std::uint32_t>(t.size()));
+        put_le32(m.data, static_cast<std::uint32_t>(t.size()));
         Bytes data(84, 0);
         std::copy(t.begin(), t.end(), data.begin());
         m.data.insert(m.data.end(), data.begin(), data.end());
@@ -841,8 +776,8 @@ class EnipProtocol : public protocol::Protocol {
           if (!v.is_number_integer()) type = protocol::ValueType::Real;
         }
       }
-      put16(m.data, dword ? kDword : type_code(type));
-      put16(m.data, static_cast<std::uint32_t>(values.size()));
+      put_le16(m.data, dword ? kDword : type_code(type));
+      put_le16(m.data, static_cast<std::uint32_t>(values.size()));
       protocol::Memory one({{"v", type, static_cast<std::uint32_t>(values.size())}});
       for (std::size_t i = 0; i < values.size(); ++i) {
         std::string error = one.set_json(0, i, values[i]);

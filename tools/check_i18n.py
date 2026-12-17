@@ -2,7 +2,8 @@
 """Every English message template in src must have a Japanese entry in i18n_ja.cpp.
 
 Templates are the first string literal (adjacent literals joined) passed to tr(), fail(),
-or after the node argument of fail(). Run from the repository root.
+or after the node argument of fail(). The protocol template (tools/protocol_template) is checked
+too: a protocol made from it starts with its messages. Run from the repository root.
 """
 import pathlib
 import re
@@ -27,7 +28,8 @@ for m in re.finditer(rf'\{{\s*({JOINED})\s*,\s*{JOINED}\s*\}}', text):
     catalog.add(literal_value(m.group(1)))
 
 used = {}
-for path in sorted((root / "src").rglob("*.[ch]pp")):
+sources = sorted((root / "src").rglob("*.[ch]pp")) + sorted((root / "tools" / "protocol_template").rglob("*.[ch]pp"))
+for path in sources:
     if path == catalog_file:
         continue
     src = path.read_text(encoding="utf-8")

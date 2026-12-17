@@ -6,21 +6,12 @@
 #include <ctime>
 #include <cstdio>
 
+#include "../byte_order.hpp"
 #include "../i18n.hpp"
 
 namespace sekimori::fins {
 
 namespace {
-
-std::uint16_t be16(const Bytes& b, std::size_t at) { return static_cast<std::uint16_t>(b[at] << 8 | b[at + 1]); }
-void put16(Bytes& b, std::uint32_t v) {
-  b.push_back(static_cast<std::uint8_t>(v >> 8));
-  b.push_back(static_cast<std::uint8_t>(v));
-}
-void put32(Bytes& b, std::uint32_t v) {
-  put16(b, v >> 16);
-  put16(b, v & 0xFFFF);
-}
 
 struct CommandName {
   std::uint16_t code;
@@ -72,7 +63,7 @@ std::uint64_t remaining(const protocol::Memory& m, const Address& a) {
 
 // Reads area code + address(2) + bit(1) at p[at] and checks `count` fits.
 std::uint16_t place(const protocol::Memory& m, const Bytes& p, std::size_t at, std::uint64_t count, Address& out) {
-  auto a = decode_address(p[at], be16(p, at + 1), p[at + 3]);
+  auto a = decode_address(p[at], get_be16(p, at + 1), p[at + 3]);
   if (!a) return end::no_area;
   if (a->word >= m.areas()[a->area].size || a->bit > 15 || (!a->is_bit && a->bit != 0)) return end::address_range;
   if (count > remaining(m, *a)) return end::address_exceeds;
@@ -96,7 +87,7 @@ void read_into(const protocol::Memory& m, const Address& a, std::uint64_t count,
     if (a.is_bit) {
       data.push_back(get_bit(m, a, i) ? 1 : 0);
     } else {
-      put16(data, static_cast<std::uint32_t>(m.get(a.area, a.word + i) & 0xFFFF));
+      put_be16(data, static_cast<std::uint32_t>(m.get(a.area, a.word + i) & 0xFFFF));
     }
   }
 }
@@ -205,7 +196,7 @@ Header reply_header(const Header& h) {
 Bytes build_frame(const Frame& f) {
   const Header& h = f.header;
   Bytes out{h.icf, h.rsv, h.gct, h.dna, h.da1, h.da2, h.sna, h.sa1, h.sa2, h.sid};
-  put16(out, f.command);
+  put_be16(out, f.command);
   out.insert(out.end(), f.rest.begin(), f.rest.end());
   return out;
 }
@@ -221,7 +212,7 @@ std::optional<Frame> parse_frame(const Bytes& b, std::string& error) {
   }
   Frame f;
   f.header = Header{b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9]};
-  f.command = be16(b, header_size);
+  f.command = get_be16(b, header_size);
   f.rest.assign(b.begin() + header_size + 2, b.end());
   return f;
 }
@@ -279,7 +270,7 @@ std::optional<Bytes> encode_address(const Address& a) {
     if (a.is_bit && c.bit_code == 0) return std::nullopt;
     std::uint32_t word = a.area == kCnt ? a.word + 0x8000 : a.word;
     Bytes out{a.is_bit ? c.bit_code : c.word_code};
-    put16(out, word);
+    put_be16(out, word);
     out.push_back(a.is_bit ? a.bit : 0);
     return out;
   }
@@ -317,7 +308,7 @@ std::uint16_t process(protocol::Memory& m, std::uint16_t command, const Bytes& p
     case cmd::memory_read: {
       if (p.size() < 6) return end::too_short;
       if (p.size() > 6) return end::too_long;
-      std::uint16_t count = be16(p, 4);
+      std::uint16_t count = get_be16(p, 4);
       if (count > max_read) return end::response_too_long;
       Address a;
       if (auto e = place(m, p, 0, count, a)) return e;
@@ -326,7 +317,7 @@ std::uint16_t process(protocol::Memory& m, std::uint16_t command, const Bytes& p
     }
     case cmd::memory_write: {
       if (p.size() < 6) return end::too_short;
-      std::uint16_t count = be16(p, 4);
+      std::uint16_t count = get_be16(p, 4);
       Address a;
       if (auto e = place(m, p, 0, count, a)) return e;
       std::size_t need = a.is_bit ? count : static_cast<std::size_t>(count) * 2;
@@ -335,7 +326,7 @@ std::uint16_t process(protocol::Memory& m, std::uint16_t command, const Bytes& p
         if (a.is_bit) {
           set_bit(m, a, i, p[6 + i] & 1);
         } else {
-          m.set(a.area, a.word + i, be16(p, 6 + 2 * static_cast<std::size_t>(i)));
+          m.set(a.area, a.word + i, get_be16(p, 6 + 2 * static_cast<std::size_t>(i)));
         }
       }
       return end::normal;
@@ -343,11 +334,11 @@ std::uint16_t process(protocol::Memory& m, std::uint16_t command, const Bytes& p
     case cmd::memory_fill: {
       if (p.size() < 8) return end::too_short;
       if (p.size() > 8) return end::too_long;
-      std::uint16_t count = be16(p, 4);
+      std::uint16_t count = get_be16(p, 4);
       Address a;
       if (auto e = place(m, p, 0, count, a)) return e;
       if (a.is_bit) return end::no_area;
-      for (std::uint16_t i = 0; i < count; ++i) m.set(a.area, a.word + i, be16(p, 6));
+      for (std::uint16_t i = 0; i < count; ++i) m.set(a.area, a.word + i, get_be16(p, 6));
       return end::normal;
     }
     case cmd::multiple_read: {
@@ -383,9 +374,9 @@ FaultRequest fault_request(std::uint16_t command, const Bytes& p, std::uint8_t n
   q.unit = node;
   bool with_count = command == cmd::memory_read || command == cmd::memory_write || command == cmd::memory_fill;
   if ((!with_count && command != cmd::multiple_read) || p.size() < 4) return q;
-  auto a = decode_address(p[0], be16(p, 1), p[3]);
+  auto a = decode_address(p[0], get_be16(p, 1), p[3]);
   if (!a) return q;
-  std::uint32_t count = with_count && p.size() >= 6 ? be16(p, 4) : 1;
+  std::uint32_t count = with_count && p.size() >= 6 ? get_be16(p, 4) : 1;
   q.area = memory_areas()[a->area].name;
   q.address = a->word;
   // Words touched: a bit access counts the words its bits are in.
@@ -397,9 +388,9 @@ namespace tcp {
 
 Bytes wrap(std::uint32_t command, const Bytes& payload, std::uint32_t error) {
   Bytes out{'F', 'I', 'N', 'S'};
-  put32(out, static_cast<std::uint32_t>(payload.size() + 8));
-  put32(out, command);
-  put32(out, error);
+  put_be32(out, static_cast<std::uint32_t>(payload.size() + 8));
+  put_be32(out, command);
+  put_be32(out, error);
   out.insert(out.end(), payload.begin(), payload.end());
   return out;
 }
@@ -412,7 +403,7 @@ bool Framer::feed(const Bytes& data, std::vector<Packet>& out, std::string& erro
       buffer_.clear();
       return false;
     }
-    std::uint32_t length = static_cast<std::uint32_t>(be16(buffer_, 4)) << 16 | be16(buffer_, 6);
+    std::uint32_t length = get_be32(buffer_, 4);
     if (length < 8 || length > max_frame + 8) {
       error = tr("FINS/TCP length {0} is out of range", length);
       buffer_.clear();
@@ -420,8 +411,8 @@ bool Framer::feed(const Bytes& data, std::vector<Packet>& out, std::string& erro
     }
     if (buffer_.size() < 8 + length) break;
     Packet p;
-    p.command = static_cast<std::uint32_t>(be16(buffer_, 8)) << 16 | be16(buffer_, 10);
-    p.error = static_cast<std::uint32_t>(be16(buffer_, 12)) << 16 | be16(buffer_, 14);
+    p.command = get_be32(buffer_, 8);
+    p.error = get_be32(buffer_, 12);
     p.payload.assign(buffer_.begin() + 16, buffer_.begin() + 8 + length);
     buffer_.erase(buffer_.begin(), buffer_.begin() + 8 + length);
     out.push_back(std::move(p));

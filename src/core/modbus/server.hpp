@@ -4,14 +4,11 @@
 // a serial port, or one end of a loopback pair.
 #include <memory>
 #include <optional>
-#include <set>
 
 #include <asio.hpp>
 
 #include "../fault.hpp"
-#include "../log.hpp"
-#include "../protocol/protocol.hpp"
-#include "../transport/channel.hpp"
+#include "../protocol/server_base.hpp"
 #include "frame.hpp"
 #include "pdu.hpp"
 
@@ -23,36 +20,32 @@ struct ServerOptions {
   int rtu_gap_ms = 20;               // RTU: a gap this long ends a frame of unknown length
 };
 
-class Server : public protocol::Server, public std::enable_shared_from_this<Server> {
+// Per channel: Modbus keeps its own framer (RTU cuts frames by gaps as well as by length).
+struct SessionState {
+  std::optional<Framer> framer;
+  std::shared_ptr<asio::steady_timer> gap;
+};
+
+class Server : public protocol::ServerBase<SessionState> {
  public:
   // memory: laid out as memory_areas() (made when null).
   static std::shared_ptr<Server> create(asio::io_context& io, ServerOptions options,
                                         std::shared_ptr<protocol::Memory> memory = nullptr,
                                         std::shared_ptr<FaultInjector> faults = nullptr);
+  Server(asio::io_context& io, ServerOptions options, protocol::ServerSettings settings)
+      : ServerBase(io, std::move(settings)), options_(options) {}
 
-  void attach(transport::ChannelPtr channel, const std::string& role = "main") override;
-  // Closes every attached channel.
-  void stop() override;
-
-  void set_log(LogSink sink) override { log_ = std::move(sink); }
-  protocol::Memory& memory() { return *store_; }
-  FaultInjector& faults() { return *faults_; }
-  std::size_t channel_count() const { return sessions_.size(); }
+ protected:
+  void on_attached(const SessionPtr& s) override;
+  void on_data(const SessionPtr& s, const Bytes& data) override;
+  void on_closed(const SessionPtr& s) override;
 
  private:
-  struct Session;
-  Server(asio::io_context& io, ServerOptions options, std::shared_ptr<protocol::Memory> store,
-         std::shared_ptr<FaultInjector> faults);
-  void on_frame(const std::shared_ptr<Session>& s, const Bytes& frame);
-  void respond(const std::shared_ptr<Session>& s, const Adu& request, Bytes response_pdu);
-  void log(LogKind kind, const std::string& peer, Bytes data, std::string text);
+  void cut(const SessionPtr& s, const Framer::Output& out);
+  void on_frame(const SessionPtr& s, const Bytes& frame);
+  void respond(const SessionPtr& s, const Adu& request, Bytes response_pdu);
 
-  asio::io_context& io_;
   ServerOptions options_;
-  std::shared_ptr<protocol::Memory> store_;
-  std::shared_ptr<FaultInjector> faults_;
-  std::set<std::shared_ptr<Session>> sessions_;
-  LogSink log_;
 };
 
 }  // namespace sekimori::modbus

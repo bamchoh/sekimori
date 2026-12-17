@@ -2,6 +2,7 @@
 
 #include <cstdio>
 
+#include "../byte_order.hpp"
 #include "../i18n.hpp"
 
 namespace sekimori::slmp::ascii {
@@ -13,12 +14,6 @@ int digit(std::uint8_t c) {
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
   return -1;
-}
-
-std::uint32_t le16(const Bytes& b, std::size_t at) { return static_cast<std::uint32_t>(b[at] | b[at + 1] << 8); }
-void put16(Bytes& b, std::uint32_t v) {
-  b.push_back(static_cast<std::uint8_t>(v));
-  b.push_back(static_cast<std::uint8_t>(v >> 8));
 }
 
 void put_hex(Bytes& out, std::uint32_t v, int width) {
@@ -70,7 +65,7 @@ struct In {
     for (const auto& d : devices()) {
       if (code_text(d) == code) {
         std::uint32_t n = radix(6, d.hex ? 16 : 10);
-        put16(out, n & 0xFFFF);
+        put_le16(out, n & 0xFFFF);
         out.push_back(static_cast<std::uint8_t>(n >> 16));
         out.push_back(d.code);
         return;
@@ -98,7 +93,7 @@ struct Bin {
   std::uint32_t u16() {
     if (!need(2)) return 0;
     at += 2;
-    return le16(b, at - 2);
+    return get_le16(b, at - 2);
   }
   std::uint32_t u32() { return u16() | u16() << 16; }
   // binary device (3 + 1) -> code (2) + number (6)
@@ -232,8 +227,8 @@ std::optional<Bytes> request_from_text(const Bytes& text, std::uint16_t& end_cod
     end_code = in.bad;
     return std::nullopt;
   }
-  put16(out, command);
-  put16(out, sub);
+  put_le16(out, command);
+  put_le16(out, sub);
   bool bits = sub & 1;
   if (device_command(command) && sub > 1) {
     end_code = end::unsupported;  // the long forms have no ASCII code here
@@ -244,7 +239,7 @@ std::optional<Bytes> request_from_text(const Bytes& text, std::uint16_t& end_cod
     case cmd::batch_write: {
       in.device(out);
       std::uint32_t points = in.hex(4);
-      put16(out, points);
+      put_le16(out, points);
       if (command == cmd::batch_write && !in.bad) {
         if (bits) {
           for (std::uint32_t i = 0; i < points; i += 2) {
@@ -252,7 +247,7 @@ std::optional<Bytes> request_from_text(const Bytes& text, std::uint16_t& end_cod
             out.push_back(static_cast<std::uint8_t>(hi << 4 | lo));
           }
         } else {
-          for (std::uint32_t i = 0; i < points && !in.bad; ++i) put16(out, in.hex(4));
+          for (std::uint32_t i = 0; i < points && !in.bad; ++i) put_le16(out, in.hex(4));
         }
       }
       break;
@@ -278,20 +273,20 @@ std::optional<Bytes> request_from_text(const Bytes& text, std::uint16_t& end_cod
         out.push_back(static_cast<std::uint8_t>(dwords));
         for (std::uint32_t i = 0; i < words && !in.bad; ++i) {
           in.device(out);
-          put16(out, in.hex(4));
+          put_le16(out, in.hex(4));
         }
         for (std::uint32_t i = 0; i < dwords && !in.bad; ++i) {
           in.device(out);
           std::uint32_t v = in.hex(8);
-          put16(out, v & 0xFFFF);
-          put16(out, v >> 16);
+          put_le16(out, v & 0xFFFF);
+          put_le16(out, v >> 16);
         }
       }
       break;
     }
     case cmd::loopback: {
       std::uint32_t n = in.hex(4);
-      put16(out, n);
+      put_le16(out, n);
       if (!in.bad && in.at + n > text.size()) in.bad = end::length;
       if (!in.bad) {
         out.insert(out.end(), text.begin() + static_cast<long>(in.at), text.begin() + static_cast<long>(in.at + n));
@@ -408,37 +403,37 @@ std::optional<Bytes> request_to_text(const Bytes& body, std::string& error) {
 Bytes response_to_text(const Bytes& body, const Bytes& data) {
   Bytes out;
   if (body.size() < 4) return out;
-  std::uint16_t command = static_cast<std::uint16_t>(le16(body, 0));
-  bool bits = le16(body, 2) & 1;
+  std::uint16_t command = static_cast<std::uint16_t>(get_le16(body, 0));
+  bool bits = get_le16(body, 2) & 1;
   switch (command) {
     case cmd::batch_read: {
       if (bits) {
-        std::uint32_t points = body.size() >= 10 ? le16(body, 8) : 0;
+        std::uint32_t points = body.size() >= 10 ? get_le16(body, 8) : 0;
         for (std::uint32_t i = 0; i < points && i / 2 < data.size(); ++i) {
           std::uint8_t b = data[i / 2];
           out.push_back(static_cast<std::uint8_t>('0' + ((i % 2 == 0 ? b >> 4 : b) & 1)));
         }
       } else {
-        for (std::size_t i = 0; i + 1 < data.size(); i += 2) put_hex(out, le16(data, i), 4);
+        for (std::size_t i = 0; i + 1 < data.size(); i += 2) put_hex(out, get_le16(data, i), 4);
       }
       break;
     }
     case cmd::random_read: {
       std::uint32_t words = body.size() >= 6 ? body[4] : 0;
       std::size_t at = 0;
-      for (std::uint32_t i = 0; i < words && at + 2 <= data.size(); ++i, at += 2) put_hex(out, le16(data, at), 4);
-      for (; at + 4 <= data.size(); at += 4) put_hex(out, le16(data, at) | le16(data, at + 2) << 16, 8);
+      for (std::uint32_t i = 0; i < words && at + 2 <= data.size(); ++i, at += 2) put_hex(out, get_le16(data, at), 4);
+      for (; at + 4 <= data.size(); at += 4) put_hex(out, get_le32(data, at), 8);
       break;
     }
     case cmd::read_type_name:
       if (data.size() >= 18) {
         out.insert(out.end(), data.begin(), data.begin() + 16);
-        put_hex(out, le16(data, 16), 4);
+        put_hex(out, get_le16(data, 16), 4);
       }
       break;
     case cmd::loopback:
       if (data.size() >= 2) {
-        put_hex(out, le16(data, 0), 4);
+        put_hex(out, get_le16(data, 0), 4);
         out.insert(out.end(), data.begin() + 2, data.end());
       }
       break;
@@ -452,27 +447,27 @@ Bytes response_to_text(const Bytes& body, const Bytes& data) {
 std::optional<Bytes> response_from_text(const Bytes& body, const Bytes& text, std::string& error) {
   In in{text, 0, 0};
   Bytes out;
-  std::uint16_t command = body.size() >= 4 ? static_cast<std::uint16_t>(le16(body, 0)) : 0;
-  bool bits = body.size() >= 4 && (le16(body, 2) & 1);
+  std::uint16_t command = body.size() >= 4 ? static_cast<std::uint16_t>(get_le16(body, 0)) : 0;
+  bool bits = body.size() >= 4 && (get_le16(body, 2) & 1);
   switch (command) {
     case cmd::batch_read:
       if (bits) {
-        std::uint32_t points = body.size() >= 10 ? le16(body, 8) : 0;
+        std::uint32_t points = body.size() >= 10 ? get_le16(body, 8) : 0;
         for (std::uint32_t i = 0; i < points; i += 2) {
           std::uint32_t hi = in.radix(1, 2), lo = i + 1 < points ? in.radix(1, 2) : 0;
           out.push_back(static_cast<std::uint8_t>(hi << 4 | lo));
         }
       } else {
-        while (!in.bad && in.at < text.size()) put16(out, in.hex(4));
+        while (!in.bad && in.at < text.size()) put_le16(out, in.hex(4));
       }
       break;
     case cmd::random_read: {
       std::uint32_t words = body.size() >= 6 ? body[4] : 0, dwords = body.size() >= 6 ? body[5] : 0;
-      for (std::uint32_t i = 0; i < words; ++i) put16(out, in.hex(4));
+      for (std::uint32_t i = 0; i < words; ++i) put_le16(out, in.hex(4));
       for (std::uint32_t i = 0; i < dwords; ++i) {
         std::uint32_t v = in.hex(8);
-        put16(out, v & 0xFFFF);
-        put16(out, v >> 16);
+        put_le16(out, v & 0xFFFF);
+        put_le16(out, v >> 16);
       }
       break;
     }
@@ -483,11 +478,11 @@ std::optional<Bytes> response_from_text(const Bytes& body, const Bytes& text, st
       }
       out.assign(text.begin(), text.begin() + 16);
       in.at = 16;
-      put16(out, in.hex(4));
+      put_le16(out, in.hex(4));
       break;
     case cmd::loopback: {
       std::uint32_t n = in.hex(4);
-      put16(out, n);
+      put_le16(out, n);
       if (!in.bad && in.at + n == text.size()) {
         out.insert(out.end(), text.begin() + static_cast<long>(in.at), text.end());
         in.at = text.size();

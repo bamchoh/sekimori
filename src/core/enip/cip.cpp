@@ -4,26 +4,12 @@
 #include <cstdio>
 #include <cstring>
 
+#include "../byte_order.hpp"
 #include "../i18n.hpp"
 
 namespace sekimori::enip {
 
 namespace {
-
-std::uint32_t le16(const Bytes& b, std::size_t at) { return static_cast<std::uint32_t>(b[at] | b[at + 1] << 8); }
-std::uint32_t le32(const Bytes& b, std::size_t at) { return le16(b, at) | le16(b, at + 2) << 16; }
-void put16(Bytes& b, std::uint32_t v) {
-  b.push_back(static_cast<std::uint8_t>(v));
-  b.push_back(static_cast<std::uint8_t>(v >> 8));
-}
-void put32(Bytes& b, std::uint32_t v) {
-  put16(b, v & 0xFFFF);
-  put16(b, v >> 16);
-}
-void put64(Bytes& b, std::uint64_t v) {
-  put32(b, static_cast<std::uint32_t>(v));
-  put32(b, static_cast<std::uint32_t>(v >> 32));
-}
 
 struct ServiceName {
   std::uint8_t code;
@@ -63,13 +49,13 @@ Bytes short_string(const std::string& s) {
 
 Bytes identity_attributes(const Identity& id) {
   Bytes out;
-  put16(out, id.vendor);
-  put16(out, id.device_type);
-  put16(out, id.product_code);
+  put_le16(out, id.vendor);
+  put_le16(out, id.device_type);
+  put_le16(out, id.product_code);
   out.push_back(id.major);
   out.push_back(id.minor);
-  put16(out, id.status);
-  put32(out, id.serial);
+  put_le16(out, id.status);
+  put_le32(out, id.serial);
   Bytes name = short_string(id.product_name);
   out.insert(out.end(), name.begin(), name.end());
   return out;
@@ -88,9 +74,9 @@ MrReply tag_service(protocol::Memory& m, const Controller& c, const MrRequest& r
       bool fragmented = req.service == service::read_tag_fragmented;
       if (d.size() < (fragmented ? 6u : 2u)) return fail(req.service, status::not_enough_data);
       if (d.size() > (fragmented ? 6u : 2u)) return fail(req.service, status::too_much_data);
-      std::size_t count = std::max<std::size_t>(le16(d, 0), 1);
+      std::size_t count = std::max<std::size_t>(get_le16(d, 0), 1);
       if (count > t.available) return fail(req.service, status::general, {status::ext_range});
-      std::size_t offset = fragmented ? le32(d, 2) : 0;
+      std::size_t offset = fragmented ? get_le32(d, 2) : 0;
       std::size_t total = count * size;
       if (offset > total) return fail(req.service, status::too_much_data);
       std::size_t room = max_reply > type.size() ? max_reply - type.size() : 0;
@@ -113,15 +99,15 @@ MrReply tag_service(protocol::Memory& m, const Controller& c, const MrRequest& r
     case service::write_tag_fragmented: {
       bool fragmented = req.service == service::write_tag_fragmented;
       if (d.size() < 2) return fail(req.service, status::not_enough_data);
-      std::size_t tsize = le16(d, 0) == kStructType ? 4 : 2;
+      std::size_t tsize = get_le16(d, 0) == kStructType ? 4 : 2;
       std::size_t head = tsize + 2 + (fragmented ? 4 : 0);
       if (d.size() < head) return fail(req.service, status::not_enough_data);
       if (!std::equal(type.begin(), type.end(), d.begin(), d.begin() + static_cast<long>(tsize)) || tsize != type.size()) {
         return fail(req.service, status::general, {status::ext_type});
       }
-      std::size_t count = std::max<std::size_t>(le16(d, tsize), 1);
+      std::size_t count = std::max<std::size_t>(get_le16(d, tsize), 1);
       if (count > t.available) return fail(req.service, status::general, {status::ext_range});
-      std::size_t offset = fragmented ? le32(d, tsize + 2) : 0;
+      std::size_t offset = fragmented ? get_le32(d, tsize + 2) : 0;
       std::size_t total = count * size;
       std::size_t got = d.size() - head;
       // Bytes after the values of a Write Tag are ignored (pycomm3 1.2 sends its request twice in one
@@ -144,7 +130,7 @@ MrReply tag_service(protocol::Memory& m, const Controller& c, const MrRequest& r
     case service::read_modify_write: {
       // mask size, OR mask, AND mask: value = (value | OR) & AND, for an integer or a BOOL array's DWORD
       if (d.size() < 2) return fail(req.service, status::not_enough_data);
-      std::size_t n = le16(d, 0);
+      std::size_t n = get_le16(d, 0);
       if (t.udt >= 0 || protocol::is_real(t.atomic) || n != size || (!t.dword && t.atomic == protocol::ValueType::Bool)) {
         return fail(req.service, status::general, {status::ext_type});
       }
@@ -169,7 +155,7 @@ MrReply symbol_list(const Controller& c, const MrRequest& req, const std::string
                     std::size_t max_reply) {
   const Bytes& d = req.data;
   if (d.size() < 2) return fail(req.service, status::not_enough_data);
-  std::size_t n = le16(d, 0);
+  std::size_t n = get_le16(d, 0);
   if (d.size() != 2 + 2 * n) return fail(req.service, n * 2 + 2 > d.size() ? status::not_enough_data : status::too_much_data);
   struct Symbol {
     std::uint32_t instance;
@@ -202,23 +188,23 @@ MrReply symbol_list(const Controller& c, const MrRequest& req, const std::string
   for (const auto& s : symbols) {
     if (s.instance < start) continue;
     Bytes entry;
-    put32(entry, s.instance);
+    put_le32(entry, s.instance);
     for (std::size_t k = 0; k < n; ++k) {
-      std::uint32_t attr = le16(d, 2 + 2 * k);
+      std::uint32_t attr = get_le16(d, 2 + 2 * k);
       switch (attr) {
         case 1:
-          put16(entry, static_cast<std::uint32_t>(s.name.size()));
+          put_le16(entry, static_cast<std::uint32_t>(s.name.size()));
           entry.insert(entry.end(), s.name.begin(), s.name.end());
           break;
-        case 2: put16(entry, s.tag ? c.symbol_type(*s.tag) : 0x1068); break;  // a program: 0x1068 as in Logix
-        case 7: put16(entry, s.tag ? c.symbol_size(*s.tag) : 0); break;
+        case 2: put_le16(entry, s.tag ? c.symbol_type(*s.tag) : 0x1068); break;  // a program: 0x1068 as in Logix
+        case 7: put_le16(entry, s.tag ? c.symbol_size(*s.tag) : 0); break;
         case 8:
-          put32(entry, s.tag ? c.symbol_dim(*s.tag) : 0);
-          put32(entry, 0);
-          put32(entry, 0);
+          put_le32(entry, s.tag ? c.symbol_dim(*s.tag) : 0);
+          put_le32(entry, 0);
+          put_le32(entry, 0);
           break;
         case 10: entry.push_back(0); break;  // external access: read / write
-        default: put32(entry, 0); break;     // 3 (address), 5, 6: not kept
+        default: put_le32(entry, 0); break;     // 3 (address), 5, 6: not kept
       }
     }
     if (r.data.size() + entry.size() > max_reply) {
@@ -245,29 +231,29 @@ MrReply template_service(const Controller& c, const MrRequest& req, std::uint32_
   const std::size_t padded = (u->template_data.size() + 3) / 4 * 4;
   if (req.service == service::get_attribute_list) {
     if (d.size() < 2) return fail(req.service, status::not_enough_data);
-    std::size_t n = le16(d, 0);
+    std::size_t n = get_le16(d, 0);
     if (d.size() < 2 + 2 * n) return fail(req.service, status::not_enough_data);
-    put16(r.data, static_cast<std::uint32_t>(n));
+    put_le16(r.data, static_cast<std::uint32_t>(n));
     for (std::size_t k = 0; k < n; ++k) {
-      std::uint32_t a = le16(d, 2 + 2 * k);
-      put16(r.data, a);
+      std::uint32_t a = get_le16(d, 2 + 2 * k);
+      put_le16(r.data, a);
       switch (a) {
-        case 1: put16(r.data, 0); put16(r.data, u->handle); break;
-        case 2: put16(r.data, 0); put16(r.data, static_cast<std::uint32_t>(u->members.size())); break;
+        case 1: put_le16(r.data, 0); put_le16(r.data, u->handle); break;
+        case 2: put_le16(r.data, 0); put_le16(r.data, static_cast<std::uint32_t>(u->members.size())); break;
         // Attribute 3 is not documented; controllers answer two bytes (pylogix reads past it as a UINT).
-        case 3: put16(r.data, 0); put16(r.data, 0); break;
+        case 3: put_le16(r.data, 0); put_le16(r.data, 0); break;
         // The definition size in 32-bit words: the template (padded to 4 bytes) + 20. Clients read
         // words * 4 - 23 rounded up to 4 (libplctag, pylogix) or words * 4 - 21 (pycomm3) bytes.
-        case 4: put16(r.data, 0); put32(r.data, static_cast<std::uint32_t>(padded / 4 + 5)); break;
-        case 5: put16(r.data, 0); put32(r.data, u->size); break;
-        default: put16(r.data, 0x14); break;  // attribute not supported
+        case 4: put_le16(r.data, 0); put_le32(r.data, static_cast<std::uint32_t>(padded / 4 + 5)); break;
+        case 5: put_le16(r.data, 0); put_le32(r.data, u->size); break;
+        default: put_le16(r.data, 0x14); break;  // attribute not supported
       }
     }
     return r;
   }
   if (req.service == service::read_tag) {
     if (d.size() < 6) return fail(req.service, status::not_enough_data);
-    std::size_t offset = le32(d, 0), want = le16(d, 4);
+    std::size_t offset = get_le32(d, 0), want = get_le16(d, 4);
     Bytes t = u->template_data;
     t.resize(padded, 0);
     if (offset > t.size()) return fail(req.service, status::too_much_data);
@@ -378,39 +364,39 @@ std::size_t type_size(protocol::ValueType t) {
 
 Bytes build_encap(const Encap& e) {
   Bytes out;
-  put16(out, e.command);
-  put16(out, static_cast<std::uint32_t>(e.data.size()));
-  put32(out, e.session);
-  put32(out, e.status);
-  put64(out, e.context);
-  put32(out, e.options);
+  put_le16(out, e.command);
+  put_le16(out, static_cast<std::uint32_t>(e.data.size()));
+  put_le32(out, e.session);
+  put_le32(out, e.status);
+  put_le64(out, e.context);
+  put_le32(out, e.options);
   out.insert(out.end(), e.data.begin(), e.data.end());
   return out;
 }
 
 std::size_t encap_length(const Bytes& buf) {
   if (buf.size() < encap_header) return 0;
-  std::size_t n = encap_header + le16(buf, 2);
+  std::size_t n = encap_header + get_le16(buf, 2);
   return buf.size() >= n ? n : 0;
 }
 
 Encap parse_encap(const Bytes& p) {
   Encap e;
-  e.command = static_cast<std::uint16_t>(le16(p, 0));
-  e.session = le32(p, 4);
-  e.status = le32(p, 8);
-  e.context = static_cast<std::uint64_t>(le32(p, 12)) | static_cast<std::uint64_t>(le32(p, 16)) << 32;
-  e.options = le32(p, 20);
+  e.command = static_cast<std::uint16_t>(get_le16(p, 0));
+  e.session = get_le32(p, 4);
+  e.status = get_le32(p, 8);
+  e.context = static_cast<std::uint64_t>(get_le32(p, 12)) | static_cast<std::uint64_t>(get_le32(p, 16)) << 32;
+  e.options = get_le32(p, 20);
   e.data.assign(p.begin() + encap_header, p.end());
   return e;
 }
 
 Bytes build_cpf(const std::vector<CpfItem>& items) {
   Bytes out;
-  put16(out, static_cast<std::uint32_t>(items.size()));
+  put_le16(out, static_cast<std::uint32_t>(items.size()));
   for (const auto& i : items) {
-    put16(out, i.type);
-    put16(out, static_cast<std::uint32_t>(i.data.size()));
+    put_le16(out, i.type);
+    put_le16(out, static_cast<std::uint32_t>(i.data.size()));
     out.insert(out.end(), i.data.begin(), i.data.end());
   }
   return out;
@@ -418,14 +404,14 @@ Bytes build_cpf(const std::vector<CpfItem>& items) {
 
 std::optional<std::vector<CpfItem>> parse_cpf(const Bytes& d, std::size_t at) {
   if (at + 2 > d.size()) return std::nullopt;
-  std::size_t n = le16(d, at);
+  std::size_t n = get_le16(d, at);
   at += 2;
   std::vector<CpfItem> items;
   for (std::size_t i = 0; i < n; ++i) {
     if (at + 4 > d.size()) return std::nullopt;
     CpfItem item;
-    item.type = static_cast<std::uint16_t>(le16(d, at));
-    std::size_t len = le16(d, at + 2);
+    item.type = static_cast<std::uint16_t>(get_le16(d, at));
+    std::size_t len = get_le16(d, at + 2);
     at += 4;
     if (at + len > d.size()) return std::nullopt;
     item.data.assign(d.begin() + static_cast<long>(at), d.begin() + static_cast<long>(at + len));
@@ -443,11 +429,11 @@ void element_segment(Bytes& out, std::uint32_t i) {
   } else if (i <= 0xFFFF) {
     out.push_back(0x29);
     out.push_back(0);
-    put16(out, i);
+    put_le16(out, i);
   } else {
     out.push_back(0x2A);
     out.push_back(0);
-    put32(out, i);
+    put_le32(out, i);
   }
 }
 }  // namespace
@@ -491,7 +477,7 @@ Bytes logical_path(std::uint32_t class_id, std::uint32_t instance, std::optional
     } else {
       out.push_back(static_cast<std::uint8_t>(small + 1));
       out.push_back(0);
-      put16(out, v);
+      put_le16(out, v);
     }
   };
   seg(0x20, class_id);
@@ -525,14 +511,14 @@ std::optional<Path> parse_path(const Bytes& b) {
         break;
       case 0x29:
         if (!need(4)) return std::nullopt;
-        p.elements.push_back(le16(b, at + 2));
-        if (!p.segments.empty()) p.segments.back().index.push_back(le16(b, at + 2));
+        p.elements.push_back(get_le16(b, at + 2));
+        if (!p.segments.empty()) p.segments.back().index.push_back(get_le16(b, at + 2));
         at += 4;
         break;
       case 0x2A:
         if (!need(6)) return std::nullopt;
-        p.elements.push_back(le32(b, at + 2));
-        if (!p.segments.empty()) p.segments.back().index.push_back(le32(b, at + 2));
+        p.elements.push_back(get_le32(b, at + 2));
+        if (!p.segments.empty()) p.segments.back().index.push_back(get_le32(b, at + 2));
         at += 6;
         break;
       case 0x20: case 0x24: case 0x30:
@@ -543,8 +529,8 @@ std::optional<Path> parse_path(const Bytes& b) {
         break;
       case 0x21: case 0x25: case 0x31:
         if (!need(4)) return std::nullopt;
-        (seg == 0x21 ? p.class_id : seg == 0x25 ? p.instance : p.attribute) = le16(b, at + 2);
-        if (seg == 0x25 && p.class_id == 0x6Bu) p.segments.push_back({"@" + std::to_string(le16(b, at + 2)), {}});
+        (seg == 0x21 ? p.class_id : seg == 0x25 ? p.instance : p.attribute) = get_le16(b, at + 2);
+        if (seg == 0x25 && p.class_id == 0x6Bu) p.segments.push_back({"@" + std::to_string(get_le16(b, at + 2)), {}});
         at += 4;
         break;
       default:
@@ -574,7 +560,7 @@ std::optional<MrRequest> parse_mr_request(const Bytes& b) {
 
 Bytes build_mr_reply(const MrReply& r) {
   Bytes out{r.service, 0, r.general, static_cast<std::uint8_t>(r.extended.size())};
-  for (auto e : r.extended) put16(out, e);
+  for (auto e : r.extended) put_le16(out, e);
   out.insert(out.end(), r.data.begin(), r.data.end());
   return out;
 }
@@ -586,7 +572,7 @@ std::optional<MrReply> parse_mr_reply(const Bytes& b) {
   MrReply r;
   r.service = b[0];
   r.general = b[2];
-  for (std::size_t i = 0; i < n; ++i) r.extended.push_back(static_cast<std::uint16_t>(le16(b, 4 + 2 * i)));
+  for (std::size_t i = 0; i < n; ++i) r.extended.push_back(static_cast<std::uint16_t>(get_le16(b, 4 + 2 * i)));
   r.data.assign(b.begin() + static_cast<long>(4 + 2 * n), b.end());
   return r;
 }
@@ -637,20 +623,20 @@ MrReply process(protocol::Memory& m, const Controller& c, const MrRequest& req, 
   if (cls == 0x64 && inst == 1 && req.service == service::get_attributes_all) {  // the program name (Logix)
     MrReply r;
     r.service = static_cast<std::uint8_t>(req.service | 0x80);
-    put16(r.data, static_cast<std::uint32_t>(id.product_name.size()));
+    put_le16(r.data, static_cast<std::uint32_t>(id.product_name.size()));
     r.data.insert(r.data.end(), id.product_name.begin(), id.product_name.end());
     return r;
   }
   if (cls == 0x02 && req.service == service::multiple_service) {
     const Bytes& d = req.data;
     if (d.size() < 2) return fail(req.service, status::not_enough_data);
-    std::size_t n = le16(d, 0);
+    std::size_t n = get_le16(d, 0);
     if (n == 0 || d.size() < 2 + 2 * n) return fail(req.service, status::not_enough_data);
     std::vector<Bytes> replies;
     bool failed = false;
     for (std::size_t i = 0; i < n; ++i) {
-      std::size_t from = le16(d, 2 + 2 * i);
-      std::size_t to = i + 1 < n ? le16(d, 2 + 2 * (i + 1)) : d.size();
+      std::size_t from = get_le16(d, 2 + 2 * i);
+      std::size_t to = i + 1 < n ? get_le16(d, 2 + 2 * (i + 1)) : d.size();
       if (from > to || to > d.size()) return fail(req.service, status::not_enough_data);
       auto inner = parse_mr_request(Bytes(d.begin() + static_cast<long>(from), d.begin() + static_cast<long>(to)));
       MrReply ir = inner ? process(m, c, *inner, max_reply) : fail(0, status::path_segment);
@@ -660,10 +646,10 @@ MrReply process(protocol::Memory& m, const Controller& c, const MrRequest& req, 
     MrReply r;
     r.service = static_cast<std::uint8_t>(req.service | 0x80);
     r.general = failed ? status::embedded_failure : 0;
-    put16(r.data, static_cast<std::uint32_t>(n));
+    put_le16(r.data, static_cast<std::uint32_t>(n));
     std::size_t offset = 2 + 2 * n;
     for (const auto& rep : replies) {
-      put16(r.data, static_cast<std::uint32_t>(offset));
+      put_le16(r.data, static_cast<std::uint32_t>(offset));
       offset += rep.size();
     }
     for (const auto& rep : replies) r.data.insert(r.data.end(), rep.begin(), rep.end());
@@ -672,7 +658,7 @@ MrReply process(protocol::Memory& m, const Controller& c, const MrRequest& req, 
   if (cls == 0x06 && req.service == service::unconnected_send) {
     const Bytes& d = req.data;
     if (d.size() < 4) return fail(req.service, status::not_enough_data);
-    std::size_t n = le16(d, 2);
+    std::size_t n = get_le16(d, 2);
     if (4 + n > d.size()) return fail(req.service, status::not_enough_data);
     auto inner = parse_mr_request(Bytes(d.begin() + 4, d.begin() + static_cast<long>(4 + n)));
     if (!inner) return fail(req.service, status::path_segment);
@@ -687,7 +673,7 @@ FaultRequest fault_request(const protocol::Memory& m, const Controller& c, const
   auto path = parse_path(req.path);
   if (!path) return q;
   if (path->class_id == 0x06u && req.service == service::unconnected_send && req.data.size() >= 4) {
-    std::size_t n = le16(req.data, 2);
+    std::size_t n = get_le16(req.data, 2);
     if (4 + n <= req.data.size()) {
       if (auto inner = parse_mr_request(Bytes(req.data.begin() + 4, req.data.begin() + static_cast<long>(4 + n)))) {
         return fault_request(m, c, *inner);
@@ -696,9 +682,9 @@ FaultRequest fault_request(const protocol::Memory& m, const Controller& c, const
     return q;
   }
   if (path->class_id == 0x02u && req.service == service::multiple_service && req.data.size() >= 4) {
-    std::size_t n = le16(req.data, 0);
-    std::size_t from = le16(req.data, 2);
-    std::size_t to = n > 1 && req.data.size() >= 6 ? le16(req.data, 4) : req.data.size();
+    std::size_t n = get_le16(req.data, 0);
+    std::size_t from = get_le16(req.data, 2);
+    std::size_t to = n > 1 && req.data.size() >= 6 ? get_le16(req.data, 4) : req.data.size();
     if (from < to && to <= req.data.size()) {
       if (auto inner = parse_mr_request(Bytes(req.data.begin() + static_cast<long>(from), req.data.begin() + static_cast<long>(to)))) {
         FaultRequest first = fault_request(m, c, *inner);
@@ -716,16 +702,16 @@ FaultRequest fault_request(const protocol::Memory& m, const Controller& c, const
   q.address = static_cast<std::uint32_t>(t->leaves[0].base);
   std::size_t at = 0;
   if (req.service == service::write_tag || req.service == service::write_tag_fragmented) {
-    at = req.data.size() >= 2 && le16(req.data, 0) == kStructType ? 4 : 2;
+    at = req.data.size() >= 2 && get_le16(req.data, 0) == kStructType ? 4 : 2;
   }
-  std::uint32_t n = req.service != service::read_modify_write && req.data.size() >= at + 2 ? std::max<std::uint32_t>(le16(req.data, at), 1) : 1;
+  std::uint32_t n = req.service != service::read_modify_write && req.data.size() >= at + 2 ? std::max<std::uint32_t>(get_le16(req.data, at), 1) : 1;
   q.count = t->dword ? n * 32 : n;
   return q;
 }
 
 Bytes identity_item(const Identity& id, std::uint16_t port) {
   Bytes d;
-  put16(d, 1);  // encapsulation protocol version
+  put_le16(d, 1);  // encapsulation protocol version
   d.push_back(0x00);  // socket address, big-endian: AF_INET, port, 0.0.0.0, zero
   d.push_back(0x02);
   d.push_back(static_cast<std::uint8_t>(port >> 8));
@@ -743,14 +729,14 @@ void put_value(Bytes& out, const protocol::Memory& m, std::size_t area, std::siz
     float f = static_cast<float>(m.get_real(area, i));
     std::uint32_t bits;
     std::memcpy(&bits, &f, 4);
-    put32(out, bits);
+    put_le32(out, bits);
     return;
   }
   if (type == protocol::ValueType::LReal) {
     double v = m.get_real(area, i);
     std::uint64_t bits;
     std::memcpy(&bits, &v, 8);
-    put64(out, bits);
+    put_le64(out, bits);
     return;
   }
   auto v = static_cast<std::uint64_t>(m.get(area, i));

@@ -4,18 +4,12 @@
 #include <cctype>
 #include <cstdio>
 
+#include "../byte_order.hpp"
 #include "../i18n.hpp"
 
 namespace sekimori::slmp {
 
 namespace {
-
-std::uint32_t le16(const Bytes& b, std::size_t at) { return static_cast<std::uint32_t>(b[at] | b[at + 1] << 8); }
-std::uint32_t le24(const Bytes& b, std::size_t at) { return le16(b, at) | static_cast<std::uint32_t>(b[at + 2]) << 16; }
-void put16(Bytes& b, std::uint32_t v) {
-  b.push_back(static_cast<std::uint8_t>(v));
-  b.push_back(static_cast<std::uint8_t>(v >> 8));
-}
 
 struct CommandName {
   std::uint16_t code;
@@ -33,8 +27,8 @@ struct Spec {
 std::uint16_t read_spec(const Bytes& d, std::size_t& at, bool long_form, Spec& out) {
   std::size_t n = long_form ? 6 : 4;
   if (at + n > d.size()) return end::length;
-  std::uint32_t number = long_form ? (le16(d, at) | le16(d, at + 2) << 16) : le24(d, at);
-  std::uint32_t code = long_form ? le16(d, at + 4) : d[at + 3];
+  std::uint32_t number = long_form ? get_le32(d, at) : get_le24(d, at);
+  std::uint32_t code = long_form ? get_le16(d, at + 4) : d[at + 3];
   at += n;
   const auto& devs = devices();
   for (std::size_t i = 0; i < devs.size(); ++i) {
@@ -119,14 +113,14 @@ Bytes header(const Frame& f, bool response) {
   Bytes out;
   if (f.four_e) {
     out = {static_cast<std::uint8_t>(response ? 0xD4 : 0x54), 0x00};
-    put16(out, f.serial);
-    put16(out, 0);
+    put_le16(out, f.serial);
+    put_le16(out, 0);
   } else {
     out = {static_cast<std::uint8_t>(response ? 0xD0 : 0x50), 0x00};
   }
   out.push_back(f.route.network);
   out.push_back(f.route.pc);
-  put16(out, f.route.io);
+  put_le16(out, f.route.io);
   out.push_back(f.route.station);
   return out;
 }
@@ -135,16 +129,16 @@ Bytes header(const Frame& f, bool response) {
 
 Bytes build_request(const Frame& f) {
   Bytes out = header(f, false);
-  put16(out, static_cast<std::uint32_t>(f.body.size() + 2));
-  put16(out, f.timer);
+  put_le16(out, static_cast<std::uint32_t>(f.body.size() + 2));
+  put_le16(out, f.timer);
   out.insert(out.end(), f.body.begin(), f.body.end());
   return out;
 }
 
 Bytes build_response(const Frame& f) {
   Bytes out = header(f, true);
-  put16(out, static_cast<std::uint32_t>(f.body.size() + 2));
-  put16(out, f.end_code);
+  put_le16(out, static_cast<std::uint32_t>(f.body.size() + 2));
+  put_le16(out, f.end_code);
   out.insert(out.end(), f.body.begin(), f.body.end());
   return out;
 }
@@ -155,7 +149,7 @@ long frame_length(const Bytes& b, bool response) {
   if (b[1] != 0x00 || (b[0] != three && b[0] != four)) return -1;
   std::size_t head = b[0] == four ? 13 : 9;  // up to and including the length
   if (b.size() < head) return 0;
-  std::uint32_t len = le16(b, head - 2);
+  std::uint32_t len = get_le16(b, head - 2);
   if (len < 2) return -1;
   return static_cast<long>(head + len);
 }
@@ -179,12 +173,12 @@ std::optional<Frame> parse_frame(const Bytes& b, bool response, std::string& err
   std::size_t at = 2;
   if (b[0] == 0x54 || b[0] == 0xD4) {
     f.four_e = true;
-    f.serial = static_cast<std::uint16_t>(le16(b, 2));
+    f.serial = static_cast<std::uint16_t>(get_le16(b, 2));
     at = 6;
   }
-  f.route = Route{b[at], b[at + 1], static_cast<std::uint16_t>(le16(b, at + 2)), b[at + 4]};
+  f.route = Route{b[at], b[at + 1], static_cast<std::uint16_t>(get_le16(b, at + 2)), b[at + 4]};
   at += 7;  // route and length
-  std::uint16_t second = static_cast<std::uint16_t>(le16(b, at));
+  std::uint16_t second = static_cast<std::uint16_t>(get_le16(b, at));
   if (response) f.end_code = second;
   else f.timer = second;
   f.body.assign(b.begin() + static_cast<long>(at + 2), b.end());
@@ -247,11 +241,11 @@ std::string format_address(const Address& a) {
 
 Bytes encode_device(const Address& a, bool long_form) {
   Bytes out;
-  put16(out, a.number & 0xFFFF);
+  put_le16(out, a.number & 0xFFFF);
   out.push_back(static_cast<std::uint8_t>(a.number >> 16));
   if (long_form) {
     out.push_back(static_cast<std::uint8_t>(a.number >> 24));
-    put16(out, devices()[a.device].code);
+    put_le16(out, devices()[a.device].code);
   } else {
     out.push_back(devices()[a.device].code);
   }
@@ -260,8 +254,8 @@ Bytes encode_device(const Address& a, bool long_form) {
 
 std::uint16_t process(protocol::Memory& m, const Bytes& body, Bytes& data) {
   if (body.size() < 4) return end::length;
-  std::uint16_t command = static_cast<std::uint16_t>(le16(body, 0));
-  std::uint16_t sub = static_cast<std::uint16_t>(le16(body, 2));
+  std::uint16_t command = static_cast<std::uint16_t>(get_le16(body, 0));
+  std::uint16_t sub = static_cast<std::uint16_t>(get_le16(body, 2));
   Bytes d(body.begin() + 4, body.end());
   bool long_form = sub & 0x0002;
   bool bit_units = sub & 0x0001;
@@ -276,7 +270,7 @@ std::uint16_t process(protocol::Memory& m, const Bytes& body, Bytes& data) {
       Spec s{};
       if (auto e = read_spec(d, at, long_form, s)) return e;
       if (at + 2 > d.size()) return end::length;
-      std::uint32_t points = le16(d, at);
+      std::uint32_t points = get_le16(d, at);
       at += 2;
       const bool bit_dev = devices()[s.device].bit;
       if (bit_units && !bit_dev) return end::content;
@@ -294,7 +288,7 @@ std::uint16_t process(protocol::Memory& m, const Bytes& body, Bytes& data) {
           }
         } else {
           for (std::uint32_t i = 0; i < points; ++i) {
-            put16(data, get_word(m, s.device, s.number + static_cast<std::uint32_t>(points_of(s.device, i))));
+            put_le16(data, get_word(m, s.device, s.number + static_cast<std::uint32_t>(points_of(s.device, i))));
           }
         }
         return 0;
@@ -305,7 +299,7 @@ std::uint16_t process(protocol::Memory& m, const Bytes& body, Bytes& data) {
           std::uint8_t b = d[at + i / 2];
           m.set(s.device, s.number + i, (i % 2 == 0 ? b >> 4 : b) & 1);
         } else {
-          set_word(m, s.device, s.number + static_cast<std::uint32_t>(points_of(s.device, i)), le16(d, at + 2 * i));
+          set_word(m, s.device, s.number + static_cast<std::uint32_t>(points_of(s.device, i)), get_le16(d, at + 2 * i));
         }
       }
       return 0;
@@ -322,7 +316,7 @@ std::uint16_t process(protocol::Memory& m, const Bytes& body, Bytes& data) {
         std::uint64_t n = i < words ? 1 : 2;
         if (!fits(s.device, s.number, points_of(s.device, n))) return end::device_range;
         for (std::uint64_t k = 0; k < n; ++k) {
-          put16(data, get_word(m, s.device, s.number + static_cast<std::uint32_t>(points_of(s.device, k))));
+          put_le16(data, get_word(m, s.device, s.number + static_cast<std::uint32_t>(points_of(s.device, k))));
         }
       }
       if (at != d.size()) {
@@ -366,7 +360,7 @@ std::uint16_t process(protocol::Memory& m, const Bytes& body, Bytes& data) {
         if (auto e = read_spec(d, at, long_form, s)) return e;
         int n = i < words ? 1 : 2;
         if (!fits(s.device, s.number, points_of(s.device, static_cast<std::uint64_t>(n)))) return end::device_range;
-        std::uint32_t v = n == 1 ? le16(d, at) : (le16(d, at) | le16(d, at + 2) << 16);
+        std::uint32_t v = n == 1 ? get_le16(d, at) : get_le32(d, at);
         at += static_cast<std::size_t>(n) * 2;
         writes.push_back({s, v, n});
       }
@@ -381,13 +375,13 @@ std::uint16_t process(protocol::Memory& m, const Bytes& body, Bytes& data) {
       std::string model = "Q03UDECPU";
       model.resize(16, ' ');
       data.assign(model.begin(), model.end());
-      put16(data, 0x0268);
+      put_le16(data, 0x0268);
       return 0;
     }
     case cmd::loopback: {
       if (sub != 0) return end::unsupported;
       if (d.size() < 2) return end::length;
-      std::uint32_t n = le16(d, 0);
+      std::uint32_t n = get_le16(d, 0);
       if (n == 0 || n > 960) return end::points;
       if (d.size() != 2 + n) return end::length;
       data = d;
@@ -402,8 +396,8 @@ FaultRequest fault_request(const Bytes& body, std::uint8_t pc) {
   FaultRequest q;
   q.unit = pc;
   if (body.size() < 4) return q;
-  q.function = le16(body, 0);
-  std::uint16_t sub = static_cast<std::uint16_t>(le16(body, 2));
+  q.function = get_le16(body, 0);
+  std::uint16_t sub = static_cast<std::uint16_t>(get_le16(body, 2));
   bool long_form = sub & 0x0002;
   bool bit_units = sub & 0x0001;
   Bytes d(body.begin() + 4, body.end());
@@ -423,7 +417,7 @@ FaultRequest fault_request(const Bytes& body, std::uint8_t pc) {
   Spec s{};
   if (read_spec(d, at, long_form, s) != 0) return q;
   if (q.function == cmd::batch_read || q.function == cmd::batch_write) {
-    if (at + 2 <= d.size()) points = le16(d, at);
+    if (at + 2 <= d.size()) points = get_le16(d, at);
     if (!bit_units) points = static_cast<std::uint32_t>(points_of(s.device, points));
   } else if (!bit_units) {
     points = static_cast<std::uint32_t>(points_of(s.device, 1));

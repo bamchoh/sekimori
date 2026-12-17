@@ -1,5 +1,7 @@
-#include "../i18n.hpp"
 #include "pdu.hpp"
+
+#include "../byte_order.hpp"
+#include "../i18n.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -25,11 +27,6 @@ constexpr std::array<FunctionName, 8> kFunctions{{
     {fc::write_multiple_registers, "write_multiple_registers"},
 }};
 
-std::uint16_t be16(const Bytes& b, std::size_t at) { return static_cast<std::uint16_t>(b[at] << 8 | b[at + 1]); }
-void put16(Bytes& b, std::uint16_t v) {
-  b.push_back(static_cast<std::uint8_t>(v >> 8));
-  b.push_back(static_cast<std::uint8_t>(v & 0xFF));
-}
 Bytes pack_bits(const std::vector<bool>& bits) {
   Bytes out((bits.size() + 7) / 8, 0);
   for (std::size_t i = 0; i < bits.size(); ++i) {
@@ -87,34 +84,34 @@ std::optional<Bytes> encode_request(const Request& r, std::string& error) {
     return *r.raw_pdu;
   }
   Bytes pdu{r.function};
-  put16(pdu, r.address);
+  put_be16(pdu, r.address);
   switch (r.function) {
     case fc::read_coils:
     case fc::read_discrete_inputs:
     case fc::read_holding_registers:
     case fc::read_input_registers:
-      put16(pdu, r.count);
+      put_be16(pdu, r.count);
       return pdu;
     case fc::write_single_coil:
       if (r.bits.size() != 1) {
         error = tr("{0} needs one value", "write_single_coil");
         return std::nullopt;
       }
-      put16(pdu, r.bits[0] ? 0xFF00 : 0x0000);
+      put_be16(pdu, r.bits[0] ? 0xFF00 : 0x0000);
       return pdu;
     case fc::write_single_register:
       if (r.words.size() != 1) {
         error = tr("{0} needs one value", "write_single_register");
         return std::nullopt;
       }
-      put16(pdu, r.words[0]);
+      put_be16(pdu, r.words[0]);
       return pdu;
     case fc::write_multiple_coils: {
       if (r.bits.empty() || r.bits.size() > 1968) {
         error = tr("{0} needs {1} to {2} values", "write_multiple_coils", 1, 1968);
         return std::nullopt;
       }
-      put16(pdu, static_cast<std::uint16_t>(r.bits.size()));
+      put_be16(pdu, static_cast<std::uint16_t>(r.bits.size()));
       Bytes packed = pack_bits(r.bits);
       pdu.push_back(static_cast<std::uint8_t>(packed.size()));
       pdu.insert(pdu.end(), packed.begin(), packed.end());
@@ -125,9 +122,9 @@ std::optional<Bytes> encode_request(const Request& r, std::string& error) {
         error = tr("{0} needs {1} to {2} values", "write_multiple_registers", 1, 123);
         return std::nullopt;
       }
-      put16(pdu, static_cast<std::uint16_t>(r.words.size()));
+      put_be16(pdu, static_cast<std::uint16_t>(r.words.size()));
       pdu.push_back(static_cast<std::uint8_t>(r.words.size() * 2));
-      for (auto w : r.words) put16(pdu, w);
+      for (auto w : r.words) put_be16(pdu, w);
       return pdu;
   }
   error = tr("{0} cannot be built from fields; give it as raw", function_name(r.function));
@@ -181,7 +178,7 @@ std::optional<ResponseData> decode_response(const Request& r, const Bytes& pdu, 
         error = tr("byte count {0}, expected {1}", pdu[1], bytes);
         return std::nullopt;
       }
-      for (std::size_t i = 0; i < r.count; ++i) out.words.push_back(be16(pdu, 2 + i * 2));
+      for (std::size_t i = 0; i < r.count; ++i) out.words.push_back(get_be16(pdu, 2 + i * 2));
       return out;
     }
     case fc::write_single_coil:
@@ -218,10 +215,10 @@ FaultRequest fault_request(const Bytes& pdu, std::optional<std::uint32_t> unit) 
   const auto areas = memory_areas();
   auto with = [&](std::size_t area, std::uint32_t count) {
     q.area = areas[area].name;
-    q.address = be16(pdu, 1);
+    q.address = get_be16(pdu, 1);
     q.count = count;
   };
-  std::uint32_t qty = pdu.size() >= 5 ? be16(pdu, 3) : 1;
+  std::uint32_t qty = pdu.size() >= 5 ? get_be16(pdu, 3) : 1;
   switch (pdu[0]) {
     case 0x01: case 0x0F: with(area::coils, qty); break;
     case 0x02: with(area::discrete_inputs, qty); break;
@@ -245,7 +242,7 @@ Bytes process_request(protocol::Memory& store, const Bytes& req) {
     case fc::read_coils:
     case fc::read_discrete_inputs: {
       if (req.size() != 5) return bad_value();
-      std::uint16_t addr = be16(req, 1), qty = be16(req, 3);
+      std::uint16_t addr = get_be16(req, 1), qty = get_be16(req, 3);
       if (qty < 1 || qty > 2000) return bad_value();
       if (addr + qty > 65536) return bad_address();
       std::size_t a = f == fc::read_coils ? area::coils : area::discrete_inputs;
@@ -259,29 +256,29 @@ Bytes process_request(protocol::Memory& store, const Bytes& req) {
     case fc::read_holding_registers:
     case fc::read_input_registers: {
       if (req.size() != 5) return bad_value();
-      std::uint16_t addr = be16(req, 1), qty = be16(req, 3);
+      std::uint16_t addr = get_be16(req, 1), qty = get_be16(req, 3);
       if (qty < 1 || qty > 125) return bad_value();
       if (addr + qty > 65536) return bad_address();
       std::size_t a = f == fc::read_holding_registers ? area::holding_registers : area::input_registers;
       Bytes out{f, static_cast<std::uint8_t>(qty * 2)};
-      for (std::size_t i = 0; i < qty; ++i) put16(out, static_cast<std::uint16_t>(store.get(a, addr + i)));
+      for (std::size_t i = 0; i < qty; ++i) put_be16(out, static_cast<std::uint16_t>(store.get(a, addr + i)));
       return out;
     }
     case fc::write_single_coil: {
       if (req.size() != 5) return bad_value();
-      std::uint16_t addr = be16(req, 1), value = be16(req, 3);
+      std::uint16_t addr = get_be16(req, 1), value = get_be16(req, 3);
       if (value != 0xFF00 && value != 0x0000) return bad_value();
       store.set(area::coils, addr, value == 0xFF00 ? 1 : 0);
       return req;
     }
     case fc::write_single_register: {
       if (req.size() != 5) return bad_value();
-      store.set(area::holding_registers, be16(req, 1), be16(req, 3));
+      store.set(area::holding_registers, get_be16(req, 1), get_be16(req, 3));
       return req;
     }
     case fc::write_multiple_coils: {
       if (req.size() < 6) return bad_value();
-      std::uint16_t addr = be16(req, 1), qty = be16(req, 3);
+      std::uint16_t addr = get_be16(req, 1), qty = get_be16(req, 3);
       std::size_t bytes = req[5];
       if (qty < 1 || qty > 1968 || bytes != (qty + 7u) / 8u || req.size() != 6 + bytes) return bad_value();
       if (addr + qty > 65536) return bad_address();
@@ -290,11 +287,11 @@ Bytes process_request(protocol::Memory& store, const Bytes& req) {
     }
     case fc::write_multiple_registers: {
       if (req.size() < 6) return bad_value();
-      std::uint16_t addr = be16(req, 1), qty = be16(req, 3);
+      std::uint16_t addr = get_be16(req, 1), qty = get_be16(req, 3);
       std::size_t bytes = req[5];
       if (qty < 1 || qty > 123 || bytes != qty * 2u || req.size() != 6 + bytes) return bad_value();
       if (addr + qty > 65536) return bad_address();
-      for (std::size_t i = 0; i < qty; ++i) store.set(area::holding_registers, addr + i, be16(req, 6 + i * 2));
+      for (std::size_t i = 0; i < qty; ++i) store.set(area::holding_registers, addr + i, get_be16(req, 6 + i * 2));
       return Bytes(req.begin(), req.begin() + 5);
     }
   }
