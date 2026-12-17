@@ -21,6 +21,7 @@ add_library(sekimori_core STATIC
   core/fins/protocol.cpp
   core/slmp/slmp.cpp
   core/slmp/ascii.cpp
+  core/slmp/request.cpp
   core/slmp/protocol.cpp
   core/enip/cip.cpp
   core/enip/logix.cpp
@@ -29,6 +30,7 @@ add_library(sekimori_core STATIC
   core/mewtocol/protocol.cpp
   core/fa_m3/protocol.cpp
   core/omron_hostlink/protocol.cpp
+  core/mc_serial/protocol.cpp
   core/scenario/config.cpp
   core/scenario/scenario.cpp
   core/scenario/server_host.cpp

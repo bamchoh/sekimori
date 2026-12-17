@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link: serial, or TCP/UDP through a serial gateway; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link and the MC protocol (serial): serial, or TCP/UDP through a serial gateway; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -427,6 +427,46 @@ by a FINS read.
   a real PLC (FINS with the whole header). Not checked against a real PLC: C-mode, the short FINS form,
   answers in frames. Not done: the other C-mode commands (status, forced set, ...), FINS commands sent
   in frames.
+
+### Mitsubishi MC protocol (serial)
+
+`protocol: mc-serial` is the MC protocol of Mitsubishi Electric's serial communication modules (C24)
+and computer links: the 4C, 3C, 2C and 1C frames, over a serial line (or TCP / UDP through a serial
+gateway; there is no standard port, the default here is 5008). The devices and the commands are those
+of `protocol: slmp` (`D`, `M`, `X`, `Y`, `W`, `B`, `TN`, ...); the same requests work.
+
+- Format 4 (ASCII, key `format: 4`, the default): request `ENQ` head body sum `CR LF`; answer `STX`
+  head data `ETX` sum `CR LF`, `ACK` head `CR LF` (no data) or `NAK` head error code `CR LF`. The sum
+  (key `sum_check: on` / `off`) is the low byte of the sum of the characters from the head to the end of
+  the body (answers: to `ETX`, included), as 2 hex digits.
+- Heads (key `mc_frame`): 4C `F8` station network PC I/O(4) unit-station self (`F80000FF03FF0000`);
+  3C `F9` station network PC self; 2C `FB` station self; 1C station PC (no frame ID). Keys `station`
+  (0..31), `network` and `pc` (default 255). The 4C, 3C and 2C bodies are SLMP's in ASCII (command 4,
+  subcommand 4, device code 2 and number 6, points 4, data: `04010000D*0001000002`); error codes are 4
+  digits (the SLMP end code).
+- 1C: the body is a command (`BR` / `BW` bits, a character a point; `WR` / `WW` words, 4 hex digits
+  each), the wait (1 digit), the device in 5 characters (`D0100`, `X0040`, `TN010`) and the points (2
+  hex digits, `00` = 256). Only batch read and write; only the devices that 1C names (`X`, `Y`, `M`,
+  `L`, `S`, `B`, `F`, `V`, `D`, `W`, `R`, `TS`, `TC`, `TN`, `CS`, `CC`, `CN`) and numbers that fit.
+  Error codes are 2 digits: 02 (sum check), 06 (anything else).
+- Format 5 (binary, 4C only, `format: 5`): `DLE STX`, length (2), `F8`, route (7), body, `DLE ETX`,
+  sum (2 characters). The body is SLMP's in binary; the answer's body is `FF FF`, the end code and the
+  data. A byte 10H is sent twice.
+- The server answers whichever frame and format a request comes in; its keys are `station` (unset:
+  any) and `sum_check`. A host's `ACK` / `NAK` after a read gets no answer.
+- Requests: those of `protocol: slmp` (`{ read: D100, count: 3 }`, `{ write: M10, values: [1, 0],
+  units: bit }`, `read_random`, `write_random`, `command`, `raw`), and `{ text: "04010000D*0001000001" }`
+  (what follows the head, as sent; the answer's data comes back as the message). A 1C client sends only
+  batch reads and writes. The fault rules' `function:` names are SLMP's (`batch_read`, ...), for 1C too.
+- The client ends a request as `exception` on `NAK` (`expect: { exception: 0xC051 }`, 1C: `0x06`); another
+  head, a wrong sum or data of the wrong length is an `error`.
+- Faults: `exception` answers `NAK` with `exception_code` (1C: its low byte), `wrong_unit` the next
+  station, `bad_checksum` a wrong sum (nothing when the sum check is off).
+- Checked: the format 5 example of the MELSEC Communication Protocol Reference Manual (request and its
+  sum), the format 1 / 3 / 4 message layouts and the 3C / 2C routes in the manual, and the 1C frame of a
+  public 1C client (`ENQ 00FF WRA D0100 01` sum `CR LF`). Not checked: the frame IDs of 3C (`F9`) and 2C
+  (`FB`), that 2C takes the same bodies as 3C, the 1C error codes, and any real PLC. Formats 1, 2 and 3
+  are not supported.
 
 ### Values that change by themselves
 
