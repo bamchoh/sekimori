@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F and DF1: serial, or TCP/UDP through a serial gateway; EtherNet/IP: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E and KEYENCE KV: TCP or UDP; MEWTOCOL and FA-M3: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F and DF1: serial, or TCP/UDP through a serial gateway; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -574,6 +574,51 @@ types O I S B T C R N F L). Timer, counter and control files take 3 words an ele
   CRC example of the DF1 manual). Not checked: which STS / EXT STS a real SLC gives for each error,
   half duplex (not supported), duplicate message detection (not done), string and ASCII files, and any
   real processor.
+
+### Beckhoff ADS
+
+`protocol: ads` is Beckhoff's ADS over AMS/TCP (TCP port 48898), as a TwinCAT 2 / 3 PLC runtime answers
+it. The server plays the runtime. Its symbols are the tags of the server file (`tags: { MAIN.Counter:
+INT, MAIN.Levels: "DINT[10]", GVL.Message: STRING }`; types BOOL, SINT, INT, DINT, LINT, USINT / BYTE,
+UINT / WORD, UDINT / DWORD, ULINT / LWORD, REAL, LREAL, STRING (STRING(80), 81 bytes); names are
+matched without case), and it has the `%M`, `%I` and `%Q` memory as byte areas (`memory: { M: 4096,
+I: 1024, Q: 1024 }`, 0 leaves one out). It answers any AMS NetId and port, or only `net_id:` /
+`ams_port:` when set (others get the router errors 7 / 6 in the AMS header).
+
+- Frame: AMS/TCP header (reserved 0, length), AMS header (target NetId and port, source NetId and port,
+  command, state flags 4 / 5, data length, error code, invoke id), data; little-endian. The answer swaps
+  target and source and keeps the command and invoke id.
+- Commands: ReadDeviceInfo (`Plc30 App` 3.1.4024), Read, Write, ReadState (RUN, then what
+  WriteControl set), WriteControl and ReadWrite. Notifications (6, 7, 8) are answered 0x701.
+- Index groups: 4020h / 4021h `%M` bytes / bits (a bit's offset is byte × 8 + bit; each bit is a byte
+  0 / 1), F020h / F021h `%I`, F030h / F031h `%Q`, 4040h the symbols' memory (each tag at its offset, in
+  declaration order, aligned to its type), F003h handle by name, F004h value by name, F005h value by
+  handle, F006h release a handle, F008h symbol version, F009h symbol info by name (group 4040h, offset,
+  size, ADS type), F080h / F081h / F082h sum read / write / read-write. A name can be an array element
+  (`MAIN.Levels[3]`). A read longer than the symbol gets the symbol (pyads reads a STRING as 1024
+  bytes); a shorter write sets its start.
+- Errors (the result at the start of the data; the answer keeps its fixed fields, zero): 0x701 service
+  not supported, 0x702 index group, 0x703 offset (past the memory), 0x705 size, 0x710 symbol not found
+  (also an unknown or released handle).
+- Requests: `{ read: MAIN.Speed, type: REAL }` (ReadWrite F004h), `{ read: MAIN.Levels, type: DINT,
+  count: 3 }`, `{ write: MAIN.Counter, type: INT, value: -7 }` (handle, write, release: three exchanges
+  in one request), `{ read: { group: 0x4020, offset: 0 }, type: INT, count: 2 }`, `{ read: { group:
+  0x4021, offset: 32 }, length: 2 }` (bytes), `{ write: { group, offset }, type, values }`, `{
+  device_info: true }`, `{ read_state: true }` (values: ADS state, device state), `{ write_control: 6 }`
+  and `{ raw: "04 00" }` (command id, low first, and the data). Client keys: `net_id` (the target,
+  default 127.0.0.1.1.1), `ams_port` (default 851; TwinCAT 2: 801), `source_net_id` (default
+  10.0.0.1.1.1), `source_port` (default 32905). The fault rules' `function:` names are
+  `read_device_info`, `read`, `write`, `read_state`, `write_control`, `add_notification`,
+  `delete_notification`, `notification`, `read_write`.
+- The client ends a request as `exception` on an AMS error code or an ADS result other than 0
+  (`expect: { exception: 0x710 }`). An answer for another invoke id is discarded.
+- Faults: `exception` answers `exception_code` as the AMS error code when it is below 0x100, otherwise
+  as the ADS result; `wrong_unit` a wrong source port, `wrong_function` a wrong command,
+  `wrong_transaction_id` a wrong invoke id.
+- Checked with pyads 3.6 (Beckhoff's ADS library, adslib): device info, state, read / write by name and
+  handle, symbol info, arrays and elements, STRING, sum read / write, `%MB` / `%MX`, an unknown symbol,
+  write control (`tools/interop_pyads.py`). Not checked: a real TwinCAT runtime, the symbol upload
+  (F00Bh / F00Fh), notifications, the ADS discovery on UDP 48899.
 
 ### Values that change by themselves
 

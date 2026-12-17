@@ -14,6 +14,7 @@
 #include "../mc_1e/protocol.hpp"
 #include "../compoway_f/protocol.hpp"
 #include "../df1/protocol.hpp"
+#include "../ads/protocol.hpp"
 #include "../yaml_util.hpp"
 
 namespace sekimori::protocol {
@@ -86,6 +87,7 @@ Registry& registry() {
     reg.add(mc_1e::make_protocol());
     reg.add(compoway_f::make_protocol());
     reg.add(df1::make_protocol());
+    reg.add(ads::make_protocol());
     return reg;
   }();
   return r;
