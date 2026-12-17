@@ -1,0 +1,71 @@
+# SAIA S-Bus (Ether-S-Bus) against the built-in server, with no port.
+# Run: sekimori-cli run examples/saia-sbus-builtin.yaml
+name: SAIA S-Bus (Ether-S-Bus) - normal and abnormal cases
+protocol: saia-sbus
+target: { type: builtin }
+station: 10
+timeout_ms: 300
+
+server:
+  station: 10
+  data:
+    R: { 100: [16909060, -2, 7] }
+    I: { 0: [1, 0, 1, 1] }
+
+steps:
+  - name: read registers (command 06h, 32-bit values)
+    request: { read: R100, count: 3 }
+    expect: { status: ok, values: [16909060, -2, 7], max_ms: 100 }
+
+  - name: write registers, timers and counters, then read them back
+    request: { write: R200, values: [70000, -1] }
+  - request: { read: R200, count: 2 }
+    expect: { values: [70000, -1] }
+  - request: { write: T3, value: 500 }
+  - request: { read: T3 }
+    expect: { values: [500] }
+  - request: { write: C5, value: 12 }
+  - request: { read: C5 }
+    expect: { values: [12] }
+
+  - name: flags, outputs and inputs (bits)
+    request: { write: F10, values: [1, 0, 1, 1, 0, 0, 0, 0, 1] }
+  - request: { read: F10, count: 9 }
+    expect: { values: [1, 0, 1, 1, 0, 0, 0, 0, 1] }
+  - request: { write: O0, values: [0, 1] }
+  - request: { read: O0, count: 2 }
+    expect: { values: [0, 1] }
+  - request: { read: I0, count: 4 }
+    expect: { values: [1, 0, 1, 1] }
+
+  - name: PCD status, station number, clock
+    request: { command: status }
+    expect: { status: ok, values: [82] }
+  - request: { command: station }
+    expect: { values: [10] }
+  - request: { write_clock: "2026-12-17 10:20:30" }
+  - request: { command: clock }
+    expect: { status: ok }
+
+  - name: the bytes on the wire (length, version, sequence, attribute 1, data, CRC)
+    request: { command: station }
+    expect: { response: "00 00 00 0C 01 00 00 11 01 0A F1 E3" }
+
+  - name: a command the PCD does not know is answered NAK
+    request: { raw: "99" }
+    expect: { status: exception, exception: 1 }
+
+  - name: the PCD refuses on purpose (NAK 2, password)
+    request: { read: R100 }
+    faults: [ { action: exception, exception_code: 2, function: read_registers } ]
+    expect: { status: exception, exception: 2 }
+
+  - name: no answer is a timeout
+    request: { read: R100 }
+    faults: [ { action: no_response } ]
+    expect: { status: timeout }
+
+  - name: a bad CRC in the answer is an error
+    request: { read: R100 }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }

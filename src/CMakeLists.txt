@@ -37,6 +37,7 @@ add_library(sekimori_core STATIC
   core/ads/protocol.cpp
   core/fatek/protocol.cpp
   core/directnet/protocol.cpp
+  core/saia_sbus/protocol.cpp
   core/xgt/cnet.cpp
   core/xgt/device.cpp
   core/xgt/protocol.cpp

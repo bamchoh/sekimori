@@ -19,6 +19,7 @@
 #include "../fatek/protocol.hpp"
 #include "../directnet/protocol.hpp"
 #include "../memlink/protocol.hpp"
+#include "../saia_sbus/protocol.hpp"
 #include "../yaml_util.hpp"
 
 namespace sekimori::protocol {
@@ -97,6 +98,7 @@ Registry& registry() {
     reg.add(fatek::make_protocol());
     reg.add(directnet::make_protocol());
     reg.add(memlink::make_protocol());
+    reg.add(saia_sbus::make_protocol());
     return reg;
   }();
   return r;

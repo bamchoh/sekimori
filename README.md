@@ -13,7 +13,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
 (explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
-(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), KOYO DirectNET (serial / TCP / UDP), the Pro-face Memory Link (a host that reads and writes a GP display; TCP / UDP / serial), fault injection, scenarios with verdicts, a command line
+(TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), KOYO DirectNET (serial / TCP / UDP), SAIA S-Bus (Ether-S-Bus on UDP / TCP; the serial data mode), the Pro-face Memory Link (a host that reads and writes a GP display; TCP / UDP / serial), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
 The built-in server can change values by itself (counters, blinking bits, random readings); its
@@ -63,7 +63,7 @@ its own switch too.
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
-  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL, FA-M3 and the Memory Link: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet, FATEK and DirectNET: serial, or TCP/UDP through a serial gateway; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
+  Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL, FA-M3 and the Memory Link: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet, FATEK and DirectNET: serial, or TCP/UDP through a serial gateway; S-Bus: UDP, TCP or serial; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
   tools.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
@@ -733,6 +733,37 @@ and nothing is checked with a real PLC.
 protocol: koyo-directnet
 station: 1
 mode: hex      # or ascii
+```
+
+### SAIA S-Bus
+
+`protocol: saia-sbus` is S-Bus, the protocol of Saia-Burgess PCD controllers. Two framings, both
+served by the same server (it tells them apart by the first byte): Ether-S-Bus on UDP or TCP
+(port 5050: `length(4) version protocol-type sequence(2) attribute ... CRC(2)`) and the serial
+data mode (`B5h attribute ... CRC(2)`, where B5h and C5h inside the frame are sent as C5h 00h and
+C5h 01h), on a serial port or through a serial gateway. The CRC is CRC-16/XMODEM over the frame
+before it; numbers are big-endian. A request is `station command data` (attribute 0); the answer
+is data (attribute 1) or ACK / NAK (attribute 2 and a 2-byte code: 0 ACK, 1 no reason, 2
+password, 3 reduced protocol, 4 PGU port in use). The server answers read / write registers
+(06h / 0Eh), timers (07h / 0Fh) and counters (00h / 0Ah), 32-bit signed, up to 32 a request;
+flags (02h / 0Bh), inputs (03h) and outputs (05h / 0Dh), up to 128 bits, packed from bit 0;
+the clock (04h / 0Ch, 8 BCD bytes); the PCD status (14h..1Bh, `R`) and the station number (1Dh).
+Areas: F, I, O (bits), R, T, C (DINT), 65536 each. Anything else is answered NAK 1; a frame for
+another `station:` (server; unset: any), for station 255 (broadcast, executed) or with a wrong CRC
+gets no answer. Requests: `{ read: R100, count: 3 }`, `{ write: R200, values: [70000, -1] }`,
+`{ read: F10, count: 9 }`, `{ write: O0, values: [0, 1] }`, `{ command: status }` (also `station`,
+`clock`), `{ write_clock: "2026-12-17 10:20:30" }` and `{ raw: "06 02 00 64" }` (command and data;
+the answer's data as values). The client's `framing:` is `ether` (default) or `serial`; a NAK is
+`exception` with its code. Fault rules' `function:` is the command name (`read_registers`,
+`write_flags`, ...), `area:` its letter; `wrong_transaction_id` changes Ether-S-Bus's sequence.
+The frames follow Wireshark's S-Bus dissector and two open-source drivers; the data mode request
+in the tests is one checked on a real meter. Not checked with a real PCD; data blocks, texts and
+the multi-media command are not served.
+
+```yaml
+protocol: saia-sbus
+station: 10
+framing: ether   # client: ether (UDP / TCP) or serial (data mode)
 ```
 
 ### Pro-face Memory Link
