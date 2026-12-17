@@ -9,12 +9,12 @@
 #include "scenario/scenario.hpp"
 #include "scenario/server_host.hpp"
 #include "scenario/simulate.hpp"
-#include "scenario/yaml_util.hpp"
 
 using namespace sekimori;
 using namespace sekimori::scenario;
 
-static std::vector<SimRule> rules(const std::string& yaml) { return parse_simulate(YAML::Load(yaml)); }
+// (yaml-cpp is private to the core library, so go through the text parser.)
+static std::vector<SimRule> rules(const std::string& yaml) { return parse_server_text("simulate: " + yaml).simulate; }
 
 TEST_CASE("simulate rules change values") {
   modbus::DataStore store;
