@@ -1,0 +1,13 @@
+# A server for the MC protocol's A-compatible 1E frame (AJ71E71, QJ71E71, FX3U-ENET) for a device
+# under test. It answers binary and ASCII code, whichever a request comes in.
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-mc-1e.yaml
+protocol: mc-1e
+listen: { type: tcp, host: 0.0.0.0, port: 5000 }
+data:
+  D: { 0: [0, 100, 200, 300] }
+faults:
+  # word writes to D100..109 get completion code 56
+  - { action: exception, area: D, address: 100..109, function: batch_write_words, exception_code: 0x56 }
+simulate:
+  # D0 counts up once a second
+  - { action: increment, area: D, address: 0, every_ms: 1000 }
