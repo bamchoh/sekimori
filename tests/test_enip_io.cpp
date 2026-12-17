@@ -199,6 +199,7 @@ TEST_CASE("EtherNet/IP I/O: an exclusive owner connection") {
   // No O->T for 4 x RPI: the connection times out and T->O stops.
   kit.run_for(80);
   CHECK(kit.logged(LogKind::Error, "timed out"));
+  kit.run_for(5);  // a packet still on its way
   kit.peer_datagrams(kScanner);
   kit.run_for(40);
   CHECK(kit.peer_datagrams(kScanner).empty());
@@ -325,12 +326,15 @@ TEST_CASE("EtherNet/IP I/O faults and the Assembly object") {
   kit.peer_datagrams(kScanner);
   kit.run_for(25);
   sent = kit.peer_datagrams(kScanner);
-  REQUIRE(!sent.empty());
-  CHECK(enip::parse_io_packet(sent[0])->id == 0x00ABCDEF + 1);
+  // One packet (count: 1) goes with another id. A packet sent before the rule may still arrive first.
+  int wrong = 0;
+  for (const auto& d : sent) wrong += enip::parse_io_packet(d)->id == 0x00ABCDEF + 1 ? 1 : 0;
+  CHECK(wrong == 1);
 
   kit.faults("[ { function: io, action: disconnect } ]");
   kit.run_for(25);
   CHECK(kit.logged(LogKind::Info, "closed by a fault rule"));
+  kit.run_for(5);  // a packet still on its way
   kit.peer_datagrams(kScanner);
   kit.run_for(25);
   CHECK(kit.peer_datagrams(kScanner).empty());
