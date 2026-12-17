@@ -6,6 +6,7 @@
 #include "../fins/protocol.hpp"
 #include "../modbus/protocol.hpp"
 #include "../slmp/protocol.hpp"
+#include "../keyence_kv/protocol.hpp"
 #include "../yaml_util.hpp"
 
 namespace sekimori::protocol {
@@ -70,6 +71,7 @@ Registry& registry() {
     reg.add(fins::make_protocol());
     reg.add(slmp::make_protocol());
     reg.add(enip::make_protocol());
+    reg.add(keyence_kv::make_protocol());
     return reg;
   }();
   return r;

@@ -1,0 +1,76 @@
+# KEYENCE KV host link (上位リンク) against the built-in server, with no network port.
+# Run: sekimori-cli run examples/keyence-kv-builtin.yaml
+name: KEYENCE KV - normal and abnormal cases
+protocol: keyence-kv
+target: { type: builtin }
+timeout_ms: 300
+
+server:
+  data:
+    DM: { 100: [100, 200, 65535] }
+    R: { 0: [1, 0, 1] }
+
+steps:
+  - name: read DM words (RDS DM100 3)
+    request: { read: DM100, count: 3 }
+    expect: { status: ok, values: [100, 200, 65535], response: "30 30 31 30 30 20 30 30 32 30 30 20 36 35 35 33 35 0D 0A" }
+
+  - name: signed format (RD DM102.S)
+    request: { read: DM102, format: S }
+    expect: { values: [-1] }
+
+  - name: write a 32-bit value, read it back as two words
+    request: { write: DM200, value: -100000, format: L }
+  - request: { read: DM200, count: 2 }
+    expect: { values: [31072, 65534] }
+  - request: { read: DM200, format: L }
+    expect: { values: [-100000] }
+
+  - name: relays are channel + bit (R000..R002)
+    request: { read: R000, count: 3 }
+    expect: { values: [1, 0, 1] }
+
+  - name: set and reset (ST / RSS)
+    request: { set: R1015 }
+  - request: { read: R1015 }
+    expect: { values: [1] }
+  - request: { reset: R000, count: 3 }
+  - request: { read: R000, count: 3 }
+    expect: { values: [0, 0, 0] }
+
+  - name: a hex device (W1F)
+    request: { write: W1F, value: 0xAB, format: H }
+  - request: { read: W1F, format: H }
+    expect: { values: [0xAB] }
+
+  - name: the model code (?K)
+    request: { command: "?K" }
+    expect: { status: ok, values: [55] }
+
+  - name: past the end is E0
+    request: { read: DM65534, count: 2 }
+    expect: { status: exception, exception: 0 }
+
+  - name: an unknown command is E1
+    request: { raw: "XX DM0" }
+    expect: { status: exception, exception: 1 }
+
+  - name: the server answers E4 (write protected) on purpose
+    request: { write: DM0, value: 1 }
+    faults: [ { action: exception, function: WR, exception_code: 4 } ]
+    expect: { status: exception, exception: 4 }
+
+  - name: no answer for DM100 only
+    request: { read: DM100 }
+    faults: [ { action: no_response, area: DM, address: 100 } ]
+    expect: { status: timeout }
+
+  - name: an answer cut short (no CR LF) is a timeout
+    request: { read: DM100 }
+    faults: [ { action: truncate, length: 3 } ]
+    expect: { status: timeout }
+
+  - name: garbage instead of a value is an error
+    request: { read: DM100 }
+    faults: [ { action: garbage, data: "41 42 0D 0A" } ]
+    expect: { status: error }

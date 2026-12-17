@@ -1,0 +1,15 @@
+# A KEYENCE KV host link (上位リンク) server for a device under test (an HMI, a PC program, ...).
+# Start it with "Start as server" in the window, or: sekimori.exe --server examples/server-keyence-kv.yaml
+protocol: keyence-kv
+listen: { type: tcp, host: 0.0.0.0, port: 8501 }
+model_code: "55"
+data:
+  DM: { 0: [1, 2, 3, 4, 5] }
+faults:
+  # writes to DM100..DM109 get E4 (write protected)
+  - { action: exception, area: DM, address: 100..109, function: WR, exception_code: 4 }
+simulate:
+  # DM0 counts up once a second
+  - { action: increment, area: DM, address: 0, every_ms: 1000 }
+  # R000 blinks
+  - { action: toggle, area: R, address: 0, every_ms: 500 }
