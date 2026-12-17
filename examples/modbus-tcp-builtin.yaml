@@ -1,0 +1,92 @@
+# Normal and abnormal cases against the built-in server, with no network port.
+# Run: sekimori run examples/modbus-tcp-builtin.yaml
+name: Modbus TCP - normal and abnormal cases
+protocol: modbus-tcp
+target: { type: builtin }
+unit: 1
+timeout_ms: 300
+
+server:
+  unit: 1
+  data:
+    holding_registers: { 0: [100, 200, 300] }
+    coils: { 0: [1, 0, 1] }
+
+steps:
+  - name: read holding registers
+    request: { function: read_holding_registers, address: 0, count: 3 }
+    expect: { status: ok, values: [100, 200, 300], max_ms: 100 }
+
+  - name: write then read back
+    request: { function: write_single_register, address: 10, value: 0x1234 }
+  - name: read back
+    request: { function: read_holding_registers, address: 10, count: 1 }
+    expect: { values: [0x1234] }
+
+  - name: read coils
+    request: { function: read_coils, address: 0, count: 3 }
+    expect: { values: [1, 0, 1] }
+
+  - name: address past the end is an exception
+    request: { function: read_holding_registers, address: 65535, count: 2 }
+    expect: { status: exception, exception: 2 }
+
+  - name: server does not answer -> timeout
+    faults: [ { action: no_response } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { status: timeout }
+
+  - name: slow answer within the timeout
+    faults: [ { action: delay, delay_ms: 150 } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { status: ok, min_ms: 140 }
+
+  - name: injected exception
+    faults: [ { action: exception, exception_code: 6 } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { exception: 6 }
+
+  - name: corrupted byte count -> error
+    faults: [ { action: corrupt, offset: 8, xor: 0x01 } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { status: error }
+
+  - name: wrong unit id -> error
+    faults: [ { action: wrong_unit } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { status: error }
+
+  - name: stale transaction id is discarded -> timeout
+    faults: [ { action: wrong_transaction_id } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { status: timeout }
+
+  - name: response split in two pieces is reassembled
+    faults: [ { action: split, split_at: 3, split_delay_ms: 50 } ]
+    request: { function: read_holding_registers, address: 0, count: 3 }
+    expect: { status: ok, values: [100, 200, 300] }
+
+  - name: duplicated response - the second copy is ignored
+    faults: [ { action: duplicate } ]
+    request: { function: read_holding_registers, address: 1, count: 1 }
+    expect: { values: [200] }
+
+  - name: next request still works after the duplicate
+    request: { function: read_holding_registers, address: 2, count: 1 }
+    expect: { values: [300] }
+
+  - name: server drops the connection
+    faults: [ { action: disconnect } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { status: error }
+
+  - name: reconnect and read again
+    reconnect: true
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { values: [100] }
+
+  - name: 5 reads in a row, each within 100 ms
+    faults: [ { action: delay, delay_ms: 20 } ]
+    request: { function: read_holding_registers, address: 0, count: 3 }
+    repeat: 5
+    expect: { values: [100, 200, 300], max_ms: 100 }

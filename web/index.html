@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sekimori</title>
+<style>
+  :root {
+    --bg: #1e2127; --panel: #262a31; --raised: #2f343d; --line: #3b414c;
+    --text: #d8dde6; --muted: #8b93a1; --accent: #4f9cf0; --pass: #4caf72; --fail: #e05a5a; --warn: #d9a441;
+    font-family: "Segoe UI", "Yu Gothic UI", system-ui, sans-serif; font-size: 14px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 1rem; padding: .5rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 1.1rem; margin: 0; letter-spacing: .05em; }
+  header .info { color: var(--muted); font-size: .85rem; }
+  main { flex: 1; display: grid; grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1.3fr); min-height: 0; }
+  section { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+  section h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0; padding: .6rem .8rem; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: .4rem; padding: .5rem .8rem; border-bottom: 1px solid var(--line); align-items: center; }
+  button { background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: .3rem .7rem; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  input[type=text] { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: .3rem .5rem; font: inherit; flex: 1; min-width: 8rem; }
+  textarea { white-space: pre; overflow: auto; flex: 1; background: var(--bg); color: var(--text); border: none; padding: .8rem; font-family: Consolas, "BIZ UDGothic", monospace; font-size: 13px; resize: none; outline: none; tab-size: 2; min-height: 0; }
+  #files { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; }
+  #files li { padding: .35rem .8rem; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #files li:hover { background: var(--raised); }
+  #files li.current { background: var(--raised); border-left: 3px solid var(--accent); }
+  .scroll { overflow: auto; flex: 1; min-height: 0; }
+  #message { padding: .4rem .8rem; font-size: .85rem; min-height: 1.8rem; }
+  .ok { color: var(--pass); } .ng { color: var(--fail); } .muted { color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: normal; position: sticky; top: 0; background: var(--panel); }
+  td.hex { font-family: Consolas, monospace; font-size: 12px; color: var(--muted); }
+  .verdict { font-weight: bold; }
+  .summary { padding: .6rem .8rem; font-size: 1rem; border-bottom: 1px solid var(--line); }
+  #log { font-family: Consolas, monospace; font-size: 12px; white-space: pre; padding: .4rem .8rem; }
+  .log-fault { color: var(--warn); } .log-error { color: var(--fail); } .log-rx { color: #8fc6ff; } .log-tx { color: #b9e39b; }
+  .split { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .split > div { display: flex; flex-direction: column; min-height: 0; }
+  #server-state { font-size: .85rem; text-transform: none; letter-spacing: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>sekimori</h1>
+  <span class="info" id="status">…</span>
+</header>
+<main>
+  <section>
+    <h2>ファイル <button id="refresh" title="一覧を読み直す">↻</button></h2>
+    <div class="toolbar">
+      <button id="new">新規</button>
+      <button id="open-local" title="この PC のファイルを開く">PC から開く</button>
+      <input type="file" id="local-file" accept=".yaml,.yml,.json,.txt" hidden>
+    </div>
+    <ul id="files"></ul>
+  </section>
+
+  <section>
+    <h2>エディタ</h2>
+    <div class="toolbar">
+      <input type="text" id="path" placeholder="保存先（ワークスペースの中のパス。例: scenarios/test.yaml）">
+      <button id="save">保存</button>
+      <button id="download" title="この PC に保存する">PC に保存</button>
+    </div>
+    <div class="toolbar">
+      <button id="validate">検証</button>
+      <button id="run" class="primary">シナリオを実行</button>
+      <button id="server-start" title="このファイルの内容でサーバーを起動する">サーバーとして起動</button>
+    </div>
+    <textarea id="editor" spellcheck="false" wrap="off"></textarea>
+    <div id="message"></div>
+  </section>
+
+  <section>
+    <div class="split">
+      <div style="flex: 3">
+        <h2>結果</h2>
+        <div class="scroll" id="result"><p class="muted" style="padding: .8rem">シナリオを実行すると、ここに合否が出ます。</p></div>
+      </div>
+      <div style="flex: 2; border-top: 1px solid var(--line)">
+        <h2>サーバーと故障注入 <span id="server-state" class="muted"></span></h2>
+        <div class="toolbar">
+          <button id="faults-apply" disabled>故障の設定を反映</button>
+          <button id="server-stop" disabled>サーバーを止める</button>
+        </div>
+        <textarea id="faults" spellcheck="false" wrap="off" placeholder="- { action: no_response, function: read_holding_registers, count: 1 }"></textarea>
+      </div>
+      <div style="flex: 2; border-top: 1px solid var(--line)">
+        <h2>ログ <button id="log-clear">消去</button></h2>
+        <div class="scroll" id="log"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const editor = $("editor"), pathInput = $("path");
+let currentPath = "";
+
+function message(text, kind) {
+  const m = $("message");
+  m.textContent = text;
+  m.className = kind || "";
+}
+
+async function api(method, url, body) {
+  const res = await fetch(url, { method, body, headers: body !== undefined ? { "Content-Type": "text/plain; charset=utf-8" } : {} });
+  const type = res.headers.get("Content-Type") || "";
+  const data = type.includes("json") ? await res.json() : await res.text();
+  if (!res.ok) throw new Error((data && data.error) || res.statusText);
+  return data;
+}
+
+const encodePath = (p) => p.split("/").map(encodeURIComponent).join("/");
+
+async function loadStatus() {
+  try {
+    const s = await api("GET", "/api/status");
+    $("status").textContent = `v${s.version} ・ ワークスペース: ${s.workspace}`;
+  } catch (e) {
+    $("status").textContent = "サーバーにつながりません";
+  }
+}
+
+async function loadFiles() {
+  const list = $("files");
+  try {
+    const { files } = await api("GET", "/api/files");
+    list.innerHTML = "";
+    for (const f of files) {
+      const li = document.createElement("li");
+      li.textContent = f.path;
+      li.title = `${f.path} (${f.size} バイト)`;
+      if (f.path === currentPath) li.className = "current";
+      li.onclick = () => openFile(f.path);
+      list.appendChild(li);
+    }
+    if (files.length === 0) list.innerHTML = '<li class="muted">ファイルがありません</li>';
+  } catch (e) {
+    message("一覧を読めません: " + e.message, "ng");
+  }
+}
+
+async function openFile(path) {
+  try {
+    editor.value = await api("GET", "/api/files/" + encodePath(path));
+    currentPath = path;
+    pathInput.value = path;
+    message(`${path} を開きました`);
+    loadFiles();
+  } catch (e) {
+    message(`${path} を開けません: ` + e.message, "ng");
+  }
+}
+
+$("refresh").onclick = loadFiles;
+$("new").onclick = () => {
+  editor.value = "name: new scenario\nprotocol: modbus-tcp\ntarget: { type: builtin }\ntimeout_ms: 500\nserver:\n  data:\n    holding_registers: { 0: [1, 2, 3] }\nsteps:\n  - name: read\n    request: { function: read_holding_registers, address: 0, count: 3 }\n    expect: { values: [1, 2, 3] }\n";
+  currentPath = "";
+  pathInput.value = "";
+  message("新しいシナリオ");
+};
+
+$("open-local").onclick = () => $("local-file").click();
+$("local-file").onchange = async (ev) => {
+  const file = ev.target.files[0];
+  if (!file) return;
+  editor.value = await file.text();
+  currentPath = "";
+  pathInput.value = file.name;
+  message(`${file.name} を PC から読み込みました（保存するとワークスペースに書きます）`);
+  ev.target.value = "";
+};
+
+$("save").onclick = async () => {
+  const path = pathInput.value.trim();
+  if (!path) {
+    message("保存先のパスを入れてください", "ng");
+    pathInput.focus();
+    return;
+  }
+  try {
+    await api("PUT", "/api/files/" + encodePath(path), editor.value);
+    currentPath = path;
+    message(`${path} に保存しました`, "ok");
+    loadFiles();
+  } catch (e) {
+    message("保存できません: " + e.message, "ng");
+  }
+};
+
+$("download").onclick = () => {
+  const name = (pathInput.value.trim().split("/").pop()) || "scenario.yaml";
+  const url = URL.createObjectURL(new Blob([editor.value], { type: "text/yaml" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+};
+
+$("validate").onclick = async () => {
+  try {
+    const r = await api("POST", "/api/validate", editor.value);
+    if (r.ok) message(`問題ありません（${r.name}、${r.steps} ステップ）`, "ok");
+    else message(r.error, "ng");
+  } catch (e) {
+    message(e.message, "ng");
+  }
+};
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+$("run").onclick = async () => {
+  const btn = $("run");
+  btn.disabled = true;
+  message("実行中…");
+  try {
+    const r = await api("POST", "/api/run", editor.value);
+    const s = r.summary;
+    let html = `<div class="summary ${r.passed ? "ok" : "ng"}">${r.passed ? "合格" : "不合格"}: ${s.passed} / ${s.steps} ステップ（${Math.round(r.elapsed_ms)} ms）`;
+    if (r.error) html += `<br><span class="ng">${esc(r.error)}</span>`;
+    html += "</div><table><tr><th></th><th>#</th><th>ステップ</th><th>結果</th><th>時間</th><th>理由・送受信</th></tr>";
+    for (const st of r.steps) {
+      const name = st.iteration > 1 ? `${st.name} #${st.iteration}` : st.name;
+      const reasons = st.reasons.map(esc).join("<br>");
+      const io = st.request !== undefined ? `<div class="hex">→ ${esc(st.request)}</div><div class="hex">← ${esc(st.response || "(なし)")}</div>` : "";
+      html += `<tr><td class="verdict ${st.passed ? "ok" : "ng"}">${st.passed ? "PASS" : "FAIL"}</td><td>${st.index}</td><td>${esc(name)}</td>` +
+        `<td>${esc(st.status || "")}${st.exception_code !== undefined ? " " + st.exception_code : ""}</td>` +
+        `<td>${st.elapsed_ms !== undefined ? Math.round(st.elapsed_ms) + " ms" : ""}</td><td class="hex">${reasons ? `<div class="ng">${reasons}</div>` : ""}${io}</td></tr>`;
+    }
+    html += "</table>";
+    $("result").innerHTML = html;
+    message(r.passed ? "合格しました" : "不合格のステップがあります", r.passed ? "ok" : "ng");
+  } catch (e) {
+    message(e.message, "ng");
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+function showServer(s) {
+  $("server-state").textContent = s.running ? `${s.protocol} ・ ${s.listen}` : "停止中";
+  $("server-stop").disabled = !s.running;
+  $("faults-apply").disabled = !s.running;
+}
+
+async function loadServer(fillFaults) {
+  try {
+    const s = await api("GET", "/api/server");
+    showServer(s);
+    if (fillFaults && s.running) $("faults").value = s.faults.map((f) => "- " + JSON.stringify(f)).join("\n");
+  } catch (e) { /* ignore */ }
+}
+
+$("server-start").onclick = async () => {
+  try {
+    const s = await api("POST", "/api/server", editor.value);
+    showServer(s);
+    $("faults").value = s.faults.map((f) => "- " + JSON.stringify(f)).join("\n");
+    message(`サーバーを起動しました: ${s.listen}`, "ok");
+  } catch (e) {
+    message("サーバーを起動できません: " + e.message, "ng");
+  }
+};
+$("server-stop").onclick = async () => {
+  showServer(await api("DELETE", "/api/server"));
+  message("サーバーを止めました");
+};
+$("faults-apply").onclick = async () => {
+  try {
+    const s = await api("PUT", "/api/server/faults", $("faults").value || "[]");
+    showServer(s);
+    message(`故障の設定を反映しました（${s.faults.length} 件）`, "ok");
+  } catch (e) {
+    message("反映できません: " + e.message, "ng");
+  }
+};
+
+let logSince = 0;
+async function pollLog() {
+  try {
+    const r = await api("GET", "/api/log?since=" + logSince);
+    const box = $("log");
+    const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+    for (const e of r.entries) {
+      const d = new Date(e.at);
+      const t = d.toTimeString().slice(0, 8) + "." + String(d.getMilliseconds()).padStart(3, "0");
+      const line = document.createElement("div");
+      line.className = "log-" + e.kind;
+      line.textContent = `${t} ${e.source} ${e.kind}${e.peer ? " [" + e.peer + "]" : ""} ${e.data} ${e.text}`;
+      box.appendChild(line);
+    }
+    while (box.childNodes.length > 1000) box.removeChild(box.firstChild);
+    if (atBottom) box.scrollTop = box.scrollHeight;
+    logSince = r.last;
+  } catch (e) { /* the next poll tries again */ }
+  setTimeout(pollLog, 500);
+}
+$("log-clear").onclick = () => { $("log").innerHTML = ""; };
+
+editor.addEventListener("keydown", (e) => {
+  if (e.key === "Tab") {
+    e.preventDefault();
+    editor.setRangeText("  ", editor.selectionStart, editor.selectionEnd, "end");
+  }
+  if (e.key === "s" && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    $("save").click();
+  }
+});
+
+loadStatus();
+loadFiles();
+loadServer(true);
+pollLog();
+</script>
+</body>
+</html>

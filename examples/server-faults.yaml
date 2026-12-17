@@ -1,0 +1,10 @@
+# A server for `sekimori serve --server examples/server-faults.yaml`.
+# A device under test (a Modbus client) connects to it; faults can be changed from the browser.
+protocol: modbus-tcp
+listen: { type: tcp, host: 0.0.0.0, port: 1502 }
+unit: 1
+data:
+  holding_registers: { 0: [1, 2, 3, 4, 5] }
+faults:
+  # every 10th read of holding registers is not answered
+  - { action: no_response, function: read_holding_registers, probability: 0.1 }

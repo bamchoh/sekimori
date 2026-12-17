@@ -1,0 +1,142 @@
+# sekimori
+
+A test tool for FA communication protocols. sekimori talks to a device as a client or plays the
+device as a server, and it can misbehave on purpose: delay, stay silent, corrupt a frame, answer
+with an error code, drop the connection. Scenarios written in YAML say what to send and what should
+come back, and each step gets a pass or fail verdict, for the normal cases and the abnormal ones.
+
+Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese roads.
+
+[日本語](README.ja.md)
+
+## Status
+
+Milestone 1: the core, Modbus TCP / RTU, fault injection, scenarios with verdicts, a command line
+runner, and a first browser UI. More protocols and a fuller UI come next.
+
+## Build
+
+Needs CMake 3.20+ and a C++20 compiler (MSVC 2022, GCC 12+, Clang 15+).
+Libraries (asio, yaml-cpp, nlohmann/json, doctest) are used from the system when installed,
+otherwise downloaded at configure time.
+
+```
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+The program is `build/src/Release/sekimori.exe` (Windows) or `build/src/sekimori`.
+
+## Use
+
+```
+sekimori run <scenario.yaml> [--json] [--verbose]
+sekimori serve [--http HOST:PORT] [--workspace DIR] [--server server.yaml]
+```
+
+- `run` runs a scenario and prints the verdicts. The exit code is 0 only when every step passes,
+  so it can run in CI. `--json` prints the result with every request and response.
+- `serve` starts the browser UI at `http://127.0.0.1:8790/`. Files are read from and saved to the
+  workspace folder (default: the current folder); files on the PC running the browser can be
+  opened and saved too. `--http 0.0.0.0:8790` lets other PCs open it (there is no login: use it on
+  a trusted network). `--server` starts the built-in server for a device under test to connect to.
+
+## Scenarios
+
+```yaml
+name: read and timeout
+protocol: modbus-tcp            # or modbus-rtu
+target: { type: builtin }       # tcp / udp (host, port), serial (port, baud_rate, data_bits, parity, stop_bits)
+unit: 1
+timeout_ms: 300
+server:                         # the built-in server; listens where target points unless listen is given
+  unit: 1
+  data:
+    holding_registers: { 0: [100, 200, 300] }
+    coils: { 0: [1, 0, 1] }
+  faults: []                    # faults for every step
+steps:
+  - name: normal read
+    request: { function: read_holding_registers, address: 0, count: 3 }
+    expect: { status: ok, values: [100, 200, 300], max_ms: 100 }
+  - name: server does not answer
+    faults: [ { action: no_response } ]     # for this step only
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { status: timeout }
+  - name: raw PDU
+    request: { raw: "2B 0E 01 00" }
+    expect: { exception: 1 }
+  - wait_ms: 500
+  - reconnect: true
+```
+
+`target: { type: builtin }` connects to the built-in server in memory, without a port.
+To test a real device, point `target` at it and leave out `server`.
+
+**Requests:** `function` (name or number), `address`, `count`, `value` / `values`, or `raw` (hex PDU).
+Functions: `read_coils`, `read_discrete_inputs`, `read_holding_registers`, `read_input_registers`,
+`write_single_coil`, `write_single_register`, `write_multiple_coils`, `write_multiple_registers`.
+
+**Expectations:** `status` (`ok`, `exception`, `timeout`, `error`; default `ok`), `exception` (code),
+`values`, `response` (the whole ADU in hex), `max_ms`, `min_ms`. A step may `repeat` N times.
+
+### How the client ends a request
+
+| status | when |
+|---|---|
+| `ok` | a response that fits the request |
+| `exception` | the server answered with an exception response |
+| `timeout` | no fitting response within `timeout_ms`. The connection stays open; a late response is discarded (TCP: its transaction id is old, RTU: no request is waiting) |
+| `error` | a response that does not fit (CRC, MBAP length, unit id, function code, length, write echo), the connection closed, or the request could not be sent |
+
+TCP responses with another transaction id are discarded while waiting (they are not errors).
+RTU frames are cut by the length the function code implies, or at a 20 ms gap when it implies none.
+
+### Faults
+
+A fault rule changes the built-in server's response. `function` and `unit` choose the requests;
+`skip`, `count` and `probability` choose which of them; `delay_ms` waits before any action.
+The first rule that selects a request applies.
+
+| action | effect |
+|---|---|
+| `delay` | answer after `delay_ms` |
+| `no_response` | do not answer |
+| `exception` | answer with `exception_code` |
+| `corrupt` | XOR the byte at `offset` (negative counts from the end) with `xor` |
+| `truncate` | send only the first `length` bytes |
+| `bad_checksum` | RTU: wrong CRC. TCP: wrong MBAP length |
+| `wrong_transaction_id` | TCP: transaction id + 1 |
+| `wrong_unit` | unit id + 1 |
+| `wrong_function` | another function code |
+| `garbage` | send `data` (hex) instead |
+| `duplicate` | send the response twice |
+| `split` | send `split_at` bytes, wait `split_delay_ms`, send the rest |
+| `disconnect` | close the connection instead of answering |
+| `close_after_reply` | answer, then close |
+
+## HTTP API
+
+| | |
+|---|---|
+| `GET /api/status` | version and workspace |
+| `GET /api/files`, `GET/PUT/DELETE /api/files/<path>` | files in the workspace |
+| `POST /api/validate`, `POST /api/run` | check / run a scenario (body: YAML) |
+| `GET/POST/DELETE /api/server` | the built-in server (POST body: server YAML) |
+| `PUT /api/server/faults` | replace its faults while it runs (body: YAML list) |
+| `GET /api/log?since=N` | log entries after N |
+
+## Layout
+
+- `src/core/transport` TCP, UDP, serial and in-memory channels, protocol independent
+- `src/core/modbus` PDUs, framing, server, client
+- `src/core/fault.*` fault rules
+- `src/core/scenario` YAML, runner, verdicts
+- `src/core/http` HTTP server and API; `web/index.html` the UI (built into the program)
+- `src/app` the command line
+- `tests` unit tests (doctest), `examples` scenarios
+
+## License
+
+Not decided yet.

@@ -1,0 +1,230 @@
+#include "api.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <sstream>
+
+#include <nlohmann/json.hpp>
+
+#include "../scenario/scenario.hpp"
+
+namespace sekimori::http {
+
+namespace fs = std::filesystem;
+using nlohmann::json;
+
+namespace {
+
+Response json_response(const json& j, int status = 200) {
+  Response r;
+  r.status = status;
+  r.body = j.dump();
+  return r;
+}
+
+Response error(int status, const std::string& message) { return json_response({{"error", message}}, status); }
+
+std::string path_text(const fs::path& p) {
+  auto u8 = p.generic_u8string();
+  return std::string(u8.begin(), u8.end());
+}
+
+fs::path from_utf8(const std::string& s) {
+  return fs::path(std::u8string(s.begin(), s.end()));
+}
+
+json fault_json(const FaultRule& r) {
+  json j{{"action", fault_action_name(r.action)}};
+  if (r.function) j["function"] = *r.function;
+  if (r.unit) j["unit"] = *r.unit;
+  if (r.skip) j["skip"] = r.skip;
+  if (r.count >= 0) j["count"] = r.count;
+  if (r.probability < 1.0) j["probability"] = r.probability;
+  if (r.delay_ms) j["delay_ms"] = r.delay_ms;
+  switch (r.action) {
+    case FaultAction::Exception: j["exception_code"] = r.exception_code; break;
+    case FaultAction::Corrupt: j["offset"] = r.offset; j["xor"] = r.xor_mask; break;
+    case FaultAction::Truncate: j["length"] = r.length; break;
+    case FaultAction::Garbage: j["data"] = to_hex(r.data); break;
+    case FaultAction::Split: j["split_at"] = r.split_at; j["split_delay_ms"] = r.split_delay_ms; break;
+    default: break;
+  }
+  return j;
+}
+
+}  // namespace
+
+Api::Api(ApiOptions options, LogBuffer& log, scenario::ServerHost& server)
+    : options_(std::move(options)), log_(log), server_(server) {}
+
+fs::path Api::resolve(const std::string& relative) const {
+  fs::path rel = from_utf8(relative).lexically_normal();
+  if (rel.empty() || rel.is_absolute() || rel.has_root_name() || rel.has_root_directory()) return {};
+  for (const auto& part : rel) {
+    if (part == "..") return {};
+  }
+  return options_.workspace / rel;
+}
+
+Response Api::handle(const Request& req) {
+  const std::string& p = req.path;
+  if (req.method == "GET" && (p == "/" || p == "/index.html")) {
+    Response r;
+    r.content_type = "text/html; charset=utf-8";
+    r.body = std::string(options_.index_html);
+    return r;
+  }
+  if (p == "/api/status" && req.method == "GET") {
+    return json_response({{"name", "sekimori"},
+                          {"version", options_.version},
+                          {"workspace", path_text(options_.workspace)},
+                          {"server", server_.running()}});
+  }
+  if (p == "/api/files" && req.method == "GET") return files_list();
+  if (p.rfind("/api/files/", 0) == 0) {
+    std::string rel = p.substr(std::string("/api/files/").size());
+    if (req.method == "GET") return file_get(rel);
+    if (req.method == "PUT") return file_put(rel, req.body);
+    if (req.method == "DELETE") return file_delete(rel);
+    return error(405, "use GET, PUT or DELETE");
+  }
+  if (p == "/api/validate" && req.method == "POST") {
+    try {
+      auto sc = scenario::parse_scenario(req.body);
+      return json_response({{"ok", true}, {"name", sc.name}, {"steps", sc.steps.size()}});
+    } catch (const scenario::ConfigError& e) {
+      return json_response({{"ok", false}, {"error", e.what()}});
+    }
+  }
+  if (p == "/api/run" && req.method == "POST") {
+    scenario::Scenario sc;
+    try {
+      sc = scenario::parse_scenario(req.body);
+    } catch (const scenario::ConfigError& e) {
+      return error(400, e.what());
+    }
+    auto result = scenario::run_scenario(sc, [this](const LogEntry& e) { log_.add(e); });
+    return json_response(scenario::to_json(result));
+  }
+  if (p == "/api/server") {
+    if (req.method == "GET") return server_state();
+    if (req.method == "POST") {
+      try {
+        auto cfg = scenario::parse_server_text(req.body);
+        std::string err = server_.start(cfg);
+        if (!err.empty()) return error(400, err);
+        return server_state();
+      } catch (const scenario::ConfigError& e) {
+        return error(400, e.what());
+      }
+    }
+    if (req.method == "DELETE") {
+      server_.stop();
+      return server_state();
+    }
+    return error(405, "use GET, POST or DELETE");
+  }
+  if (p == "/api/server/faults" && req.method == "PUT") {
+    if (!server_.running()) return error(409, "the server is not running");
+    try {
+      server_.set_faults(scenario::parse_faults_text(req.body));
+      return server_state();
+    } catch (const scenario::ConfigError& e) {
+      return error(400, e.what());
+    }
+  }
+  if (p == "/api/log" && req.method == "GET") {
+    std::uint64_t since = 0;
+    if (auto it = req.query.find("since"); it != req.query.end()) {
+      try {
+        since = std::stoull(it->second);
+      } catch (const std::exception&) {
+        return error(400, "since must be a number");
+      }
+    }
+    json entries = json::array();
+    std::uint64_t last = since;
+    for (const auto& [n, e] : log_.since(since)) {
+      json j = scenario::to_json(e);
+      j["seq"] = n;
+      entries.push_back(std::move(j));
+      last = n;
+    }
+    return json_response({{"last", last}, {"entries", entries}});
+  }
+  return error(404, "no such endpoint: " + req.method + " " + p);
+}
+
+Response Api::files_list() {
+  json files = json::array();
+  std::error_code ec;
+  if (!fs::exists(options_.workspace, ec)) return json_response({{"files", files}});
+  for (auto it = fs::recursive_directory_iterator(options_.workspace, fs::directory_options::skip_permission_denied, ec);
+       !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    if (!it->is_regular_file(ec)) continue;
+    auto rel = fs::relative(it->path(), options_.workspace, ec);
+    if (ec) continue;
+    files.push_back({{"path", path_text(rel)}, {"size", it->file_size(ec)}});
+  }
+  std::sort(files.begin(), files.end(), [](const json& a, const json& b) { return a["path"] < b["path"]; });
+  return json_response({{"files", files}});
+}
+
+Response Api::file_get(const std::string& rel) {
+  auto path = resolve(rel);
+  if (path.empty()) return error(400, "the path must be inside the workspace");
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return error(404, "no such file: " + rel);
+  std::ostringstream ss;
+  ss << in.rdbuf();
+  Response r;
+  r.content_type = "text/plain; charset=utf-8";
+  r.body = ss.str();
+  return r;
+}
+
+Response Api::file_put(const std::string& rel, const std::string& body) {
+  auto path = resolve(rel);
+  if (path.empty()) return error(400, "the path must be inside the workspace");
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  if (ec) return error(400, "cannot create folder: " + ec.message());
+  // Write a temporary file, then rename, so a failed save does not leave half a file.
+  fs::path tmp = path;
+  tmp += ".saving";
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out) return error(400, "cannot write " + rel);
+    out << body;
+    if (!out.flush()) return error(400, "cannot write " + rel);
+  }
+  fs::rename(tmp, path, ec);
+  if (ec) {
+    fs::remove(tmp, ec);
+    return error(400, "cannot save " + rel);
+  }
+  return json_response({{"saved", rel}, {"size", body.size()}});
+}
+
+Response Api::file_delete(const std::string& rel) {
+  auto path = resolve(rel);
+  if (path.empty()) return error(400, "the path must be inside the workspace");
+  std::error_code ec;
+  if (!fs::remove(path, ec)) return error(404, "no such file: " + rel);
+  return json_response({{"deleted", rel}});
+}
+
+Response Api::server_state() {
+  if (!server_.running()) return json_response({{"running", false}});
+  json faults = json::array();
+  for (const auto& f : server_.faults()) faults.push_back(fault_json(f));
+  const auto cfg = server_.config();
+  json j{{"running", true},
+         {"protocol", modbus::mode_name(cfg.mode)},
+         {"listen", server_.listen_text()},
+         {"faults", faults}};
+  if (cfg.unit) j["unit"] = *cfg.unit;
+  return json_response(j);
+}
+
+}  // namespace sekimori::http

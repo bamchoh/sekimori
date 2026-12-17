@@ -1,0 +1,94 @@
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <random>
+
+#include <nlohmann/json.hpp>
+
+#include "http/api.hpp"
+
+using namespace sekimori;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+struct TempDir {
+  TempDir() {
+    path = fs::temp_directory_path() / ("sekimori-test-" + std::to_string(std::random_device{}()));
+    fs::create_directories(path);
+  }
+  ~TempDir() {
+    std::error_code ec;
+    fs::remove_all(path, ec);
+  }
+  fs::path path;
+};
+
+http::Request req(const std::string& method, const std::string& path, const std::string& body = "") {
+  http::Request r;
+  r.method = method;
+  r.path = path;
+  r.body = body;
+  return r;
+}
+}  // namespace
+
+TEST_CASE("files are saved, listed, read and deleted inside the workspace") {
+  TempDir dir;
+  LogBuffer log;
+  scenario::ServerHost host(log);
+  http::Api api({dir.path, "<html></html>", "test"}, log, host);
+
+  auto put = api.handle(req("PUT", "/api/files/scenarios/日本語.yaml", "name: x\n"));
+  CHECK(put.status == 200);
+  auto list = json::parse(api.handle(req("GET", "/api/files")).body);
+  REQUIRE(list["files"].size() == 1);
+  CHECK(list["files"][0]["path"] == "scenarios/日本語.yaml");
+  auto got = api.handle(req("GET", "/api/files/scenarios/日本語.yaml"));
+  CHECK(got.status == 200);
+  CHECK(got.body == "name: x\n");
+  CHECK(api.handle(req("DELETE", "/api/files/scenarios/日本語.yaml")).status == 200);
+  CHECK(api.handle(req("GET", "/api/files/scenarios/日本語.yaml")).status == 404);
+}
+
+TEST_CASE("paths outside the workspace are refused") {
+  TempDir dir;
+  LogBuffer log;
+  scenario::ServerHost host(log);
+  http::Api api({dir.path, "", "test"}, log, host);
+  CHECK(api.resolve("../x").empty());
+  CHECK(api.resolve("a/../../x").empty());
+  CHECK(api.resolve("/etc/passwd").empty());
+  CHECK_FALSE(api.resolve("a/b.yaml").empty());
+  CHECK(api.handle(req("PUT", "/api/files/../evil.yaml", "x")).status == 400);
+}
+
+TEST_CASE("run, validate and the live server through the API") {
+  TempDir dir;
+  LogBuffer log;
+  scenario::ServerHost host(log);
+  http::Api api({dir.path, "", "test"}, log, host);
+
+  auto bad = json::parse(api.handle(req("POST", "/api/validate", "steps: 1")).body);
+  CHECK(bad["ok"] == false);
+
+  auto run = api.handle(req("POST", "/api/run", R"(
+target: { type: builtin }
+steps:
+  - request: { function: read_coils, address: 0, count: 2 }
+    expect: { values: [0, 0] }
+)"));
+  CHECK(run.status == 200);
+  CHECK(json::parse(run.body)["passed"] == true);
+
+  auto start = api.handle(req("POST", "/api/server", "listen: { type: tcp, host: 127.0.0.1, port: 0 }\n"));
+  REQUIRE(start.status == 200);
+  CHECK(json::parse(start.body)["running"] == true);
+  auto faults = api.handle(req("PUT", "/api/server/faults", "- { action: exception, exception_code: 6 }"));
+  CHECK(json::parse(faults.body)["faults"][0]["exception_code"] == 6);
+  CHECK(json::parse(api.handle(req("DELETE", "/api/server")).body)["running"] == false);
+  CHECK(api.handle(req("PUT", "/api/server/faults", "[]")).status == 409);
+
+  auto entries = json::parse(api.handle(req("GET", "/api/log")).body)["entries"];
+  CHECK(entries.size() > 0);
+}

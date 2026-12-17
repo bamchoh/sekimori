@@ -1,0 +1,44 @@
+# Modbus RTU framing (CRC) against the built-in server, with no serial port.
+name: Modbus RTU - framing errors
+protocol: modbus-rtu
+target: { type: builtin }
+unit: 17
+timeout_ms: 200
+
+server:
+  unit: 17
+  data:
+    input_registers: { 0: [1, 2, 3, 4] }
+
+steps:
+  - name: read input registers
+    request: { function: read_input_registers, address: 0, count: 4 }
+    expect: { values: [1, 2, 3, 4] }
+
+  - name: bad CRC -> error
+    faults: [ { action: bad_checksum } ]
+    request: { function: read_input_registers, address: 0, count: 1 }
+    expect: { status: error }
+
+  - name: response cut short -> error after the line goes quiet
+    faults: [ { action: truncate, length: 4 } ]
+    request: { function: read_input_registers, address: 0, count: 1 }
+    expect: { status: error }
+
+  - name: garbage instead of a response -> error
+    faults: [ { action: garbage, data: "11 03 02 00" } ]
+    request: { function: read_input_registers, address: 0, count: 1 }
+    expect: { status: error }
+
+  - name: wrong function code -> error
+    faults: [ { action: wrong_function } ]
+    request: { function: read_input_registers, address: 0, count: 1 }
+    expect: { status: error }
+
+  - name: raw PDU (read 1 input register)
+    request: { raw: "04 00 00 00 01" }
+    expect: { status: ok }
+
+  - name: unsupported function -> exception 1
+    request: { raw: "2B 0E 01 00" }
+    expect: { exception: 1 }

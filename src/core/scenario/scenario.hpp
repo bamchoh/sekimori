@@ -1,0 +1,93 @@
+#pragma once
+// Scenarios: a list of requests, each with the response it should get, read from YAML.
+// Running one gives a verdict (pass / fail) per step and for the whole.
+//
+//   name: read and timeout
+//   protocol: modbus-tcp
+//   target: { type: builtin }     # or tcp / udp / serial: a real device
+//   unit: 1
+//   timeout_ms: 300
+//   server:                       # the built-in server (optional for real devices)
+//     data: { holding_registers: { 0: [1, 2, 3] } }
+//   steps:
+//     - name: normal read
+//       request: { function: read_holding_registers, address: 0, count: 3 }
+//       expect: { status: ok, values: [1, 2, 3], max_ms: 100 }
+//     - name: server does not answer
+//       faults: [ { action: no_response } ]
+//       request: { function: read_holding_registers, address: 0, count: 1 }
+//       expect: { status: timeout }
+#include <atomic>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "../log.hpp"
+#include "../modbus/client.hpp"
+#include "config.hpp"
+
+namespace sekimori::scenario {
+
+struct Expect {
+  std::optional<modbus::Status> status;  // default: ok
+  std::optional<std::uint8_t> exception_code;
+  std::optional<std::vector<std::uint16_t>> values;  // words, or bits as 0/1
+  std::optional<Bytes> response;                     // the whole ADU
+  std::optional<double> max_ms;
+  std::optional<double> min_ms;
+};
+
+struct Step {
+  std::string name;
+  int line = 0;  // where it is in the file
+  int wait_ms = 0;
+  bool reconnect = false;
+  std::optional<modbus::Request> request;
+  std::optional<std::vector<FaultRule>> faults;  // for this step only
+  Expect expect;
+  int repeat = 1;
+};
+
+struct Scenario {
+  std::string name;
+  std::string description;
+  modbus::Mode mode = modbus::Mode::Tcp;
+  Endpoint target;
+  std::uint8_t unit = 1;
+  int timeout_ms = 1000;
+  std::optional<ServerConfig> server;
+  std::vector<Step> steps;
+};
+
+// Throws ConfigError.
+Scenario parse_scenario(const std::string& yaml);
+
+struct StepResult {
+  std::string name;
+  int index = 0;      // 1-based step number
+  int iteration = 0;  // 1-based, for repeat
+  bool passed = false;
+  std::vector<std::string> reasons;  // why it failed
+  std::optional<modbus::Result> result;
+};
+
+struct RunResult {
+  std::string name;
+  bool passed = false;
+  std::string error;  // set when the run could not start or stopped early
+  std::vector<StepResult> steps;
+  std::vector<LogEntry> log;
+  double elapsed_ms = 0;
+};
+
+// Runs a scenario to the end. log (optional) also receives each entry as it happens.
+// cancel (optional) stops the run between steps.
+RunResult run_scenario(const Scenario& scenario, const LogSink& log = {}, const std::atomic<bool>* cancel = nullptr);
+
+nlohmann::json to_json(const RunResult& r);
+nlohmann::json to_json(const LogEntry& e);
+std::string to_text(const RunResult& r);
+
+}  // namespace sekimori::scenario

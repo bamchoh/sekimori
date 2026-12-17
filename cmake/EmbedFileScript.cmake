@@ -1,0 +1,6 @@
+file(READ ${INPUT} hex HEX)
+string(LENGTH "${hex}" hex_len)
+math(EXPR size "${hex_len} / 2")
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+string(REGEX REPLACE "(0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,)" "\\1\n" bytes "${bytes}")
+file(WRITE ${OUTPUT} "// Generated from ${INPUT}. Do not edit.\n#include <cstddef>\n#include <string_view>\nnamespace sekimori::embedded {\nstatic const unsigned char ${SYMBOL}_data[] = {\n${bytes}0x00};\nstd::string_view ${SYMBOL}() { return {reinterpret_cast<const char*>(${SYMBOL}_data), ${size}}; }\n}\n")

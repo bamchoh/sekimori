@@ -1,0 +1,25 @@
+# The built-in server listens on a real TCP port and the client connects over the network.
+# To test a real device instead, delete the server section and point target at it.
+name: Modbus TCP over the network
+protocol: modbus-tcp
+target: { type: tcp, host: 127.0.0.1, port: 15020 }
+timeout_ms: 500
+server:
+  listen: { type: tcp, host: 127.0.0.1, port: 15020 }
+  data:
+    holding_registers: { 0: [42] }
+steps:
+  - name: read
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { values: [42], max_ms: 200 }
+  - name: close after reply
+    faults: [ { action: close_after_reply } ]
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { values: [42] }
+  - name: the connection is gone
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { status: error }
+  - name: reconnect
+    reconnect: true
+    request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { values: [42] }
