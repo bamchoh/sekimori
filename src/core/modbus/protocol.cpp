@@ -110,6 +110,25 @@ class ModbusProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "coils") return tr("Coils");
+    if (n == "discrete_inputs") return tr("Discrete inputs");
+    if (n == "holding_registers") return tr("Holding registers");
+    if (n == "input_registers") return tr("Input registers");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "read_coils") return tr("Read coils (01)");
+    if (n == "read_discrete_inputs") return tr("Read discrete inputs (02)");
+    if (n == "read_holding_registers") return tr("Read holding registers (03)");
+    if (n == "read_input_registers") return tr("Read input registers (04)");
+    if (n == "write_single_coil") return tr("Write single coil (05)");
+    if (n == "write_single_register") return tr("Write single register (06)");
+    if (n == "write_multiple_coils") return tr("Write multiple coils (15)");
+    if (n == "write_multiple_registers") return tr("Write multiple registers (16)");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override { return memory_areas(); }
 
   protocol::RequestPtr parse_request(const YAML::Node& n, const protocol::Options&) const override {

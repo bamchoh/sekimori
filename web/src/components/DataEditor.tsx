@@ -1,7 +1,7 @@
 // Initial values of the built-in server's memory: one row per area (or tag) and start address.
 import { fromList, toList, type Area, type Scalar, type ServerConfig } from "../model";
 import { useT } from "../i18n";
-import type { ProtocolInfo } from "../protocols";
+import { areaLabel, type ProtocolInfo } from "../protocols";
 import { Field, IconButton, TrashIcon, NumInput, Select, TextInput } from "./Fields";
 
 // An area: a choice of the protocol's fixed areas, or a name typed in (tags the server declares).
@@ -15,7 +15,7 @@ export function AreaInput(props: { protocol: ProtocolInfo; value: string | undef
     <Select
       label={t("form.area")}
       value={props.value}
-      options={protocol.areas.map((a) => ({ value: a.name, label: a.name }))}
+      options={protocol.areas.map((a) => ({ value: a.name, label: areaLabel(a) }))}
       fallback={props.fallback}
       onChange={props.onChange}
     />

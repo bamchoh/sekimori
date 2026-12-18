@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useT } from "../i18n";
 import { formatValue, hasFormats, isBool, parseValue, type WordFormat } from "../memory";
-import type { AreaInfo } from "../protocols";
+import { areaLabel, type AreaInfo } from "../protocols";
 
 const PAGE = 100;
 const COLUMNS = 10;
@@ -87,7 +87,7 @@ export function MemoryView({ running, areas }: { running: boolean; areas: AreaIn
           >
             {areas.map((a) => (
               <option key={a.name} value={a.name}>
-                {a.size > 1 ? `${a.name} (${a.type}[${a.size}])` : `${a.name} (${a.type})`}
+                {a.size > 1 ? `${areaLabel(a)} ${a.type}[${a.size}]` : `${areaLabel(a)} ${a.type}`}
               </option>
             ))}
           </select>

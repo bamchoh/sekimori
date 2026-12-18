@@ -160,6 +160,10 @@ class Protocol {
 
   // The server's values: fixed (Modbus) or declared in the server options (tags).
   virtual std::vector<AreaInfo> areas(const Options& server_options) const = 0;
+  // Names for people (tr()) beside the YAML names of areas and functions: "Holding registers",
+  // "Data register". Empty: the UI shows the YAML name only.
+  virtual std::string area_title(const std::string&) const { return {}; }
+  virtual std::string function_title(const std::string&) const { return {}; }
   // Channels the server listens on besides the main endpoint, at the same host.
   virtual std::vector<ChannelSpec> extra_listeners(const Options&) const { return {}; }
 

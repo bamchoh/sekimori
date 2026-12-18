@@ -618,6 +618,39 @@ class FaM3Protocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "X") return tr("Input relay");
+    if (n == "Y") return tr("Output relay");
+    if (n == "I") return tr("Internal relay");
+    if (n == "E") return tr("Shared relay");
+    if (n == "L") return tr("Link relay");
+    if (n == "M") return tr("Special relay");
+    if (n == "TU") return tr("Timer time-up relay");
+    if (n == "CU") return tr("Counter count-up relay");
+    if (n == "D") return tr("Data register");
+    if (n == "B") return tr("File register");
+    if (n == "R") return tr("Shared register");
+    if (n == "W") return tr("Link register");
+    if (n == "Z") return tr("Special register");
+    if (n == "V") return tr("Index register");
+    if (n == "TP") return tr("Timer current value");
+    if (n == "TS") return tr("Timer set value");
+    if (n == "CP") return tr("Counter current value");
+    if (n == "CS") return tr("Counter set value");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "BRD") return tr("Read bits");
+    if (n == "BWR") return tr("Write bits");
+    if (n == "BRR") return tr("Read bits at random");
+    if (n == "BRW") return tr("Write bits at random");
+    if (n == "WRD") return tr("Read words");
+    if (n == "WWR") return tr("Write words");
+    if (n == "WRR") return tr("Read words at random");
+    if (n == "WRW") return tr("Write words at random");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override { return memory_areas(); }
 
   // request: { read: D00001, count: 3 } | { read: X00201, count: 16 } | { read: [D00001, D00010] }

@@ -405,7 +405,9 @@ Response Api::server_state() {
   for (const auto& f : server_.faults()) faults.push_back(fault_json(f, *cfg.protocol));
   json areas = json::array();
   for (const auto& a : server_.areas()) {
-    areas.push_back({{"name", a.name}, {"type", protocol::value_type_name(a.type)}, {"size", a.size}});
+    json area = {{"name", a.name}, {"type", protocol::value_type_name(a.type)}, {"size", a.size}};
+    if (auto t = cfg.protocol->area_title(a.name); !t.empty()) area["title"] = t;
+    areas.push_back(std::move(area));
   }
   json j{{"running", true},
          {"protocol", cfg.protocol->name()},

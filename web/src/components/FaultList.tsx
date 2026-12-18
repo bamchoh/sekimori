@@ -1,7 +1,7 @@
 // Editing a list of fault rules.
 import { FAULT_PARAMS, type Fault } from "../model";
 import { hasKey, useT, type Key } from "../i18n";
-import type { ProtocolInfo } from "../protocols";
+import { areaLabel, functionLabel, type ProtocolInfo } from "../protocols";
 import { CardHead, NumInput, RemoveButton, Select, TextInput } from "./Fields";
 
 const PARAM_LABEL: Partial<Record<keyof Fault, Key>> = {
@@ -50,7 +50,7 @@ export function FaultList({
           <Select
             label={t("fault.function")}
             value={f.function === undefined ? undefined : String(f.function)}
-            options={protocol.functions.map((fn) => ({ value: fn, label: fn }))}
+            options={protocol.functions.map((fn) => ({ value: fn, label: functionLabel(protocol, fn) }))}
             empty={t("form.any")}
             onChange={(v) => set(i, { ...f, function: v })}
           />
@@ -59,7 +59,7 @@ export function FaultList({
             <Select
               label={t("fault.area")}
               value={f.area}
-              options={protocol.areas.map((a) => ({ value: a.name, label: a.name }))}
+              options={protocol.areas.map((a) => ({ value: a.name, label: areaLabel(a) }))}
               empty={t("form.any")}
               onChange={(v) => set(i, { ...f, area: v })}
             />

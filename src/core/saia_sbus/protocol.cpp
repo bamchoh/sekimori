@@ -717,6 +717,34 @@ class SBusProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "F") return tr("Flags");
+    if (n == "I") return tr("Inputs");
+    if (n == "O") return tr("Outputs");
+    if (n == "R") return tr("Registers");
+    if (n == "T") return tr("Timers");
+    if (n == "C") return tr("Counters");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "read_counters") return tr("Read counters");
+    if (n == "read_flags") return tr("Read flags");
+    if (n == "read_inputs") return tr("Read inputs");
+    if (n == "read_clock") return tr("Read the clock");
+    if (n == "read_outputs") return tr("Read outputs");
+    if (n == "read_registers") return tr("Read registers");
+    if (n == "read_timers") return tr("Read timers");
+    if (n == "write_counters") return tr("Write counters");
+    if (n == "write_flags") return tr("Write flags");
+    if (n == "write_clock") return tr("Write the clock");
+    if (n == "write_outputs") return tr("Write outputs");
+    if (n == "write_registers") return tr("Write registers");
+    if (n == "write_timers") return tr("Write timers");
+    if (n == "read_status") return tr("Read the status");
+    if (n == "read_station") return tr("Read the station number");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override {
     std::vector<protocol::AreaInfo> out;
     for (const auto& a : area_list()) out.push_back({a.name, a.bit ? protocol::ValueType::Bool : protocol::ValueType::DInt, kAreaSize});

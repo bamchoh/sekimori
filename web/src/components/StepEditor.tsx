@@ -3,7 +3,7 @@ import { useState } from "react";
 import YAML from "yaml";
 import { STATUSES, isWrite as isModbusWrite, stepKind, type Expect, type Request, type Step, type StepKind } from "../model";
 import { useT } from "../i18n";
-import type { ProtocolInfo } from "../protocols";
+import { functionLabel, type ProtocolInfo } from "../protocols";
 import { IconButton, TrashIcon, ListInput, NumInput, Select, TextInput } from "./Fields";
 import { FaultList } from "./FaultList";
 
@@ -124,7 +124,7 @@ export function StepEditor(props: {
                 <Select
                   label={t("form.function")}
                   value={fn}
-                  options={props.protocol.functions.map((f) => ({ value: f, label: f }))}
+                  options={props.protocol.functions.map((f) => ({ value: f, label: functionLabel(props.protocol, f) }))}
                   onChange={(v) => setReq({ ...req, function: v })}
                 />
                 <NumInput label={t("form.address")} value={req.address} onChange={(v) => setReq({ ...req, address: v })} />

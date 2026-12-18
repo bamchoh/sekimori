@@ -123,12 +123,18 @@ nlohmann::json Protocol::describe() const {
   nlohmann::json areas_json = nlohmann::json::array();
   if (address_style() == AddressStyle::Registers) {
     for (const auto& a : areas(*parse_server_options(YAML::Node()))) {
-      areas_json.push_back({{"name", a.name}, {"type", value_type_name(a.type)}, {"size", a.size}});
+      nlohmann::json j = {{"name", a.name}, {"type", value_type_name(a.type)}, {"size", a.size}};
+      if (auto t = area_title(a.name); !t.empty()) j["title"] = t;
+      areas_json.push_back(std::move(j));
     }
   }
   nlohmann::json actions = nlohmann::json::array();
   for (auto a : all_fault_actions()) {
     if (supports(a)) actions.push_back(fault_action_name(a));
+  }
+  nlohmann::json function_titles = nlohmann::json::object();
+  for (const auto& f : function_names()) {
+    if (auto t = function_title(f); !t.empty()) function_titles[f] = t;
   }
   return {{"name", name()},
           {"title", title()},
@@ -136,6 +142,7 @@ nlohmann::json Protocol::describe() const {
           {"transports", transports()},
           {"address_style", address_style() == AddressStyle::Tags ? "tags" : "registers"},
           {"functions", function_names()},
+          {"function_titles", function_titles},
           {"fault_actions", actions},
           {"client_keys", client_keys()},
           {"server_keys", server_keys()},

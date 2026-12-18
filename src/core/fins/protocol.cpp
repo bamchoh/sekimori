@@ -356,6 +356,28 @@ class FinsProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "CIO") return tr("Channel I/O");
+    if (n == "WR") return tr("Work area");
+    if (n == "HR") return tr("Holding area");
+    if (n == "AR") return tr("Auxiliary area");
+    if (n == "DM") return tr("Data memory");
+    if (n == "TIM") return tr("Timer");
+    if (n == "CNT") return tr("Counter");
+    if (n == "E0") return tr("Extended data memory bank 0");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "memory_read") return tr("Memory area read");
+    if (n == "memory_write") return tr("Memory area write");
+    if (n == "memory_fill") return tr("Memory area fill");
+    if (n == "multiple_read") return tr("Multiple memory area read");
+    if (n == "cpu_unit_data") return tr("CPU unit data read");
+    if (n == "cpu_unit_status") return tr("CPU unit status read");
+    if (n == "clock_read") return tr("Clock read");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override { return memory_areas(); }
 
   protocol::RequestPtr parse_request(const YAML::Node& n, const protocol::Options&) const override {

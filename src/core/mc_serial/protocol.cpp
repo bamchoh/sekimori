@@ -730,6 +730,46 @@ class McSerialProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "X") return tr("Input");
+    if (n == "Y") return tr("Output");
+    if (n == "M") return tr("Internal relay");
+    if (n == "L") return tr("Latch relay");
+    if (n == "F") return tr("Annunciator");
+    if (n == "V") return tr("Edge relay");
+    if (n == "B") return tr("Link relay");
+    if (n == "SM") return tr("Special relay");
+    if (n == "SB") return tr("Link special relay");
+    if (n == "DX") return tr("Direct input");
+    if (n == "DY") return tr("Direct output");
+    if (n == "TS") return tr("Timer contact");
+    if (n == "TC") return tr("Timer coil");
+    if (n == "SS") return tr("Retentive timer contact");
+    if (n == "SC") return tr("Retentive timer coil");
+    if (n == "CS") return tr("Counter contact");
+    if (n == "CC") return tr("Counter coil");
+    if (n == "D") return tr("Data register");
+    if (n == "W") return tr("Link register");
+    if (n == "R") return tr("File register");
+    if (n == "ZR") return tr("File register (serial numbers)");
+    if (n == "SD") return tr("Special register");
+    if (n == "SW") return tr("Link special register");
+    if (n == "TN") return tr("Timer current value");
+    if (n == "SN") return tr("Retentive timer current value");
+    if (n == "CN") return tr("Counter current value");
+    if (n == "Z") return tr("Index register");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "batch_read") return tr("Batch read");
+    if (n == "batch_write") return tr("Batch write");
+    if (n == "random_read") return tr("Random read");
+    if (n == "random_write") return tr("Random write");
+    if (n == "read_type_name") return tr("Read the model name");
+    if (n == "loopback") return tr("Loopback test");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override { return slmp::memory_areas(); }
 
   // SLMP requests ({ read: D100, count: 2 }, ...), or { text: "..." }: what follows the head, as

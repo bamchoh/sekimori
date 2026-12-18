@@ -669,6 +669,35 @@ class FatekProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "X") return tr("Input relay");
+    if (n == "Y") return tr("Output relay");
+    if (n == "M") return tr("Internal relay");
+    if (n == "S") return tr("Step relay");
+    if (n == "T") return tr("Timer contact");
+    if (n == "C") return tr("Counter contact");
+    if (n == "RT") return tr("Timer current value");
+    if (n == "RC") return tr("Counter current value");
+    if (n == "R") return tr("Data register");
+    if (n == "D") return tr("Data register (D)");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "status") return tr("Read the PLC status");
+    if (n == "run_stop") return tr("Run / stop");
+    if (n == "control") return tr("Control a discrete");
+    if (n == "read_enable") return tr("Read enable / disable");
+    if (n == "read_discretes") return tr("Read discretes");
+    if (n == "write_discretes") return tr("Write discretes");
+    if (n == "read_registers") return tr("Read registers");
+    if (n == "write_registers") return tr("Write registers");
+    if (n == "mixed_read") return tr("Mixed read");
+    if (n == "mixed_write") return tr("Mixed write");
+    if (n == "loopback") return tr("Loopback test");
+    if (n == "detail_status") return tr("Read the detailed status");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override {
     std::vector<protocol::AreaInfo> out;
     for (const auto& a : area_list()) out.push_back({a.name, a.bit ? protocol::ValueType::Bool : protocol::ValueType::UInt, a.size});
