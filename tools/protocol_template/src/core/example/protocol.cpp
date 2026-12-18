@@ -211,25 +211,9 @@ class Client : public protocol::RequestClient {
     return build_message(m);
   }
 
+  // Cuts the bytes into frames (or ends the request with Error when they are not this protocol).
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:

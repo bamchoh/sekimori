@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Start a new protocol from the template (tools/protocol_template).
+"""Start a new protocol from a template.
 
-    python3 tools/new_protocol.py my-proto "My Protocol"
+    python3 tools/new_protocol.py my-proto "My Protocol"            binary, with a length field
+    python3 tools/new_protocol.py --ascii my-proto "My Protocol"    text frames up to CR, with a check
 
-makes
+The first template (tools/protocol_template) is a binary protocol over TCP/UDP whose header
+says the frame's length (like Modbus TCP, SLMP). The second (tools/protocol_template_ascii) is a
+serial text protocol: '@' ... CR, hexadecimal fields, an XOR check and a station number (like
+Host Link, MEWTOCOL). Pick the one nearer to the real protocol.
+
+Either makes
     src/core/my_proto/protocol.hpp, protocol.cpp   a working server and client (a toy protocol)
     tests/test_my_proto.cpp                        server bytes in/out, faults, a scenario
     examples/my-proto-builtin.yaml                 a scenario against the built-in server
@@ -19,7 +25,19 @@ import re
 import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
-template = root / "tools" / "protocol_template"
+
+
+class Template:
+    def __init__(self, folder: str, name: str, title: str) -> None:
+        self.dir = root / "tools" / folder
+        self.name = name  # the YAML name
+        self.ident = name.replace("-", "_")  # namespace, folder and file names
+        self.camel = "".join(part.capitalize() for part in self.ident.split("_"))
+        self.title = title
+
+
+BINARY = Template("protocol_template", "example", "Example")
+ASCII = Template("protocol_template_ascii", "example-ascii", "Example ASCII")
 
 
 def fail(message: str) -> None:
@@ -27,15 +45,16 @@ def fail(message: str) -> None:
     sys.exit(1)
 
 
-def substitute(text: str, name: str, ident: str, camel: str, title: str) -> str:
-    text = text.replace("example-builtin", f"{name}-builtin")
-    text = text.replace('"Example"', f'"{title}"')
-    text = text.replace("Example protocol", f"{title} protocol")
-    text = text.replace("name: Example - ", f"name: {title} - ")
-    text = text.replace('"example"', f'"{name}"')
-    text = text.replace("protocol: example", f"protocol: {name}")
-    text = re.sub(r"\bExample", camel, text)
-    text = re.sub(r"\bexample\b", ident, text)
+def substitute(text: str, tpl: Template, name: str, ident: str, camel: str, title: str) -> str:
+    text = text.replace(f"{tpl.name}-builtin", f"{name}-builtin")
+    text = text.replace(f'"{tpl.title}"', f'"{title}"')
+    text = text.replace(f"{tpl.title} protocol", f"{title} protocol")
+    text = text.replace(f"name: {tpl.title} - ", f"name: {title} - ")
+    text = text.replace(f'"{tpl.name}"', f'"{name}"')
+    text = text.replace(f"protocol: {tpl.name}", f"protocol: {name}")
+    text = text.replace(f"{tpl.title} ", f"{title} ")  # "Example ASCII server: ..."
+    text = re.sub(rf"\b{tpl.camel}", camel, text)
+    text = re.sub(rf"\b{tpl.ident}\b", ident, text)
     return text
 
 
@@ -49,22 +68,27 @@ def insert_after_last(path: pathlib.Path, pattern: str, line: str) -> None:
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    tpl = BINARY
+    if args and args[0] == "--ascii":
+        tpl = ASCII
+        args = args[1:]
+    if len(args) != 2:
         print(__doc__)
         sys.exit(2)
-    name, title = sys.argv[1], sys.argv[2]
-    if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or name == "example":
-        fail('the name is lower case letters, digits and "-", starting with a letter (not "example")')
+    name, title = args
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or name in (BINARY.name, ASCII.name):
+        fail('the name is lower case letters, digits and "-", starting with a letter (not a template\'s name)')
     if '"' in title or "\\" in title:
         fail("the title cannot contain quotes or backslashes")
     ident = name.replace("-", "_")
     camel = "".join(part.capitalize() for part in ident.split("_"))
 
     files = {
-        template / "src/core/example/protocol.hpp": root / f"src/core/{ident}/protocol.hpp",
-        template / "src/core/example/protocol.cpp": root / f"src/core/{ident}/protocol.cpp",
-        template / "tests/test_example.cpp": root / f"tests/test_{ident}.cpp",
-        template / "examples/example-builtin.yaml": root / f"examples/{name}-builtin.yaml",
+        tpl.dir / f"src/core/{tpl.ident}/protocol.hpp": root / f"src/core/{ident}/protocol.hpp",
+        tpl.dir / f"src/core/{tpl.ident}/protocol.cpp": root / f"src/core/{ident}/protocol.cpp",
+        tpl.dir / f"tests/test_{tpl.ident}.cpp": root / f"tests/test_{ident}.cpp",
+        tpl.dir / f"examples/{tpl.name}-builtin.yaml": root / f"examples/{name}-builtin.yaml",
     }
     for dst in files.values():
         if dst.exists():
@@ -75,7 +99,7 @@ def main() -> None:
 
     for src, dst in files.items():
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(substitute(src.read_text(encoding="utf-8"), name, ident, camel, title), encoding="utf-8")
+        dst.write_text(substitute(src.read_text(encoding="utf-8"), tpl, name, ident, camel, title), encoding="utf-8")
         print(f"made  {dst.relative_to(root)}")
 
     insert_after_last(root / "src/CMakeLists.txt", r"^\s*core/\w+/protocol\.cpp$", f"  core/{ident}/protocol.cpp")

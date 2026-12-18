@@ -8,18 +8,25 @@ Everything else works for it without changes: scenarios and their verdicts, the 
 ## Quick start
 
 ```
-python3 tools/new_protocol.py my-proto "My Protocol"
-cmake --build build && ./build/tests/sekimori_tests -tc="*MyProto*"
+python3 tools/new_protocol.py my-proto "My Protocol"            # binary, with a length field
+python3 tools/new_protocol.py --ascii my-proto "My Protocol"    # serial text frames
+cmake --build build && ./build/tests/sekimori_tests -tc="*My Protocol*"
 ./build/src/sekimori-cli run examples/my-proto-builtin.yaml
 ```
 
-The script copies the template (`tools/protocol_template`) into `src/core/my_proto/`,
-`tests/test_my_proto.cpp` and `examples/my-proto-builtin.yaml`, and adds them to the CMake files and
-the registry. The template is a whole working protocol (a small binary one: id, length, unit,
-function, address, count): server, client, YAML keys, its own fault actions, tests and a scenario.
-It builds and passes as it is; then change its wire format into the real one. `TODO` marks the
-places that are about the toy protocol. The template is built and tested in CI
-(`sekimori_template_tests`), so it does not go stale.
+The script copies a template into `src/core/my_proto/`, `tests/test_my_proto.cpp` and
+`examples/my-proto-builtin.yaml`, and adds them to the CMake files and the registry. Each template
+is a whole working protocol: server, client, YAML keys, its own fault actions, tests and a
+scenario. It builds and passes as it is; then change its wire format into the real one. `TODO`
+marks the places that are about the toy protocol. Both templates are built and tested in CI
+(`sekimori_template_tests`, `sekimori_template_ascii_tests`), so they do not go stale.
+
+Pick the template nearer to the real protocol:
+
+| template | the toy protocol | near to |
+|---|---|---|
+| `tools/protocol_template` (default) | binary over TCP/UDP: id, length, unit, function, address, count | Modbus TCP, SLMP, FINS, EtherNet/IP |
+| `tools/protocol_template_ascii` (`--ascii`) | serial text: `@` station command address count values FCS `*` CR, hexadecimal fields, an XOR check, no transaction id | Host Link, MEWTOCOL, KV, CompoWay/F, Fatek |
 
 ## The SDK
 
@@ -29,10 +36,13 @@ The parts a protocol is made of. Use them instead of writing the same thing agai
 |---|---|
 | `protocol::ServerBase<State>` (`protocol/server_base.hpp`) | a server's sessions (one per TCP connection, UDP peer, serial port), with your `State` in each; the log (connected, disconnected, every byte in and out, faults); `stop()`. You write `on_data(session, bytes)`. |
 | `protocol::FrameCutter` (`protocol/frame_cutter.hpp`) | cuts a byte stream into frames; you only say how long the first frame is (`Measured::frame(n)`, `need_more()`, `bad(error)`). Checks a datagram is exactly one frame. `ServerBase::frames()` does both. |
+| `protocol::Delimited` (`protocol/frame_cutter.hpp`) | the measure for frames that end with a byte instead of saying their length: `Delimited("\r", 1024)` (a line), `Delimited("\x03", 512).starts("\x02").trailer(1).restart()` (STX ... ETX and a BCC; junk before STX is cut off as its own frame; an STX before the end starts again). `.lf_after_cr()` takes CR LF as one end. |
 | `ServerBase::select_fault` / `reply` | the fault rule for a request (logged), and sending the answer with the rule's byte-level action (delay, no response, corrupt, truncate, garbage, duplicate, split, disconnect). |
 | `protocol::ResponseFaults` | your own fault actions as small functions: `exception(code)`, `wrong_transaction_id`, `wrong_unit`, `wrong_function` (before the response is built: `edit`), `bad_checksum(bytes)` (after: `finish`). `protocol::supports_fault` lists them for `Protocol::supports`. |
-| `protocol::RequestClient` (`protocol/request_client.hpp`) | a client that sends one request and waits for its answer: queue, timeout, time taken, log, a handshake before the first request (FINS/TCP node addresses, EtherNet/IP sessions). You write `encode` and `on_data`. |
+| `protocol::RequestClient` (`protocol/request_client.hpp`) | a client that sends one request and waits for its answer: queue, timeout, time taken, log, a handshake before the first request (FINS/TCP node addresses, EtherNet/IP sessions). You write `encode` and `on_data`; in `on_data`, `frames(cutter_, data, on_frame)` cuts the frames as `ServerBase::frames()` does and ends the request with Error on bytes that are not a frame. |
 | `byte_order.hpp` | `get_be16`, `get_le32`, `put_be16`, `put_le32`, ... for big and little endian fields. |
+| `hex_text.hpp` | numbers as hexadecimal text, for ASCII frames: `hex_text(v, digits)`, `put_hex(frame, v, digits)`, `get_hex<T>(text, at, digits)` (nullopt when short or not a digit; `HexCase::Upper` refuses `a`..`f`), `hex_digit(c)`. |
+| `checksum.hpp` | the usual checks over a `std::string` or `Bytes`, or a range of it: `sum8`, `xor8`, `lrc8` (the two's complement of the sum), `crc16_ibm` (Modbus RTU; DF1 with init 0), `crc16_ccitt` (S-Bus). Write a text checksum with `hex_text(xor8(text), 2)`. |
 | `protocol::Memory` (`protocol/memory.hpp`) | the server's values (areas or tags). Lock `mutex()` around reads and writes. |
 | `yaml_util.hpp` | reading YAML keys with line numbers in errors: `integer_in`, `word_value`, `text`, `check_keys`, `fail`. |
 | `testing::ServerKit` (`tests/server_kit.hpp`) | a test's server on a loopback channel: `exchange(bytes)` returns the answer, `faults(yaml)` sets rules, `memory_set` / `memory_get`, `logged(kind, text)`. No ports, no threads. |

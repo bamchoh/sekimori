@@ -253,6 +253,12 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
       {"response from node {0}, expected {1}", "ノード {0} からの応答です（{1} のはず）"},
       {"the response has no end code", "応答に終了コードがありません"},
       {"the response has {0} data bytes, expected {1}", "応答のデータが {0} バイトです（{1} バイトのはず）"},
+      // The ASCII protocol template (tools/protocol_template_ascii).
+      {"a broken frame; no response", "壊れたフレームなので応答しません"},
+      {"the FCS does not match", "FCS が合いません"},
+      {"a broken frame", "壊れたフレームです"},
+      {"the response does not match the request (station {0}, command {1})", "応答が要求と合いません（局番 {0}、コマンド {1}）"},
+      {"the response has {0} data characters, expected {1}", "応答のデータが {0} 文字です（{1} 文字のはず）"},
       {"the response has {0} data bytes, too few for {1} items", "応答のデータが {0} バイトで、{1} 個の分に足りません"},
       {"\"{0}\" is not a FINS address (DM100, CIO10.03, W5, HR0, AR0, TIM3, CNT2, E0_100)",
        "「{0}」は FINS のアドレスではありません（DM100、CIO10.03、W5、HR0、AR0、TIM3、CNT2、E0_100）"},
