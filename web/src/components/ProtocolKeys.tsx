@@ -1,14 +1,14 @@
 // A protocol's own keys as fields. The protocol says which keys get a field, of which kind, with
 // which choices (GET /api/protocols: client_fields / server_fields), so a key's choices belong to
 // its protocol: Memory Link's `frame` is Ethernet or serial, SLMP's is 3E or 4E. Keys without a
-// field (lists and maps) are written in the YAML, apart from tags, which have their own editor.
+// field (lists and maps) are written in the YAML, apart from tags and types, which have their own editors.
 import type { KeyField } from "../protocols";
 import type { Scalar } from "../model";
 import { NumInput, Select, TextInput } from "./Fields";
 
-// The keys a form shows itself: the fields, and tags (TagsEditor).
+// The keys a form shows itself: the fields, tags (TagsEditor) and types (StructsEditor).
 export function shownKeys(fields: KeyField[]): Set<string> {
-  return new Set([...fields.map((f) => f.name), "tags"]);
+  return new Set([...fields.map((f) => f.name), "tags", "types"]);
 }
 
 // A switch's state from what the YAML holds: true / false, or "on" / "off" as some protocols also read.

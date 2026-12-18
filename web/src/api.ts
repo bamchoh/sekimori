@@ -36,6 +36,7 @@ export interface Status {
 export interface FileInfo {
   path: string;
   size: number;
+  kind?: "server" | "scenario"; // YAML files the program could read
 }
 export interface StepResult {
   name: string;

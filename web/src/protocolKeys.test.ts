@@ -13,6 +13,7 @@ describe("protocol key fields", () => {
     const s = shownKeys([{ name: "frame", label: "Frame", kind: "choice", choices: [] }]);
     expect(s.has("frame")).toBe(true);
     expect(s.has("tags")).toBe(true);
+    expect(s.has("types")).toBe(true);
     expect(s.has("checksum")).toBe(false);
   });
 });
