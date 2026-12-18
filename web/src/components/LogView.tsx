@@ -58,6 +58,7 @@ export function LogView(props: { entries: LogEntry[]; onClear: () => void; folde
         <span className="muted">{list.length}</span>
       </div>
       <div className="log-lines" ref={box} hidden={props.folded}>
+        {props.entries.length === 0 && <p className="muted pad">{t("log.empty")}</p>}
         {list.map((e) => (
           <div key={e.seq} className={"log-line k-" + e.kind}>
             <span className="at">{time(e.at)}</span>

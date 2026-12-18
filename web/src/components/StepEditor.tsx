@@ -155,7 +155,7 @@ export function StepEditor(props: {
               <Select
                 label={t("form.status")}
                 value={exp.status}
-                options={STATUSES.map((s) => ({ value: s, label: s }))}
+                options={STATUSES.map((s) => ({ value: s, label: t(`status.${s}`) }))}
                 fallback="ok"
                 onChange={(v) => setExp({ ...exp, status: v })}
               />

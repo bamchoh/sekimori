@@ -1,5 +1,5 @@
 // The whole scenario as a form. Changes go straight back as a new Scenario.
-import { NEW_SCENARIO, type Scenario, type ServerConfig, type Step } from "../model";
+import { newStep, type Scenario, type ServerConfig, type Step } from "../model";
 import { useT } from "../i18n";
 import { EndpointEditor } from "./EndpointEditor";
 import { NumInput, Select, TextInput } from "./Fields";
@@ -154,7 +154,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
         <button
           type="button"
           className="add"
-          onClick={() => set({ steps: [...steps, structuredClone(NEW_SCENARIO.steps![0])] })}
+          onClick={() => set({ steps: [...steps, newStep(protocol.request_form === "modbus")] })}
         >
           + {t("form.addStep")}
         </button>

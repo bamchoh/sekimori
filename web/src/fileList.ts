@@ -14,3 +14,12 @@ export function groupFiles(files: FileInfo[], filter: string): FileGroup[] {
   ];
   return groups.filter((g) => g.files.length > 0);
 }
+
+// A path for a new file, so Save works at once: servers/<protocol>.yaml or
+// scenarios/new-scenario.yaml, with -2, -3... when the name is taken.
+export function suggestPath(kind: "server" | "scenario", protocol: string | undefined, files: FileInfo[]): string {
+  const base = kind === "server" ? `servers/${protocol || "server"}` : "scenarios/new-scenario";
+  const taken = new Set(files.map((f) => f.path));
+  if (!taken.has(`${base}.yaml`)) return `${base}.yaml`;
+  for (let n = 2; ; n++) if (!taken.has(`${base}-${n}.yaml`)) return `${base}-${n}.yaml`;
+}

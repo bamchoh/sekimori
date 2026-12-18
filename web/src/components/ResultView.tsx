@@ -1,6 +1,6 @@
 // Verdicts of the last run, step by step. Filled live from the event stream.
 import type { StepResult } from "../api";
-import { useT } from "../i18n";
+import { hasKey, useT, type Key } from "../i18n";
 
 const ms = (v: number) => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
 
@@ -48,7 +48,7 @@ export function ResultView({ run }: { run: RunView | null }) {
                 <span className="mark">{s.passed ? "✔" : "✘"}</span> {s.name}
               </td>
               <td>
-                {s.status ?? ""}
+                {s.status && hasKey(`status.${s.status}`) ? t(`status.${s.status}` as Key) : (s.status ?? "")}
                 {s.exception_code !== undefined ? ` (${s.exception_code})` : ""}
               </td>
               <td className="num">{s.elapsed_ms !== undefined ? `${ms(s.elapsed_ms)} ms` : ""}</td>

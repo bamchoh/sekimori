@@ -7,7 +7,7 @@ export interface PaneSizes {
   server: number; // height of the server panel in the side column
 }
 
-export const DEFAULT_SIZES: PaneSizes = { files: 230, side: 480, bottom: 150, server: 300 };
+export const DEFAULT_SIZES: PaneSizes = { files: 230, side: 480, bottom: 120, server: 300 };
 const KEY = "sekimori.panes";
 
 // Keeps every pane usable: the editor at least 320 px wide, the editor row at least 160 px high.
@@ -45,7 +45,7 @@ export function saveSizes(s: PaneSizes) {
 }
 
 // Panes folded down to a strip or a heading: the file list, the log and the results.
-// The results start folded: the tool is mostly used as a server; running a scenario opens them.
+// The results show only for a scenario, open unless folded by hand.
 export interface Folded {
   files: boolean;
   log: boolean;
@@ -56,9 +56,9 @@ const FOLD_KEY = "sekimori.folded";
 export function loadFolded(): Folded {
   try {
     const v = JSON.parse(getSetting(FOLD_KEY) ?? "null") as Partial<Folded> | null;
-    return { files: v?.files === true, log: v?.log === true, results: v?.results !== false };
+    return { files: v?.files === true, log: v?.log === true, results: v?.results === true };
   } catch {
-    return { files: false, log: false, results: true };
+    return { files: false, log: false, results: false };
   }
 }
 
