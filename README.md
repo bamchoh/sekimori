@@ -343,8 +343,9 @@ the server its inputs (T->O) every RPI over UDP. `examples/server-enip-io.yaml` 
 - On Windows the server asks for 1 ms timers while a connection is open (timeBeginPeriod).
   Multicast is sent on the default interface.
 - Not done: the scanner side (a scenario that opens I/O connections), T->O with the run/idle
-  header, change of state triggers, configuration data. Checked with unit tests; not with a real
-  scanner.
+  header, change of state triggers, configuration data. Checked with unit tests and, point to
+  point, with the EEIP scanner (`tools/interop_eeip.py`; its multicast has a bug of its own); not
+  with a real scanner.
 
 ### KEYENCE KV
 
