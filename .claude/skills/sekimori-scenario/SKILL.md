@@ -1,0 +1,167 @@
+---
+name: sekimori-scenario
+description: sekimori のテストシナリオ（YAML）を作る。プロトコル・相手の機器・確かめたいことを聞き、正常系と異常系の手順を設計し、sekimori-cli で実行して通ることを確かめてから渡す。
+---
+
+# sekimori のテストシナリオを作る
+
+sekimori（FA 通信プロトコルのテストツール）のシナリオを書く手順。シナリオは YAML で、
+sekimori 自身がクライアントになって相手（組み込みサーバーか実機）に要求を送り、
+応答の状態・値・時間を判定する。
+
+**推測で書かない。** キー・関数名・エリア名・障害（fault）の結果はプロトコルごとに違う。
+必ず下の「調べる」で確かめ、書いたら「実行する」で通してから渡す。
+
+## 1. 何を作るかを決める
+
+利用者に聞く（会話やファイルで分かっていれば聞かない）。
+
+1. **プロトコル**: `modbus-tcp`、`fins`、`slmp`、`enip` など（一覧は手順 2 の `/api/protocols`）。
+2. **試す相手（どちらが被試験機か）**
+   - 被試験機が **サーバー（PLC など）** → シナリオを作る。`target` を実機に向け、`server:` は書かない。
+   - 被試験機が **クライアント（HMI・上位システムなど）** → シナリオではなく **サーバーファイル**
+     （`examples/server-*.yaml` の形。`listen`・`data`・`faults`・`simulate`）を作る。
+     被試験機をつないで、障害を入れたときの被試験機の振る舞いを人が確かめる。
+   - sekimori・プロトコルの動きの確認、デモ、手順の練習 → `target: { type: builtin }` と `server:`。
+3. **確かめたいこと**: 読み書きするアドレス・タグ、期待する値、応答時間の上限、
+   どの異常（無応答・遅延・例外・壊れた応答・切断など）を試すか。
+   言われなければ、手順 3 の標準セットにする。
+4. **実機なら接続先**: TCP/UDP は `host`・`port`、シリアルは `port`・`baud_rate`・`data_bits`・
+   `parity`・`stop_bits`。プロトコル固有の局番など（Modbus の `unit`、FINS の `node` ...）。
+
+## 2. 調べる
+
+リポジトリ（bamchoh/sekimori）があるときは、ビルドして実物から読む。
+
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build --target sekimori-cli
+./build/src/sekimori-cli serve --port 8790 &      # Windows: sekimori-cli.exe
+curl -s 127.0.0.1:8790/api/protocols              # 全プロトコルの定義（JSON）
+```
+
+`/api/protocols` の 1 件から読むもの:
+
+| キー | 使い道 |
+|---|---|
+| `name` | `protocol:` に書く名前 |
+| `transports`, `default_port` | `target` / `listen` の `type` とポート |
+| `client_keys` / `server_keys` | シナリオ / `server:` の最上位に書けるプロトコル固有のキー（`unit`、`node`、`frame` ...） |
+| `areas` | `server.data`、障害の `area`、`simulate` に書くエリア名・型・大きさ（最後のアドレス = `size - 1`） |
+| `functions` | 障害の `function:` に書く名前（Modbus は `request.function` にも） |
+| `fault_actions` | このプロトコルで使える障害の `action`。ここにない action は書かない |
+
+要求（`request:`）の書き方はプロトコルごとに違う。README の該当節を読む:
+
+```
+grep -n '^## \|^### \|^#### ' README.md     # 見出しを探して、その節だけ読む
+```
+
+- 共通の書き方: README の「Scenarios」「How the client ends a request」「Faults」「Values that change by themselves」
+- プロトコルの節: Keys / Areas / Requests / サーバーが返すエラーコード / 状態の決まり方 / Faults の意味
+- 雛形: `examples/<protocol>-builtin.yaml`（正常系と異常系がそろった実例）、
+  ネットワーク越しは `examples/modbus-tcp-network.yaml`、サーバーファイルは `examples/server-<protocol>.yaml`
+
+リポジトリがなく `sekimori.exe` だけのときは、利用者にプロトコルの README の節か、
+画面で作ったシナリオを 1 つ見せてもらう。
+
+## 3. ケースを選ぶ
+
+ケースの一覧（何を・どう期待するか）を先に作り、利用者に見せられる形にしておく。
+
+### 標準セット（組み込みサーバー相手）
+
+`server.data` に既知の値を置き、それを読む・書いて読み戻すことで正しさを確かめる。
+
+**正常系**
+- 各読み出しの関数（ワード・ビット・タグ）で既知の値を読む。`max_ms` で応答時間も見る
+- 書いてから読み戻す（1 点・複数点。符号なしの型に負の数を書くとビットの並びで読める: UINT -1 → 65535）
+- 境界: エリアの最後のアドレス（`size - 1`）を読み書きできる
+- プロトコル固有の要求（FINS の `clock_read`、SLMP の `read_random`、ENIP の構造体 ...）
+- `repeat: N` で連続した要求が毎回期待どおり
+
+**異常系（サーバーが自分で返すもの。障害なしで起きる）**
+- 終わりを超える読み出し → `exception`（コードは README のプロトコルの節）
+- 知らないエリア・タグ、点数の上限超え、`raw` の未対応コマンド → `exception`
+
+**異常系（障害で起こす）** — `fault_actions` にあるものだけ。1 つのステップに 1 つ、ステップの `faults:` に書く
+- `no_response` → `timeout`。次のステップで、続けて読めることも確かめる
+- `delay`（`timeout_ms` より短い）→ `ok` と `min_ms`。長い → `timeout`
+- `exception`（`exception_code`）→ `exception: コード`
+- `wrong_unit`・`wrong_function`・`bad_checksum`・`corrupt` → 多くは `error`
+- `wrong_transaction_id` → 待っている間は読み捨てられ `timeout` のことが多い（プロトコルによる）
+- `duplicate` → `ok`、さらに次のステップの値が正しい（2 つ目の応答と取り違えない）
+- `split` → `ok`（分かれて届いても組み立てられる）
+- `disconnect` → `error`、次のステップに `reconnect: true` を付けて読めることを確かめる
+- `close_after_reply` → `ok`、次は `error`、その次に `reconnect: true`
+- アドレスを絞った障害（`area` + `address: 100..109`）: 範囲外は正常、範囲に触れる要求だけ障害
+
+**期待する結果を決めつけない。** 上の結果は目安。`truncate`・`garbage`・`corrupt` は、
+壊し方によって `error`（形が合わない）にも `timeout`（フレームが終わらず待ち続ける）にもなる。
+README の「How the client ends a request」とプロトコルの節の状態の決まり方から考え、実行して確かめる。
+
+### 実機相手
+
+障害は組み込みサーバーにしか入れられない（`server:` なしで `faults:` を書くと
+`faults need the built-in server` で止まる）。実機で確かめられる異常は:
+- 機器が返すエラー（範囲外のアドレス・存在しないデバイス・`raw` の未対応コマンド）
+- 存在しない局番・ノード宛て → 多くは `timeout`（ゲートウェイ経由の Modbus は例外 0x0B などを返すことがある）
+- 応答時間の上限（`max_ms`）、`repeat` での連続動作、`wait_ms` を挟んだ後の動作
+- 書き込むアドレスは利用者に確かめる（実機の値を書き換える）。読み出しだけで済むなら読み出しだけにする
+
+## 4. 書く
+
+```yaml
+# 何を確かめるシナリオか。1 行目に目的、2 行目に実行の仕方。
+# Run: sekimori-cli run <file>.yaml
+name: <protocol> - <何のテストか>
+protocol: <name>
+target: { type: builtin }        # 実機: { type: tcp, host: ..., port: ... } など
+timeout_ms: 300                  # 障害の delay と max_ms はこれを基準に決める
+# <client_keys>: ...             # unit / node / frame など
+
+server:                          # 組み込みサーバー（実機なら書かない）
+  data:
+    <area>: { <address>: [<values>] }
+  faults: []                     # 全ステップに効く障害（ふつうは空にして、ステップごとに書く）
+
+steps:
+  - name: <このステップで何を確かめるか>
+    request: { ... }
+    expect: { status: ok, values: [...], max_ms: 100 }
+  - name: <異常系>
+    faults: [ { action: no_response } ]
+    request: { ... }
+    expect: { status: timeout }
+```
+
+- `expect` に書けるのは `status`（既定 `ok`）・`exception`・`values`・`response`（hex）・`max_ms`・`min_ms` だけ
+- ステップの他のキー: `name`・`request`・`faults`・`expect`・`repeat`・`wait_ms`・`reconnect`
+- `name` は「何を確かめるか」が分かる文にする（例: `address past the end is an exception`）。
+  書き込みと読み戻しのように 2 ステップで 1 つのことを確かめるときは、最初のステップに名前を付ける
+- 値は 10 進でも `0x1234` でもよい。ビットは 0 / 1
+- 異常系のあとには、回復を確かめるステップを置く（タイムアウトや切断のあとも次の要求が通る）
+- コメントは英語でも日本語でもよい（利用者に合わせる）。リポジトリの `examples/` に置くなら英語
+
+## 5. 実行して直す
+
+```
+./build/src/sekimori-cli run <file>.yaml          # 合否の一覧。終了コード 0 = 全部合格、1 = 不合格あり、2 = 読めない
+./build/src/sekimori-cli run <file>.yaml --json   # 要求と応答のバイト列つき
+```
+
+- 終了コード 2（`line N: unknown key ...` など）: 書き方の誤り。メッセージどおりに直す
+- 不合格: `status is X, expected Y` と応答のバイト列を見て、**どちらが正しいかを考える**
+  - シナリオの期待が誤り（README を読み違えた・障害の壊し方が想定と違った）→ 期待か障害を直す
+  - sekimori の動きが README と違う、またはプロトコルの仕様と違う → 期待を合わせて隠さない。
+    そのステップは残し、利用者に「ツールの不具合の疑い」として報告する
+- 実機相手は、利用者の手元で実行してもらう（つなげない環境では、組み込みサーバーで形だけ確かめる）
+- 全部合格するまでくり返す
+
+## 6. 渡す
+
+- 置き場所: 利用者の作業フォルダ（既定 `Documents\sekimori`）、または指定の場所。
+  sekimori のリポジトリの例にするなら `examples/<protocol>-<内容>.yaml`
+  （`*-builtin.yaml` / `*-network.yaml` は CI が全部実行する）
+- 返事に書くこと: ファイルの場所、ケースの一覧（正常 / 異常、何を、期待する結果）、
+  実行結果（何ステップ中いくつ合格）、ツールの不具合の疑いがあればその内容
+- 実機向けは、書き込むアドレスと、実機で確かめていないことを明記する
