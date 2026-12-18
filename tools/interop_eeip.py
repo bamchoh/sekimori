@@ -55,7 +55,10 @@ def scanner(t_o_type):
     return c
 
 
-for name, t_o_type in (("point to point", ConnectionType.POINT_TO_POINT), ("multicast", ConnectionType.MULTICAST)):
+# Point to point only: EEIP reads the T->O multicast address of the reply from the wrong offset
+# (the item type's second byte at 21 * n instead of 20 * n + 1), so it joins 0.0.0.0 and fails
+# (checked against its master branch, 2026-12). The reply's sockaddr item is in the unit tests.
+for name, t_o_type in (("point to point", ConnectionType.POINT_TO_POINT),):
     c = scanner(t_o_type)
     c.forward_open()
     time.sleep(0.3)
