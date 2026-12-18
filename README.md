@@ -1,11 +1,12 @@
-# sekimori
+# <img src="docs/images/icon.png" width="48" alt=""> sekimori
 
 A test tool for FA communication protocols. sekimori talks to a device as a client or plays the
 device as a server, and it can misbehave on purpose: delay, stay silent, corrupt a frame, answer
 with an error code, drop the connection. Scenarios written in YAML say what to send and what should
 come back, and each step gets a pass or fail verdict, for the normal cases and the abnormal ones.
 
-Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese roads.
+Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese roads. The icon
+is that checkpoint's gate, with traffic passing through it (drawn by `tools/icon/make_icon.py`).
 
 [日本語](README.ja.md)
 
