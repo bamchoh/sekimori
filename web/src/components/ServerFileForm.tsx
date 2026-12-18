@@ -8,6 +8,7 @@ import { FaultList } from "./FaultList";
 import { Select } from "./Fields";
 import { KeyFields, shownKeys } from "./ProtocolKeys";
 import { SimulateList } from "./SimulateList";
+import { StructsEditor } from "./StructsEditor";
 import { TagsEditor } from "./TagsEditor";
 import { findProtocol, useProtocols } from "../protocols";
 import { fitEndpoint } from "../endpoint";
@@ -37,6 +38,13 @@ export function ServerFileForm(props: { value: ServerConfig; onChange: (s: Serve
         {ownKeys.length > 0 && <p className="note">{t("form.protocolKeys", ownKeys.join(", "))}</p>}
         <EndpointEditor allowBuiltin={false} transports={protocol.transports} defaultPort={protocol.default_port} value={s.listen} onChange={(e) => set({ listen: e })} />
       </section>
+      {protocol.server_keys.includes("types") && (
+        <section className="card">
+          <h3>{t("form.structs")}</h3>
+          <p className="note small">{t("form.structsNote")}</p>
+          <StructsEditor types={s.types} tags={s.tags} onChange={(types, tags) => set({ types, tags })} />
+        </section>
+      )}
       {protocol.server_keys.includes("tags") && (
         <section className="card">
           <h3>{t("form.tags")}</h3>

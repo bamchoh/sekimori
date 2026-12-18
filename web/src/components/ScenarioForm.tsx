@@ -10,6 +10,7 @@ import type { StepResult } from "../api";
 import { useProtocols, findProtocol } from "../protocols";
 import { fitEndpoint } from "../endpoint";
 import { KeyFields, shownKeys } from "./ProtocolKeys";
+import { StructsEditor } from "./StructsEditor";
 import { TagsEditor } from "./TagsEditor";
 
 export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) => void; results?: StepResult[] }) {
@@ -107,6 +108,13 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
             {ownServerKeys.length > 0 && <p className="note">{t("form.protocolKeys", ownServerKeys.join(", "))}</p>}
             {!builtin && server.listen !== undefined && (
               <EndpointEditor allowBuiltin={false} transports={protocol.transports} defaultPort={protocol.default_port} value={server.listen} onChange={(e) => setServer({ listen: e })} />
+            )}
+            {protocol.server_keys.includes("types") && (
+              <>
+                <h4>{t("form.structs")}</h4>
+                <p className="note small">{t("form.structsNote")}</p>
+                <StructsEditor types={server.types} tags={server.tags} onChange={(types, tags) => setServer({ types, tags })} />
+              </>
             )}
             {protocol.server_keys.includes("tags") && (
               <>
