@@ -30,6 +30,8 @@
 #include "byte_order.hpp"
 #include "fins/fins.hpp"
 #include "fins/request.hpp"
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -92,14 +94,7 @@ constexpr std::uint32_t format = 0x14;
 constexpr std::uint32_t entry = 0x15;  // words past the area, or not BCD
 }  // namespace end
 
-std::string fcs(const std::string& s) {
-  unsigned x = 0;
-  for (unsigned char c : s) x ^= c;
-  char buf[4];
-  std::snprintf(buf, sizeof buf, "%02X", x & 0xFF);
-  return buf;
-}
-
+std::string fcs(const std::string& s) { return hex_text(xor8(s), 2); }
 std::optional<std::uint32_t> bcd4(const std::string& s, std::size_t at) {
   if (at + 4 > s.size()) return std::nullopt;
   std::string d = s.substr(at, 4);
@@ -113,23 +108,9 @@ std::string digits4(std::uint32_t v) {
   return buf;
 }
 
-std::string hex4(std::uint16_t w) {
-  char buf[8];
-  std::snprintf(buf, sizeof buf, "%04X", w);
-  return buf;
-}
-
+// Host Link writes hexadecimal in upper case only.
 std::optional<std::uint16_t> parse_hex4(const std::string& s, std::size_t at) {
-  if (at + 4 > s.size()) return std::nullopt;
-  std::string d = s.substr(at, 4);
-  if (d.find_first_not_of("0123456789ABCDEF") != std::string::npos) return std::nullopt;
-  return static_cast<std::uint16_t>(std::stoul(d, nullptr, 16));
-}
-
-std::string hex2(std::uint32_t v) {
-  char buf[4];
-  std::snprintf(buf, sizeof buf, "%02X", v & 0xFF);
-  return buf;
+  return get_hex<std::uint16_t>(s, at, 4, HexCase::Upper);
 }
 
 // FINS in Host Link: the whole 10-byte header when the ICF's top bit (gateway) is set, otherwise
@@ -153,13 +134,7 @@ Bytes from_host_link(const Bytes& b) {
 
 // A frame ends in CR (after "*" or, for a frame of a longer answer, after the FCS).
 protocol::FrameCutter make_cutter() {
-  return protocol::FrameCutter([](const Bytes& b) {
-    for (std::size_t i = 0; i < b.size(); ++i) {
-      if (b[i] == '\r') return protocol::Measured::frame(i + 1);
-    }
-    if (b.size() > kMaxFrame) return protocol::Measured::bad(tr("a line of {0} bytes without an end; discarded", b.size()));
-    return protocol::Measured::need_more();
-  });
+  return protocol::FrameCutter(protocol::Delimited("\r", kMaxFrame));
 }
 
 std::string line_text(const Bytes& frame) {
@@ -221,7 +196,7 @@ Answer process(protocol::Memory& m, const std::string& header, const std::string
     if (count == 0 || *first + count > a.size) return fail_with(end::entry);
     ans.fault.count = count;
     for (std::uint32_t i = 0; i < count; ++i) {
-      ans.data += hex4(static_cast<std::uint16_t>(m.get(mem, a.offset + *first + i)));
+      ans.data += hex_text(static_cast<std::uint16_t>(m.get(mem, a.offset + *first + i)), 4);
     }
     ans.words = count;
     return ans;
@@ -345,7 +320,7 @@ class Server : public protocol::ServerBase<SessionState> {
       send_frame(s, t, true, rule);
       return;
     }
-    const std::string head = "@" + unit + header + hex2(ans.end);
+    const std::string head = "@" + unit + header + hex_text(ans.end, 2);
     if (ans.words <= kFirstFrameWords) {
       send_frame(s, head + ans.data, true, rule);
       return;
@@ -463,24 +438,7 @@ class Client : public protocol::RequestClient {
   }
 
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:
@@ -639,7 +597,7 @@ class Client : public protocol::RequestClient {
       case 0x14: return tr("end code 14: format error");
       case 0x15: return tr("end code 15: entry number data error");
       case 0x18: return tr("end code 18: frame length error");
-      default: return tr("end code {0}", hex2(code));
+      default: return tr("end code {0}", hex_text(code, 2));
     }
   }
 
@@ -759,7 +717,7 @@ class OmronHostLinkProtocol : public protocol::Protocol {
     if (w->second + values.size() > area.size) fail(n, "{0} words from {1} go past the end", values.size(), target.Scalar());
     step->header = area.write;
     step->text = step->header + digits4(w->second);
-    for (auto x : values) step->text += hex4(x);
+    for (auto x : values) step->text += hex_text(x, 4);
     return step;
   }
 

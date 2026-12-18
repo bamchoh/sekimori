@@ -22,6 +22,8 @@
 
 #include <cstdio>
 
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -104,28 +106,9 @@ std::optional<VarType> var_type(std::uint32_t t) {
   }
 }
 
-std::string hex(std::uint32_t v, int digits) {
-  char buf[16];
-  std::snprintf(buf, sizeof buf, "%0*X", digits, v);
-  return std::string(buf).substr(std::string(buf).size() - static_cast<std::size_t>(digits));
-}
-
+// CompoWay/F writes hexadecimal in upper case only.
 std::optional<std::uint32_t> parse_hex(const std::string& s, std::size_t at, std::size_t n) {
-  if (at + n > s.size()) return std::nullopt;
-  std::uint32_t v = 0;
-  for (std::size_t i = 0; i < n; ++i) {
-    char c = s[at + i];
-    int d = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-    if (d < 0) return std::nullopt;
-    v = v * 16 + static_cast<std::uint32_t>(d);
-  }
-  return v;
-}
-
-std::uint8_t bcc(const std::string& s) {
-  std::uint8_t x = 0;
-  for (unsigned char c : s) x ^= c;
-  return x;
+  return get_hex(s, at, n, HexCase::Upper);
 }
 
 // STX text ETX BCC, with the BCC over text and ETX.
@@ -133,25 +116,14 @@ Bytes frame_of(const std::string& text) {
   Bytes out{STX};
   out.insert(out.end(), text.begin(), text.end());
   out.push_back(ETX);
-  out.push_back(static_cast<std::uint8_t>(bcc(text + static_cast<char>(ETX))));
+  out.push_back(static_cast<std::uint8_t>(xor8(text + static_cast<char>(ETX))));
   return out;
 }
 
 // From STX to the byte after ETX. Bytes before STX come out as a frame of their own (discarded).
 protocol::FrameCutter make_cutter() {
-  return protocol::FrameCutter([](const Bytes& b) {
-    if (b[0] != STX) {
-      std::size_t k = 1;
-      while (k < b.size() && b[k] != STX) ++k;
-      return protocol::Measured::frame(k);
-    }
-    for (std::size_t i = 1; i < b.size(); ++i) {
-      if (b[i] == STX) return protocol::Measured::frame(i);  // a frame cut short
-      if (b[i] == ETX) return i + 1 < b.size() ? protocol::Measured::frame(i + 2) : protocol::Measured::need_more();
-    }
-    if (b.size() > kMaxFrame) return protocol::Measured::bad(tr("a frame of {0} bytes without an end; discarded", b.size()));
-    return protocol::Measured::need_more();
-  });
+  // STX ... ETX BCC; an STX before the end starts again (the frame before was cut short).
+  return protocol::FrameCutter(protocol::Delimited({ETX}, kMaxFrame).starts({STX}).trailer(1).restart());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -202,7 +174,7 @@ Answer process(protocol::Memory& m, std::uint16_t command, const std::string& d)
         if (d.size() > 12) return fail(res::too_long);
         for (std::uint32_t i = 0; i < *count; ++i) {
           auto v = static_cast<std::uint32_t>(m.get(vt->area, *addr + i));
-          a.data += hex(vt->dword ? v : (v & 0xFFFF), static_cast<int>(digits));
+          a.data += hex_text(vt->dword ? v : (v & 0xFFFF), static_cast<int>(digits));
         }
         return a;
       }
@@ -281,7 +253,7 @@ class Server : public protocol::ServerBase<SessionState> {
     std::uint32_t end = endc::ok;
     std::uint16_t command = 0;
     Answer ans;
-    if (frame.back() != bcc(text + static_cast<char>(ETX))) {
+    if (frame.back() != xor8(text + static_cast<char>(ETX))) {
       end = endc::bcc;
     } else if (text.size() < 5 + 4) {
       end = endc::format;
@@ -315,8 +287,8 @@ class Server : public protocol::ServerBase<SessionState> {
     faults.wrong_function = [&] { command = static_cast<std::uint16_t>((command & 0xFF00) | ((command + 1) & 0xFF)); };
     faults.bad_checksum = [](Bytes& out) { out.back() ^= 0x01; };
     faults.edit(rule);
-    std::string out = node + subaddr + hex(end, 2);
-    if (end == endc::ok) out += hex(command, 4) + hex(ans.res, 4) + (ans.res == res::ok ? ans.data : "");
+    std::string out = node + subaddr + hex_text(end, 2);
+    if (end == endc::ok) out += hex_text(command, 4) + hex_text(ans.res, 4) + (ans.res == res::ok ? ans.data : "");
     Bytes b = frame_of(out);
     faults.finish(rule, b);
     reply(s, std::move(b), rule);
@@ -358,28 +330,11 @@ class Client : public protocol::RequestClient {
       error = tr("not a {0} request", "CompoWay/F");
       return std::nullopt;
     }
-    return frame_of(node_ + "00" + "0" + hex(step->command, 4) + step->data);
+    return frame_of(node_ + "00" + "0" + hex_text(step->command, 4) + step->data);
   }
 
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:
@@ -401,7 +356,7 @@ class Client : public protocol::RequestClient {
 
   void read(const Step& step, const Bytes& frame, protocol::Result& r) {
     std::string text(frame.begin() + 1, frame.end() - 2);
-    if (frame.back() != bcc(text + static_cast<char>(ETX))) {
+    if (frame.back() != xor8(text + static_cast<char>(ETX))) {
       r.message = tr("the BCC does not match the answer");
       return;
     }
@@ -421,7 +376,7 @@ class Client : public protocol::RequestClient {
     if (*end != 0) {
       r.status = protocol::Status::Exception;
       r.exc_code = *end;
-      r.message = tr("end code {0}", hex(*end, 2));
+      r.message = tr("end code {0}", hex_text(*end, 2));
       return;
     }
     auto command = parse_hex(text, 6, 4);
@@ -482,7 +437,7 @@ class Client : public protocol::RequestClient {
       case res::area: return tr("response code 1101: area type error");
       case res::start: return tr("response code 1103: start address out of range");
       case res::end: return tr("response code 1104: end address out of range");
-      default: return tr("response code {0}", hex(code, 4));
+      default: return tr("response code {0}", hex_text(code, 4));
     }
   }
 
@@ -581,11 +536,11 @@ class CompowayFProtocol : public protocol::Protocol {
     if (!target) fail(n, "request must be a map: {0}", "read, write, command, echoback, operation, raw");
     auto [type, addr] = variable_of(target, read ? "read" : "write");
     const bool dword = var_type(type)->dword;
-    std::string head = hex(type, 2) + hex(addr, 4) + "00";
+    std::string head = hex_text(type, 2) + hex_text(addr, 4) + "00";
     if (read) {
       const std::uint32_t count = n["count"] ? static_cast<std::uint32_t>(integer_in(n["count"], "count", 1, 0xFFFF)) : 1;
       step->command = 0x0101;
-      step->data = head + hex(count, 4);
+      step->data = head + hex_text(count, 4);
       step->reads = Step::Reads::Values;
       step->count = count;
       step->dword = dword;
@@ -604,8 +559,8 @@ class CompowayFProtocol : public protocol::Protocol {
     }
     if (values.empty()) fail(v, "{0} must be {1}..{2}", "values", 1, 0xFFFF);
     step->command = 0x0102;
-    step->data = head + hex(static_cast<std::uint32_t>(values.size()), 4);
-    for (auto x : values) step->data += hex(static_cast<std::uint32_t>(x), dword ? 8 : 4);
+    step->data = head + hex_text(static_cast<std::uint32_t>(values.size()), 4);
+    for (auto x : values) step->data += hex_text(static_cast<std::uint32_t>(x), dword ? 8 : 4);
     return step;
   }
 

@@ -34,6 +34,50 @@ struct Measured {
 
 using MeasureFrame = std::function<Measured(const Bytes& buffer)>;
 
+// The measure for frames that end with a byte instead of saying their length: text lines up to
+// CR, STX ... ETX [checksum], ENQ ... EOT. It is a MeasureFrame itself:
+//
+//   FrameCutter lines(Delimited("\r", 1024));                                      // Host Link
+//   FrameCutter stx(Delimited("\x03", 512).starts("\x02").trailer(1).restart());  // STX..ETX BCC
+//
+// Bytes before a start byte are cut off as a frame of their own: the protocol discards (and logs)
+// a frame that does not begin with one. Longer than max without an end: not this protocol.
+class Delimited {
+ public:
+  // ends: any of these bytes ends a frame.
+  Delimited(std::string ends, std::size_t max) : ends_(std::move(ends)), max_(max) {}
+  // n bytes after the end byte belong to the frame (a checksum).
+  Delimited& trailer(std::size_t n) {
+    trailer_ = n;
+    return *this;
+  }
+  // An LF right after a CR end byte belongs to the frame (CR LF), if it has already come.
+  Delimited& lf_after_cr() {
+    lf_after_cr_ = true;
+    return *this;
+  }
+  // A frame begins with one of these bytes (without: with any byte).
+  Delimited& starts(std::string bytes) {
+    starts_ = std::move(bytes);
+    return *this;
+  }
+  // A start byte before the end begins a new frame: the one before was cut short.
+  Delimited& restart() {
+    restart_ = true;
+    return *this;
+  }
+
+  Measured operator()(const Bytes& buffer) const;
+
+ private:
+  std::string ends_;
+  std::size_t max_;
+  std::size_t trailer_ = 0;
+  bool lf_after_cr_ = false;
+  std::string starts_;
+  bool restart_ = false;
+};
+
 class FrameCutter {
  public:
   explicit FrameCutter(MeasureFrame measure) : measure_(std::move(measure)) {}

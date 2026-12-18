@@ -26,6 +26,8 @@
 #include <cstdio>
 #include <map>
 
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -54,12 +56,6 @@ const Command kCommands[] = {{"broadcast_time", 0x08}, {"read", 0x11},          
                              {"freeze", 0x16},         {"change_baud", 0x17},   {"change_password", 0x18},
                              {"clear_demand", 0x19},   {"clear_meter", 0x1A},   {"clear_events", 0x1B}};
 
-std::string hex_text(std::uint64_t v, int chars) {
-  char buf[24];
-  std::snprintf(buf, sizeof buf, "%0*llX", chars, static_cast<unsigned long long>(v));
-  return buf;
-}
-
 std::string command_text(std::uint32_t code) {
   for (const auto& c : kCommands) {
     if (c.code == code) return c.name;
@@ -78,12 +74,6 @@ std::string error_text(std::uint32_t e) {
   if (e & 0x02) add(tr("no such data"));
   if (e & 0x01) add(tr("other error"));
   return tr("error {0}: {1}", hex_text(e, 2), out.empty() ? tr("other error") : out);
-}
-
-std::uint8_t sum_of(const Bytes& b, std::size_t from, std::size_t to) {
-  unsigned s = 0;
-  for (std::size_t i = from; i < to; ++i) s += b[i];
-  return static_cast<std::uint8_t>(s & 0xFF);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -229,7 +219,7 @@ Bytes build_frame(const Bytes& address, std::uint8_t control, const Bytes& data,
   out.push_back(control);
   out.push_back(static_cast<std::uint8_t>(data.size()));
   for (auto b : data) out.push_back(static_cast<std::uint8_t>(b + kAdd));
-  out.push_back(sum_of(out, start, out.size()));
+  out.push_back(sum8(out, start, out.size()));
   out.push_back(kEnd);
   return out;
 }
@@ -253,7 +243,7 @@ protocol::FrameCutter make_cutter() {
 std::string check_frame(const Bytes& f) {
   if (f.size() < 12 || f[0] != kStart || f[7] != kStart || f.size() != 12u + f[9]) return tr("not a {0} frame", "DL/T 645");
   if (f.back() != kEnd) return tr("the frame does not end with 16h");
-  if (sum_of(f, 0, f.size() - 2) != f[f.size() - 2]) return tr("the checksum does not match");
+  if (sum8(f, 0, f.size() - 2) != f[f.size() - 2]) return tr("the checksum does not match");
   return {};
 }
 

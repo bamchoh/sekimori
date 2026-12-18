@@ -232,17 +232,7 @@ std::vector<std::string> split_words(const std::string& line) {
 
 // A line of text: up to CR (requests) or CR LF (responses); a bare LF ends one too.
 protocol::FrameCutter make_cutter() {
-  return protocol::FrameCutter([](const Bytes& b) {
-    for (std::size_t i = 0; i < b.size(); ++i) {
-      if (b[i] == '\n') return protocol::Measured::frame(i + 1);
-      if (b[i] == '\r') {
-        if (i + 1 < b.size() && b[i + 1] == '\n') return protocol::Measured::frame(i + 2);
-        return protocol::Measured::frame(i + 1);
-      }
-    }
-    if (b.size() > kMaxLine) return protocol::Measured::bad(tr("a line of {0} bytes without an end; discarded", b.size()));
-    return protocol::Measured::need_more();
-  });
+  return protocol::FrameCutter(protocol::Delimited("\r\n", kMaxLine).lf_after_cr());
 }
 
 std::string line_text(const Bytes& frame) {
@@ -426,24 +416,7 @@ class Client : public protocol::RequestClient {
   }
 
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:

@@ -14,6 +14,7 @@
 
 #include <asio.hpp>
 
+#include "frame_cutter.hpp"
 #include "protocol.hpp"
 
 namespace sekimori::protocol {
@@ -52,6 +53,15 @@ class RequestClient : public Client, public std::enable_shared_from_this<Request
   Pending& current() { return queue_.front(); }
   void send_bytes(Bytes bytes) { channel_->send(std::move(bytes)); }
   void log(LogKind kind, Bytes data, std::string text);
+
+  // For on_data: the whole frames in data, given to on_frame one by one (a datagram is one frame,
+  // checked against the cutter's measure; a stream is cut). Bytes the cutter refuses end the
+  // waiting request with Error (the bytes in its response), or are logged when none waits.
+  //
+  //   void on_data(const Bytes& data) override {
+  //     frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
+  //   }
+  void frames(FrameCutter& cutter, const Bytes& data, const std::function<void(const Bytes&)>& on_frame);
 
   asio::io_context& io_;
   transport::ChannelPtr channel_;

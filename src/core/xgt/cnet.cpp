@@ -19,6 +19,8 @@
 #include <cstdio>
 
 #include "device.hpp"
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol.hpp"
 #include "protocol/request_client.hpp"
@@ -56,13 +58,6 @@ struct Command {
 };
 const Command kCommands[] = {{"read", 'R'}, {"write", 'W'}};
 
-std::string hex_text(std::uint64_t v, int chars) {
-  char buf[24];
-  std::snprintf(buf, sizeof buf, "%0*llX", chars, static_cast<unsigned long long>(v));
-  std::string s = buf;
-  return s.substr(s.size() - static_cast<std::size_t>(chars));
-}
-
 std::string nak_text(std::uint32_t code) {
   switch (code) {
     case nak::blocks: return tr("NAK 0003: more than 16 blocks");
@@ -88,13 +83,6 @@ std::uint16_t nak_of(NameError e) {
     case NameError::Format: return nak::data;
   }
   return nak::data;
-}
-
-int hex_digit(std::uint8_t c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  return -1;
 }
 
 std::string bcc_of(const Bytes& b, std::size_t n) {
@@ -394,24 +382,7 @@ class Client : public protocol::RequestClient {
   }
 
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:

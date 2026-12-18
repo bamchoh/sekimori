@@ -1,5 +1,8 @@
 #include <algorithm>
+#include <span>
 
+#include "../checksum.hpp"
+#include "../hex_text.hpp"
 #include "../i18n.hpp"
 #include "frame.hpp"
 
@@ -21,32 +24,16 @@ const char* mode_name(Mode mode) {
   return "modbus-tcp";
 }
 
-std::uint8_t lrc(const std::uint8_t* data, std::size_t size) {
-  std::uint8_t sum = 0;
-  for (std::size_t i = 0; i < size; ++i) sum = static_cast<std::uint8_t>(sum + data[i]);
-  return static_cast<std::uint8_t>(-sum);
-}
+std::uint8_t lrc(const std::uint8_t* data, std::size_t size) { return lrc8(std::span(data, size)); }
 
 namespace {
 
 constexpr std::size_t kMaxAsciiFrame = 513;  // ':' + 2 * (1 + 253 + 1) + CR LF
 
-int hex_digit(std::uint8_t c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  return -1;
-}
-
 }  // namespace
 
 std::uint16_t crc16(const std::uint8_t* data, std::size_t size) {
-  std::uint16_t crc = 0xFFFF;
-  for (std::size_t i = 0; i < size; ++i) {
-    crc ^= data[i];
-    for (int b = 0; b < 8; ++b) crc = (crc & 1) ? static_cast<std::uint16_t>((crc >> 1) ^ 0xA001) : static_cast<std::uint16_t>(crc >> 1);
-  }
-  return crc;
+  return crc16_ibm(std::span(data, size));
 }
 
 Bytes build_adu(Mode mode, const Adu& adu) {

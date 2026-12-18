@@ -277,7 +277,6 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
       {"\"{0}\" is not an SLMP device (D100, M0, X1F, W10, ZR0, ...)", "「{0}」は SLMP のデバイスではありません（D100、M0、X1F、W10、ZR0 など）"},
       {"frame must be 3e or 4e", "frame は 3e か 4e にしてください"},
       {"code must be binary or ascii", "code は binary か ascii にしてください"},
-      {"a line of {0} bytes without an end; discarded", "終わりのない {0} バイトの行を捨てました"},
       {"expected OK, got \"{0}\"", "OK を待っていたところ「{0}」が来ました"},
       {"the response has {0} values, expected {1}", "応答の値が {0} 個です（{1} 個のはず）"},
       {"\"{0}\" is not a value of the requested format", "「{0}」は、要求した形式の値ではありません"},

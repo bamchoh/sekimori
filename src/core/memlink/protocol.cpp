@@ -35,6 +35,8 @@
 #include <cstdio>
 
 #include "byte_order.hpp"
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -62,12 +64,7 @@ const char* kArea = "memory";
 
 std::vector<protocol::AreaInfo> memory_areas() { return {{kArea, protocol::ValueType::UInt, kWords}}; }
 
-std::string hex2(std::uint32_t v) {
-  char buf[3];
-  std::snprintf(buf, sizeof buf, "%02X", v & 0xFF);
-  return buf;
-}
-
+std::string hex2(std::uint32_t v) { return hex_text(v, 2); }
 std::string hex_byte(std::uint8_t c) { return hex2(c) + "h"; }
 
 // ---------------------------------------------------------------------------------------------
@@ -195,12 +192,6 @@ void put_field(Bytes& out, std::uint16_t v, bool binary) {
   }
 }
 
-std::uint8_t sum_of(const Bytes& b) {
-  std::uint32_t s = 0;
-  for (auto c : b) s += c;
-  return static_cast<std::uint8_t>(s);
-}
-
 // prefix, then core (from ESC) with ETX and the sum as the link says, then CR LF.
 // sum_delta makes a wrong sum on purpose (the bad_checksum fault).
 Bytes serial_frame(const Link& l, const std::string& prefix, Bytes core, bool etx, int sum_delta = 0) {
@@ -212,7 +203,7 @@ Bytes serial_frame(const Link& l, const std::string& prefix, Bytes core, bool et
   }
   if (l.sums()) {
     if (etx) core.push_back(ETX);
-    std::uint8_t s = static_cast<std::uint8_t>(sum_of(core) + sum_delta);
+    std::uint8_t s = static_cast<std::uint8_t>(sum8(core) + sum_delta);
     if (l.binary) {
       core.push_back(s);
     } else {
@@ -262,13 +253,6 @@ struct More {};
 struct Bad {
   std::string error;
 };
-
-int hex_digit(std::uint8_t c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  return -1;
-}
 
 class Reader {
  public:
@@ -634,25 +618,7 @@ class Client : public protocol::RequestClient {
   }
 
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    r.response = data;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:

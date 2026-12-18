@@ -33,6 +33,8 @@
 #include <cstdio>
 #include <set>
 
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -65,13 +67,6 @@ const Command kCommands[] = {{"status", 0x40},          {"run_stop", 0x41},     
                              {"read_registers", 0x46},  {"write_registers", 0x47}, {"mixed_read", 0x48},
                              {"mixed_write", 0x49},     {"loopback", 0x4E},       {"detail_status", 0x53}};
 
-std::string hex_text(std::uint64_t v, int chars) {
-  char buf[24];
-  std::snprintf(buf, sizeof buf, "%0*llX", chars, static_cast<unsigned long long>(v));
-  std::string s = buf;
-  return s.substr(s.size() - static_cast<std::size_t>(chars));
-}
-
 std::string command_text(std::uint32_t code) {
   for (const auto& c : kCommands) {
     if (c.code == code) return c.name;
@@ -92,19 +87,8 @@ std::string error_text(std::uint32_t code) {
   }
 }
 
-int hex_digit(std::uint8_t c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  return -1;
-}
-
-std::string checksum(const Bytes& b, std::size_t n) {
-  unsigned sum = 0;
-  for (std::size_t i = 0; i < n; ++i) sum += b[i];
-  return hex_text(sum & 0xFF, 2);
-}
-
+// The sum of the first n bytes, as 2 hex digits.
+std::string checksum(const Bytes& b, std::size_t n) { return hex_text(sum8(b, 0, n), 2); }
 // ---------------------------------------------------------------------------------------------
 // Components
 
@@ -267,19 +251,7 @@ struct Reader {
 
 // Cuts STX .. ETX; bytes before an STX are a junk frame.
 protocol::FrameCutter make_cutter() {
-  return protocol::FrameCutter([](const Bytes& b) {
-    if (b.empty()) return protocol::Measured::need_more();
-    if (b[0] != STX) {
-      std::size_t i = 1;
-      while (i < b.size() && b[i] != STX) ++i;
-      return protocol::Measured::frame(i);
-    }
-    for (std::size_t i = 1; i < b.size(); ++i) {
-      if (b[i] == ETX) return protocol::Measured::frame(i + 1);
-    }
-    if (b.size() > kMaxFrame) return protocol::Measured::bad(tr("no end of the frame in {0} bytes", b.size()));
-    return protocol::Measured::need_more();
-  });
+  return protocol::FrameCutter(protocol::Delimited({ETX}, kMaxFrame).starts({STX}));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -572,24 +544,7 @@ class Client : public protocol::RequestClient {
   }
 
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:

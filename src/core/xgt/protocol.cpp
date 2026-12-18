@@ -29,6 +29,8 @@
 
 #include "byte_order.hpp"
 #include "device.hpp"
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -81,17 +83,11 @@ std::optional<std::uint32_t> command_code(const std::string& t) {
   return std::nullopt;
 }
 
-std::string hex4(std::uint32_t v) {
-  char buf[8];
-  std::snprintf(buf, sizeof buf, "%04X", v & 0xFFFF);
-  return buf;
-}
-
 std::string command_text(std::uint32_t code) {
   for (const auto& c : kCommands) {
     if (c.code == code) return c.name;
   }
-  return "0x" + hex4(code);
+  return "0x" + hex_text(code, 4);
 }
 
 std::string nak_text(std::uint32_t code) {
@@ -105,7 +101,7 @@ std::string nak_text(std::uint32_t code) {
     case nak::company: return tr("NAK 0075: the company ID is wrong");
     case nak::length: return tr("NAK 0076: the length or the BCC is wrong");
     case nak::command: return tr("NAK 0077: not a command");
-    default: return tr("NAK {0}", hex4(code));
+    default: return tr("NAK {0}", hex_text(code, 4));
   }
 }
 
@@ -347,7 +343,7 @@ class Server : public protocol::ServerBase<SessionState> {
  private:
   void on_frame(const SessionPtr& s, const Bytes& frame) {
     if (frame[13] != kFromClient) {
-      info(s, tr("an XGT frame not from a client (source {0}); discarded", hex4(frame[13])));
+      info(s, tr("an XGT frame not from a client (source {0}); discarded", hex_text(frame[13], 4)));
       return;
     }
     Bytes id(frame.begin(), frame.begin() + 10);
@@ -439,24 +435,7 @@ class Client : public protocol::RequestClient {
   }
 
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:
@@ -478,7 +457,7 @@ class Client : public protocol::RequestClient {
 
   void read(const Step& step, const Bytes& frame, protocol::Result& r) {
     if (frame[13] != kFromServer) {
-      r.message = tr("an XGT frame not from a server (source {0})", hex4(frame[13]));
+      r.message = tr("an XGT frame not from a server (source {0})", hex_text(frame[13], 4));
       return;
     }
     if (frame[19] != 0 && frame[19] != bcc_of(frame)) {
@@ -496,7 +475,7 @@ class Client : public protocol::RequestClient {
       return;
     }
     if (command != static_cast<std::uint32_t>(step.command + 1)) {
-      r.message = tr("the answer's command is {0}, expected {1}", hex4(command), hex4(step.command + 1u));
+      r.message = tr("the answer's command is {0}, expected {1}", hex_text(command, 4), hex_text(step.command + 1u, 4));
       return;
     }
     if (error != 0) {
@@ -522,7 +501,7 @@ class Client : public protocol::RequestClient {
         std::uint32_t n = rd.u16();
         Bytes d = rd.bytes(n);
         if (rd.short_ || n < 12) return wrong();
-        r.message = tr("CPU type {0}, version {1}, system state {2}", get_le16(d, 4), hex4(get_le16(d, 6)), get_le32(d, 8));
+        r.message = tr("CPU type {0}, version {1}, system state {2}", get_le16(d, 4), hex_text(get_le16(d, 6), 4), get_le32(d, 8));
         return;
       }
       case Step::Reads::Bytes: {
