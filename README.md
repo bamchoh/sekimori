@@ -6,7 +6,8 @@ with an error code, drop the connection. Scenarios written in YAML say what to s
 come back, and each step gets a pass or fail verdict, for the normal cases and the abnormal ones.
 
 Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese roads. The icon
-is that checkpoint's gate, with traffic passing through it (drawn by `tools/icon/make_icon.py`).
+is that checkpoint's gate, with traffic passing through it and a check that it is right
+(`tools/icon/make_icon.py` makes the icon files from `tools/icon/icon-source.png`).
 
 [日本語](README.ja.md)
 

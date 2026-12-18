@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(sekimori VERSION 0.30.1 LANGUAGES CXX)
+project(sekimori VERSION 0.30.2 LANGUAGES CXX)
 if(WIN32)
   enable_language(RC)  # the icon (src/app/sekimori.rc)
 endif()
