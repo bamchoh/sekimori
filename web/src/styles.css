@@ -269,6 +269,19 @@ header .badge.err {
   gap: 6px;
   padding: 8px 10px;
 }
+.file-filter {
+  padding: 0 10px 6px;
+}
+.file-filter input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.file-group h3 {
+  margin: 8px 10px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
 .files ul {
   list-style: none;
   margin: 0;
@@ -316,27 +329,30 @@ header .badge.err {
   min-height: 0;
   background: var(--bg);
 }
+/* Two rows: where the file is saved, then what to do with it. */
 .toolbar {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
+}
+.toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-wrap: wrap;
 }
 .toolbar .path {
-  flex: 1 1 100px;
-  min-width: 100px;
+  flex: 1 1 160px;
+  min-width: 120px;
 }
 .toolbar button {
   white-space: nowrap;
 }
 .toolbar .dirty {
   color: var(--warn);
-}
-.toolbar .sep {
-  width: 8px;
 }
 .tabs {
   display: flex;
@@ -369,17 +385,66 @@ header .badge.err {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* An error from the last action, in full (a YAML error names its line). */
+.error-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--fail-soft);
+  color: var(--fail);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.error-bar span {
+  flex: 1;
+}
+.error-bar button.icon {
+  border: none;
+  background: transparent;
+  color: var(--fail);
+}
 .editor-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
 }
+.yaml-editor {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+.yaml-gutter {
+  flex: none;
+  overflow: hidden;
+  padding: 10px 0;
+  min-width: 3.2em;
+  text-align: right;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  background: #f6f7f9;
+  border-right: 1px solid var(--line);
+  user-select: none;
+}
+.yaml-gutter > div {
+  padding: 0 8px 0 4px;
+}
+.yaml-gutter .error-line {
+  background: var(--fail);
+  color: #fff;
+}
 textarea.yaml {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   height: 100%;
   border: none;
   border-radius: 0;
   resize: none;
+  white-space: pre;
   padding: 10px 12px;
   font-size: 13px;
   line-height: 1.5;
@@ -599,9 +664,9 @@ input.num.small {
 .result-table tr.fail .reason {
   color: var(--fail);
 }
+/* Bytes wrap between bytes, never inside one. */
 .result-table .bytes {
   color: var(--muted);
-  word-break: break-all;
 }
 
 /* Log */

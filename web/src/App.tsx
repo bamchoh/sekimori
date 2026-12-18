@@ -9,6 +9,8 @@ import { fromYaml, hasComments, isServerFile, NEW_SCENARIO, NEW_SERVER, toYaml, 
 import { ScenarioForm } from "./components/ScenarioForm";
 import { ResultView, type RunView } from "./components/ResultView";
 import { LogView } from "./components/LogView";
+import { groupFiles } from "./fileList";
+import { YamlEditor, errorLine } from "./components/YamlEditor";
 import { ServerPanel } from "./components/ServerPanel";
 import { KNOWN_PROTOCOLS, ProtocolsContext, type ProtocolInfo } from "./protocols";
 import { ServerFileForm } from "./components/ServerFileForm";
@@ -147,6 +149,8 @@ export default function App() {
     setSavedText(saved ? content : "\u0000");
     setPath(newPath);
     setRun(null);
+    // Nothing to show until a run: give the column to the server.
+    fold("results", true);
     try {
       readForm(content);
     } catch {
@@ -341,6 +345,7 @@ export default function App() {
   const keepSizes = () => setTimeout(() => saveSizes(sizesRef.current), 0);
   // The file list and the log can be folded to a strip.
   const [folded, setFolded] = useState<Folded>(loadFolded);
+  const [fileFilter, setFileFilter] = useState("");
   const fold = (key: keyof Folded, value: boolean) =>
     setFolded((old) => {
       const next = { ...old, [key]: value };
@@ -422,60 +427,74 @@ export default function App() {
           </div>
           {filesError && <p className="error-text">{t("files.cannotList", filesError)}</p>}
           {files.length === 0 && !filesError && <p className="muted pad">{t("files.empty")}</p>}
-          <ul>
-            {files.map((f) => (
-              <li key={f.path} className={f.path === path ? "current" : ""}>
-                <button type="button" className="file" onClick={() => openFile(f.path)} title={f.path}>
-                  {f.path}
-                </button>
-                <button type="button" className="icon" title={t("files.delete")} aria-label={t("files.delete") + " " + f.path} onClick={() => remove(f.path)}>
-                  ✕
-                </button>
-              </li>
-            ))}
-          </ul>
+          {files.length > 0 && (
+            <div className="file-filter">
+              <input type="search" value={fileFilter} placeholder={t("files.filter")} aria-label={t("files.filter")} onChange={(e) => setFileFilter(e.target.value)} />
+            </div>
+          )}
+          {groupFiles(files, fileFilter).map((g) => (
+            <div key={g.kind} className="file-group">
+              <h3>{t(g.kind === "server" ? "files.servers" : g.kind === "scenario" ? "files.scenarios" : "files.others")}</h3>
+              <ul>
+                {g.files.map((f) => (
+                  <li key={f.path} className={f.path === path ? "current" : ""}>
+                    <button type="button" className="file" onClick={() => openFile(f.path)} title={f.path}>
+                      {f.path}
+                    </button>
+                    <button type="button" className="icon" title={t("files.delete")} aria-label={t("files.delete") + " " + f.path} onClick={() => remove(f.path)}>
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          {files.length > 0 && groupFiles(files, fileFilter).length === 0 && <p className="muted pad">{t("files.noMatch")}</p>}
         </aside>
         )}
 
         <main className="editor">
           <div className="toolbar">
-            <input
-              className="path mono"
-              value={path}
-              placeholder={t("editor.pathPlaceholder")}
-              onChange={(e) => setPath(e.target.value)}
-              aria-label={t("editor.pathPlaceholder")}
-            />
-            {dirty && (
-              <span className="dirty" title={t("editor.unsaved")}>
-                ●
-              </span>
-            )}
-            <button type="button" onClick={save}>
-              {t("editor.save")}
-            </button>
-            <button type="button" title={t("editor.downloadTitle")} onClick={download}>
-              {t("editor.download")}
-            </button>
-            <span className="sep" />
-            <button type="button" onClick={validate}>
-              {t("editor.validate")}
-            </button>
-            {running ? (
-              <button type="button" className="danger" onClick={cancel}>
-                {t("editor.cancel")}
+            <div className="toolbar-row">
+              <input
+                className="path mono"
+                value={path}
+                placeholder={t("editor.pathPlaceholder")}
+                onChange={(e) => setPath(e.target.value)}
+                aria-label={t("editor.pathPlaceholder")}
+              />
+              {dirty && (
+                <span className="dirty" title={t("editor.unsaved")}>
+                  ●
+                </span>
+              )}
+              <button type="button" onClick={save}>
+                {t("editor.save")}
               </button>
-            ) : (
-              !serverText && (
-                <button type="button" className="primary" onClick={runScenario}>
-                  ▶ {t("editor.run")}
+              <button type="button" title={t("editor.downloadTitle")} onClick={download}>
+                {t("editor.download")}
+              </button>
+            </div>
+            <div className="toolbar-row">
+              <button type="button" onClick={validate}>
+                {t("editor.validate")}
+              </button>
+              {running ? (
+                <button type="button" className="danger" onClick={cancel}>
+                  {t("editor.cancel")}
                 </button>
-              )
-            )}
-            <button type="button" className={serverText ? "primary" : undefined} title={t(serverText ? "editor.startServerFileTitle" : "editor.startServerTitle")} onClick={startServer}>
-              {serverText && "▶ "}
-              {t(server?.running ? "editor.restartServer" : "editor.startServer")}
-            </button>
+              ) : (
+                !serverText && (
+                  <button type="button" className="primary" onClick={runScenario}>
+                    ▶ {t("editor.run")}
+                  </button>
+                )
+              )}
+              <button type="button" className={serverText ? "primary" : undefined} title={t(serverText ? "editor.startServerFileTitle" : "editor.startServerTitle")} onClick={startServer}>
+                {serverText && "▶ "}
+                {t(server?.running ? "editor.restartServer" : "editor.startServer")}
+              </button>
+            </div>
           </div>
           <div className="tabs" role="tablist">
             <button type="button" role="tab" aria-selected={mode === "form"} className={mode === "form" ? "selected" : ""} onClick={() => switchMode("form")}>
@@ -484,15 +503,23 @@ export default function App() {
             <button type="button" role="tab" aria-selected={mode === "yaml"} className={mode === "yaml" ? "selected" : ""} onClick={() => switchMode("yaml")}>
               {t("editor.yaml")}
             </button>
-            {message && <span className={"message" + (message.error ? " error-text" : "")}>{message.text}</span>}
+            {message && !message.error && <span className="message">{message.text}</span>}
           </div>
+          {message?.error && (
+            <div className="error-bar" role="alert">
+              <span>{message.text}</span>
+              <button type="button" className="icon" title={t("app.close")} aria-label={t("app.close")} onClick={() => setMessage(null)}>
+                ✕
+              </button>
+            </div>
+          )}
           <div className="editor-body">
             {mode === "form" && serverFile ? (
               <ServerFileForm value={serverFile} onChange={editServerFile} />
             ) : mode === "form" ? (
               <ScenarioForm value={scenario} onChange={editForm} results={run?.steps} />
             ) : (
-              <textarea className="yaml mono" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} aria-label="YAML" />
+              <YamlEditor value={text} onChange={setText} errorLine={message?.error ? errorLine(message.text) : undefined} />
             )}
           </div>
         </main>

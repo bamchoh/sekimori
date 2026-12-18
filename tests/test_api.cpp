@@ -143,3 +143,18 @@ TEST_CASE("the UI's settings are kept in their file between starts") {
   auto got = json::parse(again.handle(req("GET", "/api/ui-state")).body);
   CHECK(got["sekimori.lang"] == "en");
 }
+
+TEST_CASE("the file list says which YAML files are server files and which are scenarios") {
+  TempDir dir;
+  LogBuffer log;
+  scenario::ServerHost host(log);
+  http::Api api({dir.path, "", "test"}, log, host);
+  api.handle(req("PUT", "/api/files/a.yaml", "name: x\ntarget: {type: builtin}\nsteps: []\n"));
+  api.handle(req("PUT", "/api/files/s.yaml", "protocol: modbus-tcp\nlisten: {type: tcp, port: 502}\n"));
+  api.handle(req("PUT", "/api/files/n.txt", "hello"));
+  auto list = json::parse(api.handle(req("GET", "/api/files")).body)["files"];
+  REQUIRE(list.size() == 3);
+  CHECK(list[0]["kind"] == "scenario");
+  CHECK_FALSE(list[1].contains("kind"));
+  CHECK(list[2]["kind"] == "server");
+}

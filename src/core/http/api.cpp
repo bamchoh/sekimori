@@ -335,7 +335,20 @@ Response Api::files_list() {
     if (!it->is_regular_file(ec)) continue;
     auto rel = fs::relative(it->path(), options_.workspace, ec);
     if (ec) continue;
-    files.push_back({{"path", path_text(rel)}, {"size", it->file_size(ec)}});
+    json entry = {{"path", path_text(rel)}, {"size", it->file_size(ec)}};
+    // What the file is, for the list's mark: a server file or a scenario (YAML only, small ones).
+    auto ext = it->path().extension().string();
+    if ((ext == ".yaml" || ext == ".yml") && entry["size"].get<std::uintmax_t>() <= 1024 * 1024) {
+      std::ifstream in(it->path(), std::ios::binary);
+      std::stringstream text;
+      text << in.rdbuf();
+      try {
+        entry["kind"] = scenario::is_server_text(text.str()) ? "server" : "scenario";
+      } catch (...) {
+        // not readable YAML: no mark
+      }
+    }
+    files.push_back(std::move(entry));
   }
   std::sort(files.begin(), files.end(), [](const json& a, const json& b) { return a["path"] < b["path"]; });
   return json_response({{"files", files}});
