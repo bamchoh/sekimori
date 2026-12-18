@@ -9,7 +9,7 @@ import { FaultList } from "./FaultList";
 import type { StepResult } from "../api";
 import { useProtocols, findProtocol } from "../protocols";
 import { fitEndpoint } from "../endpoint";
-import { NumberKeys, isNumberKey } from "./ProtocolKeys";
+import { KeyFields, shownKeys } from "./ProtocolKeys";
 import { StructsEditor } from "./StructsEditor";
 import { TagsEditor } from "./TagsEditor";
 
@@ -18,7 +18,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
   const protocols = useProtocols();
   const s = props.value;
   const protocol = findProtocol(protocols, s.protocol);
-  const ownServerKeys = protocol.server_keys.filter((k) => !isNumberKey(k));
+  const ownServerKeys = protocol.server_keys.filter((k) => !shownKeys(protocol.server_fields).has(k));
   const set = (patch: Partial<Scenario>) => props.onChange({ ...s, ...patch });
   const steps = s.steps ?? [];
   const builtin = s.target?.type === "builtin";
@@ -64,7 +64,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
               set(patch);
             }}
           />
-          <NumberKeys keys={protocol.client_keys} values={s} onChange={(k, v) => set({ [k]: v })} />
+          <KeyFields fields={protocol.client_fields} values={s} onChange={(k, v) => set({ [k]: v })} />
           <NumInput label={t("form.timeout")} value={s.timeout_ms} placeholder="1000" onChange={(v) => set({ timeout_ms: v })} />
         </div>
       </section>
@@ -103,7 +103,7 @@ export function ScenarioForm(props: { value: Scenario; onChange: (s: Scenario) =
                   </span>
                 </label>
               )}
-              <NumberKeys server keys={protocol.server_keys} values={server} onChange={(k, v) => setServer({ [k]: v })} />
+              <KeyFields fields={protocol.server_fields} values={server} onChange={(k, v) => setServer({ [k]: v })} />
             </div>
             {ownServerKeys.length > 0 && <p className="note">{t("form.protocolKeys", ownServerKeys.join(", "))}</p>}
             {!builtin && server.listen !== undefined && (

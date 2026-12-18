@@ -348,3 +348,35 @@ simulate: [ { action: increment, area: Count, every_ms: 10 } ]
   CHECK(v.at(0).get<long long>() > 0);
   host.stop();
 }
+
+TEST_CASE("every protocol's form fields are its own keys, with what the form needs") {
+  using sekimori::protocol::KeyField;
+  for (const auto* p : sekimori::protocol::protocols()) {
+    auto check = [&](const std::vector<KeyField>& fields, const std::vector<std::string>& keys) {
+      for (const auto& f : fields) {
+        CAPTURE(p->name());
+        CAPTURE(f.name);
+        CHECK(std::find(keys.begin(), keys.end(), f.name) != keys.end());
+        CHECK_FALSE(f.label.empty());
+        if (f.kind == KeyField::Kind::Choice) CHECK(f.choices.size() >= 2);
+        if (f.kind == KeyField::Kind::Number) CHECK(f.min <= f.max);
+      }
+    };
+    check(p->client_fields(), p->client_keys());
+    check(p->server_fields(), p->server_keys());
+    auto j = p->describe();
+    CHECK(j["client_fields"].size() == p->client_fields().size());
+    CHECK(j["server_fields"].size() == p->server_fields().size());
+  }
+}
+
+TEST_CASE("a protocol's choices are its own: Memory Link's frame is Ethernet or serial") {
+  const auto* p = sekimori::protocol::find("memlink");
+  REQUIRE(p != nullptr);
+  auto fields = p->server_fields();
+  auto it = std::find_if(fields.begin(), fields.end(), [](const auto& f) { return f.name == "frame"; });
+  REQUIRE(it != fields.end());
+  REQUIRE(it->choices.size() == 2);
+  CHECK(it->choices[0].first == "ethernet");
+  CHECK(it->choices[1].first == "serial");
+}

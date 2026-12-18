@@ -67,6 +67,35 @@ Api::Api(ApiOptions options, LogBuffer& log, scenario::ServerHost& server)
     j["seq"] = seq;
     events_.publish(json{{"type", "log"}, {"entry", j}}.dump());
   });
+  if (!options_.ui_state.empty()) {
+    std::ifstream in(options_.ui_state, std::ios::binary);
+    if (in) {
+      json saved = json::parse(in, nullptr, false);
+      if (saved.is_object()) ui_state_ = std::move(saved);
+    }
+  }
+}
+
+// The UI's settings: an object the page reads at start and writes back whole.
+Response Api::ui_state_put(const std::string& body) {
+  json j = json::parse(body, nullptr, false);
+  if (!j.is_object()) return error(400, tr("the UI state is a JSON object"));
+  std::lock_guard lock(ui_mutex_);
+  ui_state_ = std::move(j);
+  if (!options_.ui_state.empty()) {
+    std::error_code ec;
+    fs::create_directories(options_.ui_state.parent_path(), ec);
+    auto tmp = options_.ui_state;
+    tmp += ".tmp";
+    {
+      std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+      out << ui_state_.dump(2);
+      if (!out) return error(500, tr("cannot write {0}", path_text(options_.ui_state)));
+    }
+    fs::rename(tmp, options_.ui_state, ec);
+    if (ec) return error(500, tr("cannot write {0}", path_text(options_.ui_state)));
+  }
+  return json_response(ui_state_);
 }
 
 Api::~Api() {
@@ -110,6 +139,14 @@ Response Api::route(const Request& req) {
                           {"workspace", path_text(options_.workspace)},
                           {"server", server_.running()},
                           {"lang", i18n::code(i18n::current())}});
+  }
+  if (p == "/api/ui-state") {
+    if (req.method == "GET") {
+      std::lock_guard lock(ui_mutex_);
+      return json_response(ui_state_);
+    }
+    if (req.method == "PUT") return ui_state_put(req.body);
+    return error(405, tr("use {0}", "GET, PUT"));
   }
   if (p == "/api/protocols" && req.method == "GET") {
     json list = json::array();

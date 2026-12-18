@@ -626,6 +626,15 @@ class XgtProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"bit_index"}; }
   std::vector<std::string> server_keys() const override { return {"cpu", "bit_index"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::choice_field("bit_index", tr("Bit index"), {{"decimal", tr("Decimal")}, {"hex", tr("Hexadecimal")}})};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::choice_field("cpu", tr("CPU"), {{"xgk", "XGK"}, {"xgi", "XGI"}, {"xgr", "XGR"}}),
+      protocol::choice_field("bit_index", tr("Bit index"), {{"decimal", tr("Decimal")}, {"hex", tr("Hexadecimal")}})};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

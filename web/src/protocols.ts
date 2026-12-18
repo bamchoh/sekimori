@@ -9,6 +9,13 @@ export interface AreaInfo {
   size: number;
 }
 
+// A protocol key the form shows as a field; labels come in the language asked for.
+export type KeyField =
+  | { name: string; label: string; kind: "number"; hint: string; min?: number; max?: number }
+  | { name: string; label: string; kind: "text"; hint: string }
+  | { name: string; label: string; kind: "choice"; choices: { value: string; label: string }[] }
+  | { name: string; label: string; kind: "switch"; on: boolean };
+
 export interface ProtocolInfo {
   name: string;
   title: string;
@@ -19,6 +26,8 @@ export interface ProtocolInfo {
   fault_actions: string[];
   client_keys: string[];
   server_keys: string[];
+  client_fields: KeyField[];
+  server_fields: KeyField[];
   request_form: string; // "modbus", or "yaml" (a text box)
   areas: AreaInfo[]; // fixed areas of a register protocol; [] for tags (the server file declares them)
 }
@@ -64,6 +73,8 @@ const modbus = (name: string, title: string, transports: string[]): ProtocolInfo
   ],
   client_keys: ["unit"],
   server_keys: ["unit"],
+  client_fields: [{ name: "unit", label: "Unit id", kind: "number", hint: "1", min: 0, max: 255 }],
+  server_fields: [{ name: "unit", label: "Unit id", kind: "number", hint: "any", min: 0, max: 255 }],
   request_form: "modbus",
   areas: MODBUS_AREAS,
 });

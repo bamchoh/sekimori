@@ -694,6 +694,14 @@ class FatekProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"station"}; }
   std::vector<std::string> server_keys() const override { return {"station"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::number_field("station", tr("Station"), 0, 254, "1")};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::number_field("station", tr("Station"), 1, 254, tr("any"))};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

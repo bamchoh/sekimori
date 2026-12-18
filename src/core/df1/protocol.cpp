@@ -823,6 +823,17 @@ class Df1Protocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"node", "source_node", "check"}; }
   std::vector<std::string> server_keys() const override { return {"node", "check", "files"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::number_field("node", tr("Node"), 0, 255, "1"),
+      protocol::number_field("source_node", tr("Source node"), 0, 255, "0"),
+      protocol::choice_field("check", tr("Error check"), {{"crc", "CRC"}, {"bcc", "BCC"}})};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::number_field("node", tr("Node"), 0, 255, tr("any")),
+      protocol::choice_field("check", tr("Error check"), {{"crc", "CRC"}, {"bcc", "BCC"}})};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

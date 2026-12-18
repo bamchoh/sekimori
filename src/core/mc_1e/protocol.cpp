@@ -747,6 +747,11 @@ class Mc1eProtocol : public protocol::Protocol {
   protocol::AddressStyle address_style() const override { return protocol::AddressStyle::Registers; }
 
   std::vector<std::string> client_keys() const override { return {"code", "pc"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::choice_field("code", tr("Code"), {{"binary", "Binary"}, {"ascii", "ASCII"}}),
+      protocol::number_field("pc", tr("PC"), 0, 255, "255")};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

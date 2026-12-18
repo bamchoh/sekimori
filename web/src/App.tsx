@@ -12,6 +12,7 @@ import { LogView } from "./components/LogView";
 import { ServerPanel } from "./components/ServerPanel";
 import { KNOWN_PROTOCOLS, ProtocolsContext, type ProtocolInfo } from "./protocols";
 import { ServerFileForm } from "./components/ServerFileForm";
+import { setSetting } from "./uiState";
 
 const LOG_LIMIT = 3000;
 
@@ -53,7 +54,7 @@ export default function App() {
   const say = (text: string, error?: boolean) => setMessage({ text, error });
 
   const changeLang = (l: Lang) => {
-    localStorage.setItem("sekimori.lang", l);
+    setSetting("sekimori.lang", l);
     setApiLang(l);
     setLang(l);
     document.documentElement.lang = l;
@@ -91,11 +92,15 @@ export default function App() {
     loadFiles();
     api.server().then(setServer).catch(() => {});
     api.log(0).then((r) => addLog(r.entries)).catch(() => {});
+  }, [loadFiles, addLog]);
+
+  // The protocols' field labels come in the language asked for: ask again when it changes.
+  useEffect(() => {
     api
       .protocols()
       .then((list) => list.length && setProtocols(list))
       .catch(() => {});
-  }, [loadFiles, addLog]);
+  }, [lang]);
 
   // Live events. When the socket is down, poll instead.
   useEffect(() => {
@@ -284,7 +289,7 @@ export default function App() {
     try {
       const s = await api.startServer(text);
       setServer(s);
-      say(t("msg.serverStarted", `${s.protocol} ${s.listen}`));
+      say(t("msg.serverStarted", `${s.title ?? s.protocol} ${s.listen}`));
     } catch (e) {
       say(t("msg.cannotStartServer", (e as Error).message), true);
     }
@@ -505,15 +510,15 @@ export default function App() {
             <div className="panel-head">
               <button
                 type="button"
-                className="icon fold"
+                className="fold-head"
                 title={t(folded.results ? "layout.showResults" : "layout.hideResults")}
-                aria-label={t(folded.results ? "layout.showResults" : "layout.hideResults")}
                 aria-expanded={!folded.results}
                 onClick={() => fold("results", !folded.results)}
               >
-                {folded.results ? "▸" : "▾"}
+                <span className="chevron" aria-hidden="true">{folded.results ? "▸" : "▾"}</span>
+                <h2>{t("result.title")}</h2>
               </button>
-              <h2>{t("result.title")}</h2>
+              {folded.results && !run && <span className="muted fold-note">{t("layout.resultsNote")}</span>}
               {folded.results && run && <span className={"badge " + (run.running ? "" : run.passed ? "on" : "err")}>{run.running ? t("result.running") : run.passed ? t("result.passed") : t("result.failed")}</span>}
             </div>
             {!folded.results && <ResultView run={run} />}

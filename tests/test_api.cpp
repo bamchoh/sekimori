@@ -127,3 +127,19 @@ steps:
   auto entries = json::parse(api.handle(req("GET", "/api/log")).body)["entries"];
   CHECK(entries.size() > 0);
 }
+
+TEST_CASE("the UI's settings are kept in their file between starts") {
+  TempDir dir;
+  LogBuffer log;
+  scenario::ServerHost host(log);
+  fs::path file = dir.path / "app" / "ui-state.json";
+  {
+    http::Api api({dir.path / "ws", "", "test", file}, log, host);
+    CHECK(json::parse(api.handle(req("GET", "/api/ui-state")).body) == json::object());
+    CHECK(api.handle(req("PUT", "/api/ui-state", R"({"sekimori.lang":"en"})")).status == 200);
+    CHECK(api.handle(req("PUT", "/api/ui-state", "[1]")).status == 400);
+  }
+  http::Api again({dir.path / "ws", "", "test", file}, log, host);
+  auto got = json::parse(again.handle(req("GET", "/api/ui-state")).body);
+  CHECK(got["sekimori.lang"] == "en");
+}

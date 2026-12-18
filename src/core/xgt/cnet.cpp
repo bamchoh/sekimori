@@ -555,6 +555,17 @@ class CnetProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"station", "sum_check", "bit_index"}; }
   std::vector<std::string> server_keys() const override { return {"station", "bit_index"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::number_field("station", tr("Station"), 0, 31, "0"),
+      protocol::switch_field("sum_check", tr("Sum check"), true),
+      protocol::choice_field("bit_index", tr("Bit index"), {{"decimal", tr("Decimal")}, {"hex", tr("Hexadecimal")}})};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::number_field("station", tr("Station"), 0, 31, tr("any")),
+      protocol::choice_field("bit_index", tr("Bit index"), {{"decimal", tr("Decimal")}, {"hex", tr("Hexadecimal")}})};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

@@ -703,6 +703,15 @@ class SBusProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"station", "framing"}; }
   std::vector<std::string> server_keys() const override { return {"station"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::number_field("station", tr("Station"), 0, 255, "1"),
+      protocol::choice_field("framing", tr("Framing"), {{"ether", "Ether-S-Bus"}, {"serial", tr("Serial")}})};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::number_field("station", tr("Station"), 0, 254, tr("any"))};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

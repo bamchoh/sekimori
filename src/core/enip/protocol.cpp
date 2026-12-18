@@ -681,6 +681,11 @@ class EnipProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"slot", "connected"}; }
   std::vector<std::string> server_keys() const override { return {"tags", "types", "identity", "assemblies", "io"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::number_field("slot", tr("Slot"), 0, 255, tr("none")),
+      protocol::switch_field("connected", tr("Connected messages"), false)};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

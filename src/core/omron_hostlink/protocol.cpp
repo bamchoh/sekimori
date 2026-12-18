@@ -683,6 +683,14 @@ class OmronHostLinkProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"unit"}; }
   std::vector<std::string> server_keys() const override { return {"unit"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::number_field("unit", tr("Unit number"), 0, 31, "0")};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::number_field("unit", tr("Unit number"), 0, 31, tr("any"))};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

@@ -33,15 +33,14 @@ export function LogView(props: { entries: LogEntry[]; onClear: () => void; folde
       <div className="panel-head">
         <button
           type="button"
-          className="icon fold"
+          className="fold-head"
           title={t(props.folded ? "layout.showLog" : "layout.hideLog")}
-          aria-label={t(props.folded ? "layout.showLog" : "layout.hideLog")}
           aria-expanded={!props.folded}
           onClick={() => props.onFold(!props.folded)}
         >
-          {props.folded ? "▴" : "▾"}
+          <span className="chevron" aria-hidden="true">{props.folded ? "▸" : "▾"}</span>
+          <h2>{t("log.title")}</h2>
         </button>
-        <h2>{t("log.title")}</h2>
         <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label={t("log.title")}>
           <option value="">{t("log.all")}</option>
           {KINDS.map((k) => (

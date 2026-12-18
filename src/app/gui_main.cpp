@@ -69,6 +69,16 @@ std::filesystem::path documents_folder() {
   return out / L"sekimori";
 }
 
+// The UI's settings (language, pane sizes): %APPDATA%\sekimori\ui-state.json.
+std::filesystem::path ui_state_file() {
+  PWSTR path = nullptr;
+  std::filesystem::path out;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &path))) out = path;
+  CoTaskMemFree(path);
+  if (out.empty()) return {};
+  return out / L"sekimori" / L"ui-state.json";
+}
+
 // The webview library makes its window at a default size and shows it at once; until WebView2 is
 // ready and the page drawn, it showed a white rectangle at that size on black. So the window is
 // made off the screen (a CBT hook while the library makes it), given its size and its first paint
@@ -147,6 +157,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
   app::BackendOptions opt;
   opt.workspace = documents_folder();
+  opt.ui_state = ui_state_file();
   int argc = 0;
   LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   for (int i = 1; argv && i < argc; ++i) {

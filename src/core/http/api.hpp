@@ -22,8 +22,11 @@
 // Messages come in the language of the request's Accept-Language (or ?lang=ja|en).
 #include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <string_view>
+
+#include <nlohmann/json.hpp>
 
 #include "../log_buffer.hpp"
 #include "../scenario/server_host.hpp"
@@ -36,6 +39,10 @@ struct ApiOptions {
   std::filesystem::path workspace;  // where files are read and saved
   std::string_view index_html;      // the UI page
   std::string version;
+  // Where the UI keeps its settings (language, pane sizes) between starts; "" keeps them only
+  // while the program runs. The page's own storage does not last: its address has a new port
+  // each start.
+  std::filesystem::path ui_state;
 };
 
 class Api {
@@ -59,6 +66,7 @@ class Api {
   Response file_delete(const std::string& rel);
   Response server_state();
   Response events_socket();
+  Response ui_state_put(const std::string& body);
 
   ApiOptions options_;
   LogBuffer& log_;
@@ -66,6 +74,8 @@ class Api {
   EventHub events_;
   std::atomic<bool> cancel_{false};
   std::atomic<int> runs_{0};
+  std::mutex ui_mutex_;
+  nlohmann::json ui_state_ = nlohmann::json::object();
 };
 
 }  // namespace sekimori::http

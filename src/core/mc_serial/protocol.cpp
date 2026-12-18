@@ -721,6 +721,20 @@ class McSerialProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"mc_frame", "format", "sum_check", "station", "network", "pc"}; }
   std::vector<std::string> server_keys() const override { return {"sum_check", "station"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::choice_field("mc_frame", tr("Frame"), {{"4c", "4C"}, {"3c", "3C"}, {"2c", "2C"}, {"1c", "1C"}}),
+      protocol::choice_field("format", tr("Format"), {{"4", tr("Format 4 (ASCII)")}, {"5", tr("Format 5 (binary)")}}),
+      protocol::switch_field("sum_check", tr("Sum check"), true),
+      protocol::number_field("station", tr("Station"), 0, 31, "0"),
+      protocol::number_field("network", tr("Network"), 0, 255, "0"),
+      protocol::number_field("pc", tr("PC"), 0, 255, "255")};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::switch_field("sum_check", tr("Sum check"), true),
+      protocol::number_field("station", tr("Station"), 0, 31, tr("any"))};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

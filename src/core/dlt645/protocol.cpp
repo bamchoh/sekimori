@@ -642,6 +642,19 @@ class Dlt645Protocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"address", "password", "operator", "preamble"}; }
   std::vector<std::string> server_keys() const override { return {"address", "password", "preamble", "items"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::text_field("address", tr("Meter address"), "AAAAAAAAAAAA"),
+      protocol::text_field("password", tr("Password"), "00000000"),
+      protocol::text_field("operator", tr("Operator code"), "00000000"),
+      protocol::number_field("preamble", tr("Preamble bytes"), 0, 4, "4")};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::text_field("address", tr("Meter address"), "000000000001"),
+      protocol::text_field("password", tr("Password"), tr("any")),
+      protocol::number_field("preamble", tr("Preamble bytes"), 0, 4, "0")};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

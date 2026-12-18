@@ -1829,6 +1829,12 @@ class BacnetProtocol : public protocol::Protocol {
   protocol::AddressStyle address_style() const override { return protocol::AddressStyle::Registers; }
 
   std::vector<std::string> server_keys() const override { return {"device_instance", "device_name", "vendor_id", "objects"}; }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::number_field("device_instance", tr("Device instance"), 0, 4194302, "1234"),
+      protocol::text_field("device_name", tr("Device name"), "sekimori"),
+      protocol::number_field("vendor_id", tr("Vendor id"), 0, 65535, "0")};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node&) const override { return std::make_shared<protocol::Options>(); }
   protocol::OptionsPtr parse_server_options(const YAML::Node& node) const override {

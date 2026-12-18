@@ -113,6 +113,10 @@ The template has each of these done; this is what to change in it.
    (`unit`, `tags`, `slot`, ...). List the key names in `server_keys()` / `client_keys()`;
    the common parser rejects any other unknown key. Parse them in `parse_server_options` /
    `parse_client_options`. Throw with `yaml_util::fail(node, message)` so the user sees the line.
+   For the keys the form should show, return fields from `server_fields()` / `client_fields()`
+   (`number_field`, `choice_field`, `switch_field`, `text_field`; labels with `tr()`). The UI shows
+   exactly these, with your choices: it knows no key names. Keys without a field (lists, maps) are
+   written in the YAML.
 2. **Channels.** `transports()` lists what the protocol runs over (`tcp`, `udp`, `serial`), the
    usual one first. The UI offers only these for a server's `listen:` and a scenario's `target:`
    (a built-in target is always allowed) and picks the first for a new server; the config reader

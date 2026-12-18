@@ -921,6 +921,18 @@ class AdsProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"net_id", "ams_port", "source_net_id", "source_port"}; }
   std::vector<std::string> server_keys() const override { return {"tags", "memory", "net_id", "ams_port"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::text_field("net_id", tr("AMS Net ID"), "127.0.0.1.1.1"),
+      protocol::number_field("ams_port", tr("AMS port"), 1, 65535, "851"),
+      protocol::text_field("source_net_id", tr("Source AMS Net ID"), "10.0.0.1.1.1"),
+      protocol::number_field("source_port", tr("Source AMS port"), 1, 65535, "32905")};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::text_field("net_id", tr("AMS Net ID"), tr("any")),
+      protocol::number_field("ams_port", tr("AMS port"), 1, 65535, tr("any"))};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

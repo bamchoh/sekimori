@@ -165,8 +165,8 @@ export function StepEditor(props: {
               {!isWrite(req.function) && (exp.status ?? "ok") === "ok" && (
                 <ListInput label={t("form.expectValues")} value={exp.values} onChange={(v) => setExp({ ...exp, values: v })} />
               )}
-              <NumInput small label={t("form.maxMs")} value={exp.max_ms} onChange={(v) => setExp({ ...exp, max_ms: v })} />
               <NumInput small label={t("form.minMs")} value={exp.min_ms} onChange={(v) => setExp({ ...exp, min_ms: v })} />
+              <NumInput small label={t("form.maxMs")} value={exp.max_ms} onChange={(v) => setExp({ ...exp, max_ms: v })} />
             </div>
           </div>
         </>

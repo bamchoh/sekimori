@@ -43,6 +43,82 @@ std::optional<Status> parse_status(const std::string& text) {
   return std::nullopt;
 }
 
+KeyField number_field(std::string name, std::string label, std::int64_t min, std::int64_t max, std::string hint) {
+  KeyField f;
+  f.name = std::move(name);
+  f.kind = KeyField::Kind::Number;
+  f.label = std::move(label);
+  f.min = min;
+  f.max = max;
+  f.hint = std::move(hint);
+  return f;
+}
+
+KeyField choice_field(std::string name, std::string label, std::vector<std::pair<std::string, std::string>> choices) {
+  KeyField f;
+  f.name = std::move(name);
+  f.kind = KeyField::Kind::Choice;
+  f.label = std::move(label);
+  f.choices = std::move(choices);
+  return f;
+}
+
+KeyField switch_field(std::string name, std::string label, bool on) {
+  KeyField f;
+  f.name = std::move(name);
+  f.kind = KeyField::Kind::Switch;
+  f.label = std::move(label);
+  f.on = on;
+  return f;
+}
+
+KeyField text_field(std::string name, std::string label, std::string hint) {
+  KeyField f;
+  f.name = std::move(name);
+  f.kind = KeyField::Kind::Text;
+  f.label = std::move(label);
+  f.hint = std::move(hint);
+  return f;
+}
+
+namespace {
+
+nlohmann::json fields_json(const std::vector<KeyField>& fields) {
+  nlohmann::json out = nlohmann::json::array();
+  for (const auto& f : fields) {
+    nlohmann::json j = {{"name", f.name}, {"label", f.label}};
+    switch (f.kind) {
+      case KeyField::Kind::Number:
+        j["kind"] = "number";
+        j["hint"] = f.hint;
+        if (f.min != f.max) {
+          j["min"] = f.min;
+          j["max"] = f.max;
+        }
+        break;
+      case KeyField::Kind::Choice: {
+        j["kind"] = "choice";
+        nlohmann::json cs = nlohmann::json::array();
+        for (const auto& [value, label] : f.choices) cs.push_back({{"value", value}, {"label", label}});
+        j["choices"] = cs;
+        break;
+      }
+      case KeyField::Kind::Switch:
+        j["kind"] = "switch";
+        j["on"] = f.on;
+        break;
+      case KeyField::Kind::Text:
+        j["kind"] = "text";
+        j["hint"] = f.hint;
+        break;
+    }
+    out.push_back(std::move(j));
+  }
+  return out;
+}
+
+}  // namespace
+
 nlohmann::json Protocol::describe() const {
   nlohmann::json areas_json = nlohmann::json::array();
   if (address_style() == AddressStyle::Registers) {
@@ -63,6 +139,8 @@ nlohmann::json Protocol::describe() const {
           {"fault_actions", actions},
           {"client_keys", client_keys()},
           {"server_keys", server_keys()},
+          {"client_fields", fields_json(client_fields())},
+          {"server_fields", fields_json(server_fields())},
           {"request_form", request_form()},
           {"areas", areas_json}};
 }
