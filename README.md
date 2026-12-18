@@ -259,7 +259,9 @@ not with a real controller).
   element.
 - Structures (UDTs) are declared under `types:`, members in order:
   `types: { Motor: { Speed: REAL, Run: BOOL, Faults: "DINT[4]", Name: STRING } }`. A member can be
-  an earlier structure; BOOL arrays inside a structure are not supported. They are laid out as
+  an earlier structure; BOOL arrays inside a structure are not supported. In the window, the
+  "Structures" card of a server file makes them (name, members with type and array elements, order);
+  renaming a structure renames it where it is used. They are laid out as
   Logix does (BOOL members packed into hidden SINTs, aligned members, size rounded to 4 or 8) and
   described by the Template object (class 0x6C), so clients can read and write a whole structure.
   Each member that holds values is its own area, named by its path (`Pump.Speed`,

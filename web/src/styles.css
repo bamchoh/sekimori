@@ -880,3 +880,29 @@ body.resizing-h * {
 .result-panel .panel-head .fold {
   margin-right: -4px;
 }
+
+/* Structures of a tag protocol (EtherNet/IP types:): one box each */
+.struct {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 4px 8px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.struct-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.struct .tag-grid td.actions {
+  white-space: nowrap;
+}
+.error-text.small {
+  font-size: 12px;
+}
+.struct > .card-head {
+  align-self: stretch;
+}
