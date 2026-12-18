@@ -1,5 +1,5 @@
 // Resources of sekimori.exe. The first icon is the one Explorer shows for the exe.
-// The icon is drawn by tools/icon/make_icon.py.
+// The icon is made by tools/icon/make_icon.py.
 #include "resource.h"
 
 IDI_SEKIMORI ICON "sekimori.ico"
