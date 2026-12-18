@@ -1,6 +1,7 @@
 // The UI's words in Japanese and English. Messages from the server come in the same
 // language: every API request carries it in Accept-Language.
 import { createContext, useContext } from "react";
+import { getSetting } from "./uiState";
 
 export type Lang = "ja" | "en";
 
@@ -126,6 +127,7 @@ const ja = {
   "layout.showLog": "ログを開く",
   "layout.hideResults": "結果を畳む",
   "layout.showResults": "結果を開く",
+  "layout.resultsNote": "シナリオを実行すると開きます",
   "msg.newServer": "新しいサーバーの設定",
   "form.name": "名前",
   "form.description": "説明",
@@ -181,8 +183,8 @@ const ja = {
   "form.exception": "例外コード",
   "form.expectValues": "値（カンマ区切り）",
   "form.response": "応答（16 進の ADU）",
-  "form.maxMs": "上限 (ms)",
   "form.minMs": "下限 (ms)",
+  "form.maxMs": "上限 (ms)",
   "form.stepFaults": "このステップだけの故障",
   "form.addFault": "故障を足す",
   "fault.card": "故障 {0}",
@@ -351,6 +353,7 @@ const en: Record<Key, string> = {
   "layout.showLog": "Open the log",
   "layout.hideResults": "Fold the results",
   "layout.showResults": "Open the results",
+  "layout.resultsNote": "Opens when a scenario runs",
   "msg.newServer": "New server settings",
   "form.name": "Name",
   "form.description": "Description",
@@ -406,8 +409,8 @@ const en: Record<Key, string> = {
   "form.exception": "Exception code",
   "form.expectValues": "Values (comma separated)",
   "form.response": "Response (ADU in hex)",
-  "form.maxMs": "At most (ms)",
   "form.minMs": "At least (ms)",
+  "form.maxMs": "At most (ms)",
   "form.stepFaults": "Faults for this step only",
   "form.addFault": "Add a fault",
   "fault.card": "Fault {0}",
@@ -465,7 +468,7 @@ export function hasKey(key: string): key is Key {
 }
 
 export function initialLang(): Lang {
-  const saved = localStorage.getItem("sekimori.lang");
+  const saved = getSetting("sekimori.lang");
   if (saved === "ja" || saved === "en") return saved;
   return navigator.language.toLowerCase().startsWith("ja") ? "ja" : "en";
 }

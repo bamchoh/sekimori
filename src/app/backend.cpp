@@ -40,7 +40,7 @@ std::string Backend::start(const BackendOptions& options) {
       return utf8(options.server_file) + ": " + e.what();
     }
   }
-  api_ = std::make_unique<http::Api>(http::ApiOptions{options.workspace, embedded::index_html(), SEKIMORI_VERSION}, log_,
+  api_ = std::make_unique<http::Api>(http::ApiOptions{options.workspace, embedded::index_html(), SEKIMORI_VERSION, options.ui_state}, log_,
                                      host_server_);
   return http_.start("127.0.0.1", options.port, [api = api_.get()](const http::Request& r) { return api->handle(r); });
 }

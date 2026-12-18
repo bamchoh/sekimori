@@ -43,7 +43,7 @@ export function FaultList({
             value={f.action}
             options={protocol.fault_actions.map((a) => {
               const key = `fault.${a}.title`;
-              return { value: a, label: hasKey(key) ? `${a} — ${t(key)}` : a };
+              return { value: a, label: hasKey(key) ? t(key) : a };
             })}
             onChange={(a) => set(i, { ...f, action: a ?? "delay" })}
           />

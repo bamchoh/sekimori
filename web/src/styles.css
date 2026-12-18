@@ -215,12 +215,45 @@ header .badge.err {
 .panel-head > * {
   flex-shrink: 0;
 }
+.panel-head {
+  flex-wrap: wrap;
+}
 .panel-head h2 {
   flex-shrink: 1;
+  min-width: 0;
   font-size: 13px;
   margin: 0;
   margin-right: auto;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A heading that folds its pane: the arrow and the title are one button. */
+.panel-head .fold-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 1;
+  min-width: 0;
+  margin-right: auto;
+  padding: 2px 6px 2px 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.panel-head .fold-head:hover {
+  background: #eef1f5;
+}
+.panel-head .fold-head h2 {
+  margin-right: 0;
+}
+.panel-head .fold-head .chevron {
+  color: var(--muted);
+  width: 12px;
+}
+.panel-head .fold-note {
+  font-size: 12px;
 }
 
 /* Files */
@@ -293,8 +326,11 @@ header .badge.err {
   flex-wrap: wrap;
 }
 .toolbar .path {
-  flex: 1;
-  min-width: 200px;
+  flex: 1 1 100px;
+  min-width: 100px;
+}
+.toolbar button {
+  white-space: nowrap;
 }
 .toolbar .dirty {
   color: var(--warn);
@@ -311,6 +347,8 @@ header .badge.err {
   border-bottom: 1px solid var(--line);
 }
 .tabs button {
+  white-space: nowrap;
+  flex-shrink: 0;
   border: none;
   border-bottom: 2px solid transparent;
   border-radius: 0;
@@ -323,6 +361,7 @@ header .badge.err {
   font-weight: 600;
 }
 .tabs .message {
+  min-width: 0;
   margin-left: 12px;
   padding-bottom: 6px;
   font-size: 13px;
@@ -438,8 +477,15 @@ input.num.small {
   min-width: 22px;
   color: var(--muted);
 }
-.step-name {
-  flex: 1;
+.step-head {
+  flex-wrap: wrap;
+}
+.step-head > * {
+  flex-shrink: 0;
+}
+.step-head .step-name {
+  flex: 1 1 80px;
+  min-width: 60px;
   font-weight: 600;
 }
 .step details {
@@ -867,16 +913,10 @@ body.resizing-h * {
 .log.folded {
   height: auto;
 }
-.log .panel-head .fold {
-  margin-right: -4px;
-}
 .result-panel.folded {
   flex: none;
   overflow: hidden;
 }
 .result-panel.folded ~ .server-panel {
   flex: 1 1 auto;
-}
-.result-panel .panel-head .fold {
-  margin-right: -4px;
 }

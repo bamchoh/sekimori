@@ -1,4 +1,5 @@
-// Pane sizes: kept in localStorage, clamped to the window.
+// Pane sizes: kept with the UI settings (uiState.ts), clamped to the window.
+import { getSetting, setSetting } from "./uiState";
 export interface PaneSizes {
   files: number; // width of the file list
   side: number; // width of the results / server column
@@ -6,7 +7,7 @@ export interface PaneSizes {
   server: number; // height of the server panel in the side column
 }
 
-export const DEFAULT_SIZES: PaneSizes = { files: 230, side: 480, bottom: 220, server: 300 };
+export const DEFAULT_SIZES: PaneSizes = { files: 230, side: 480, bottom: 150, server: 300 };
 const KEY = "sekimori.panes";
 
 // Keeps every pane usable: the editor at least 320 px wide, the editor row at least 160 px high.
@@ -21,7 +22,7 @@ export function clampSizes(s: PaneSizes, width: number, height: number): PaneSiz
 
 export function loadSizes(): PaneSizes {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<PaneSizes> | null;
+    const v = JSON.parse(getSetting(KEY) ?? "null") as Partial<PaneSizes> | null;
     if (v && typeof v === "object") {
       const out = { ...DEFAULT_SIZES };
       for (const k of Object.keys(DEFAULT_SIZES) as (keyof PaneSizes)[]) {
@@ -37,7 +38,7 @@ export function loadSizes(): PaneSizes {
 
 export function saveSizes(s: PaneSizes) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(s));
+    setSetting(KEY, JSON.stringify(s));
   } catch {
     // storage may be off; sizes then last until the window closes
   }
@@ -54,7 +55,7 @@ const FOLD_KEY = "sekimori.folded";
 
 export function loadFolded(): Folded {
   try {
-    const v = JSON.parse(localStorage.getItem(FOLD_KEY) ?? "null") as Partial<Folded> | null;
+    const v = JSON.parse(getSetting(FOLD_KEY) ?? "null") as Partial<Folded> | null;
     return { files: v?.files === true, log: v?.log === true, results: v?.results !== false };
   } catch {
     return { files: false, log: false, results: true };
@@ -63,7 +64,7 @@ export function loadFolded(): Folded {
 
 export function saveFolded(f: Folded) {
   try {
-    localStorage.setItem(FOLD_KEY, JSON.stringify(f));
+    setSetting(FOLD_KEY, JSON.stringify(f));
   } catch {
     // ignore
   }

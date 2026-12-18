@@ -17,6 +17,7 @@ struct BackendOptions {
   std::filesystem::path workspace;
   std::uint16_t port = 0;           // 0: any free port
   std::filesystem::path server_file;  // start the built-in server with it ("" = no)
+  std::filesystem::path ui_state;     // the UI's settings file ("" = kept while running only)
 };
 
 class Backend {

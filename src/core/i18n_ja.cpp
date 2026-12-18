@@ -197,6 +197,7 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
       {"no such file: {0}", "ファイルがありません: {0}"},
       {"cannot create folder: {0}", "フォルダを作れません: {0}"},
       {"cannot write {0}", "{0} に書けません"},
+      {"the UI state is a JSON object", "UI の設定は JSON のオブジェクトです"},
       {"cannot save {0}", "{0} を保存できません"},
       {"cannot open the window (is the WebView2 Runtime installed?): {0}",
        "ウィンドウを開けません（WebView2 ランタイムが入っていますか？）: {0}"},
