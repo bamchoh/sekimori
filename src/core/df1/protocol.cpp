@@ -871,6 +871,31 @@ class Df1Protocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "O0") return tr("Output");
+    if (n == "I1") return tr("Input");
+    if (n == "S2") return tr("Status");
+    if (n == "B3") return tr("Bit");
+    if (n == "T4") return tr("Timer");
+    if (n == "C5") return tr("Counter");
+    if (n == "R6") return tr("Control");
+    if (n == "N7") return tr("Integer");
+    if (n == "F8") return tr("Floating point");
+    if (n == "N9") return tr("Integer");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "logical_read") return tr("Protected typed logical read (3 address fields)");
+    if (n == "logical_write") return tr("Protected typed logical write (3 address fields)");
+    if (n == "logical_masked_write") return tr("Protected typed logical masked write");
+    if (n == "logical_read_2") return tr("Protected typed logical read (2 address fields)");
+    if (n == "logical_write_2") return tr("Protected typed logical write (2 address fields)");
+    if (n == "echo") return tr("Echo");
+    if (n == "unprotected_read") return tr("Unprotected read");
+    if (n == "unprotected_write") return tr("Unprotected write");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options& o) const override {
     if (const auto* c = dynamic_cast<const ServerConfig*>(&o)) return areas_of(c->files);
     return areas_of(default_files());

@@ -979,6 +979,19 @@ class AdsProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string function_title(const std::string& n) const override {
+    if (n == "read_device_info") return tr("Read device info");
+    if (n == "read") return tr("Read");
+    if (n == "write") return tr("Write");
+    if (n == "read_state") return tr("Read state");
+    if (n == "write_control") return tr("Write control");
+    if (n == "add_notification") return tr("Add device notification");
+    if (n == "delete_notification") return tr("Delete device notification");
+    if (n == "notification") return tr("Device notification");
+    if (n == "read_write") return tr("Read and write");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options& o) const override {
     if (const auto* c = dynamic_cast<const ServerConfig*>(&o)) return areas_of(*c);
     return areas_of(ServerConfig{});

@@ -691,6 +691,36 @@ class Dlt645Protocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "00010000") return tr("Forward active energy, total");
+    if (n == "00020000") return tr("Reverse active energy, total");
+    if (n == "02010100") return tr("Voltage, phase A");
+    if (n == "02010200") return tr("Voltage, phase B");
+    if (n == "02010300") return tr("Voltage, phase C");
+    if (n == "02020100") return tr("Current, phase A");
+    if (n == "02020200") return tr("Current, phase B");
+    if (n == "02020300") return tr("Current, phase C");
+    if (n == "02030000") return tr("Active power, total");
+    if (n == "02060000") return tr("Power factor, total");
+    if (n == "02800002") return tr("Grid frequency");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "broadcast_time") return tr("Broadcast time sync");
+    if (n == "read") return tr("Read data");
+    if (n == "read_follow") return tr("Read follow-up data");
+    if (n == "read_address") return tr("Read the address");
+    if (n == "write") return tr("Write data");
+    if (n == "write_address") return tr("Write the address");
+    if (n == "freeze") return tr("Freeze");
+    if (n == "change_baud") return tr("Change the baud rate");
+    if (n == "change_password") return tr("Change the password");
+    if (n == "clear_demand") return tr("Clear maximum demand");
+    if (n == "clear_meter") return tr("Clear the meter");
+    if (n == "clear_events") return tr("Clear events");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options& o) const override {
     const auto* c = dynamic_cast<const ServerConfig*>(&o);
     const std::vector<Item> items = c ? c->items : default_items();

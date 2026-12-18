@@ -645,6 +645,31 @@ class MewtocolProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "X") return tr("External input");
+    if (n == "Y") return tr("External output");
+    if (n == "R") return tr("Internal relay");
+    if (n == "L") return tr("Link relay");
+    if (n == "T") return tr("Timer contact");
+    if (n == "C") return tr("Counter contact");
+    if (n == "DT") return tr("Data register");
+    if (n == "LD") return tr("Link register");
+    if (n == "FL") return tr("File register");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "RCS") return tr("Read a contact");
+    if (n == "RCP") return tr("Read contacts (several)");
+    if (n == "RCC") return tr("Read contacts (words)");
+    if (n == "WCS") return tr("Write a contact");
+    if (n == "WCP") return tr("Write contacts (several)");
+    if (n == "WCC") return tr("Write contacts (words)");
+    if (n == "RD") return tr("Read data area");
+    if (n == "WD") return tr("Write data area");
+    if (n == "RT") return tr("Read the PLC status");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override { return memory_areas(); }
 
   // request: { read: DT100, count: 3 } | { read: R10F } | { read: [R0, X1F, T5] } | { read: WR10, count: 2 }

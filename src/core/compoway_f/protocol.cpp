@@ -538,6 +538,22 @@ class CompowayFProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "C0") return tr("Variable area C0 (32-bit)");
+    if (n == "C1") return tr("Variable area C1 (32-bit)");
+    if (n == "C3") return tr("Variable area C3 (32-bit)");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "read_variable") return tr("Read variable area");
+    if (n == "write_variable") return tr("Write variable area");
+    if (n == "read_attributes") return tr("Read machine attributes");
+    if (n == "read_status") return tr("Read controller status");
+    if (n == "echoback") return tr("Echoback test");
+    if (n == "operation") return tr("Operation command");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override { return memory_areas(); }
 
   // { read: "C1:0003", count: 2 } | { write: "C1:0003", values: [250, -5] } | { command:

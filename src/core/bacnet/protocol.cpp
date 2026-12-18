@@ -1859,6 +1859,26 @@ class BacnetProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "AI") return tr("Analog input");
+    if (n == "AO") return tr("Analog output");
+    if (n == "AV") return tr("Analog value");
+    if (n == "BI") return tr("Binary input");
+    if (n == "BO") return tr("Binary output");
+    if (n == "BV") return tr("Binary value");
+    if (n == "MSI") return tr("Multi-state input");
+    if (n == "MSO") return tr("Multi-state output");
+    if (n == "MSV") return tr("Multi-state value");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "read_property") return tr("ReadProperty");
+    if (n == "read_property_multiple") return tr("ReadPropertyMultiple");
+    if (n == "write_property") return tr("WriteProperty");
+    if (n == "who_is") return tr("Who-Is");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options& opts) const override {
     const auto* c = dynamic_cast<const ServerConfig*>(&opts);
     const std::vector<ObjectConfig> objects = c ? c->objects : default_objects();

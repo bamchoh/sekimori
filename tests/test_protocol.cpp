@@ -380,3 +380,30 @@ TEST_CASE("a protocol's choices are its own: Memory Link's frame is Ethernet or 
   CHECK(it->choices[0].first == "ethernet");
   CHECK(it->choices[1].first == "serial");
 }
+
+TEST_CASE("areas and functions have names for people where the protocol gives them") {
+  const auto* modbus = sekimori::protocol::find("modbus-tcp");
+  REQUIRE(modbus != nullptr);
+  CHECK(modbus->area_title("holding_registers") == "Holding registers");
+  CHECK(modbus->function_title("read_holding_registers") == "Read holding registers (03)");
+  CHECK(modbus->area_title("nope").empty());
+  auto j = modbus->describe();
+  CHECK(j["areas"][2]["title"] == "Holding registers");
+  CHECK(j["function_titles"]["write_single_coil"] == "Write single coil (05)");
+  // Every fixed area and every function of these protocols has a title.
+  for (const char* name : {"modbus-tcp", "fins", "slmp", "mc-1e", "keyence-kv", "mewtocol", "fa-m3", "ls-xgt", "fatek", "saia-sbus", "bacnet-ip"}) {
+    const auto* p = sekimori::protocol::find(name);
+    REQUIRE(p != nullptr);
+    auto d = p->describe();
+    for (const auto& a : d["areas"]) {
+      CAPTURE(name);
+      CAPTURE(a["name"].get<std::string>());
+      CHECK(a.contains("title"));
+    }
+    for (const auto& f : d["functions"]) {
+      CAPTURE(name);
+      CAPTURE(f.get<std::string>());
+      CHECK(d["function_titles"].contains(f.get<std::string>()));
+    }
+  }
+}

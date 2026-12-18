@@ -7,6 +7,7 @@ export interface AreaInfo {
   name: string;
   type: string; // BOOL, INT, UINT, DINT, REAL, ...
   size: number;
+  title?: string; // a name for people, in the language asked for
 }
 
 // A protocol key the form shows as a field; labels come in the language asked for.
@@ -23,6 +24,7 @@ export interface ProtocolInfo {
   transports: string[]; // what it runs over ("tcp", "udp", "serial"), the usual one first
   address_style: "registers" | "tags";
   functions: string[];
+  function_titles?: Record<string, string>; // names for people, in the language asked for
   fault_actions: string[];
   client_keys: string[];
   server_keys: string[];
@@ -102,3 +104,16 @@ export function useProtocol(name: string | undefined): ProtocolInfo {
 }
 
 export const isBitType = (type: string | undefined) => type === "BOOL";
+
+// What a choice shows: the YAML name, then the name for people (like the simulate actions).
+function withName(name: string, title?: string): string {
+  return title && title !== name ? `${name} — ${title}` : name;
+}
+
+export function areaLabel(area: AreaInfo): string {
+  return withName(area.name, area.title);
+}
+
+export function functionLabel(protocol: ProtocolInfo, fn: string): string {
+  return withName(fn, protocol.function_titles?.[fn]);
+}

@@ -655,6 +655,27 @@ class XgtProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "P") return tr("I/O relay");
+    if (n == "M") return tr("Auxiliary relay");
+    if (n == "K") return tr("Keep relay");
+    if (n == "F") return tr("Special relay");
+    if (n == "T") return tr("Timer");
+    if (n == "C") return tr("Counter");
+    if (n == "L") return tr("Link relay");
+    if (n == "N") return tr("Communication data register");
+    if (n == "D") return tr("Data register");
+    if (n == "R") return tr("File register");
+    if (n == "Z") return tr("Index register");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "read") return tr("Read");
+    if (n == "write") return tr("Write");
+    if (n == "status") return tr("Read the PLC status");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override { return memory_areas(); }
 
   // { read: "%MW100", count: 3 } | { read: ["%MW100", "%MW200"] } |

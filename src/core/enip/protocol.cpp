@@ -814,6 +814,24 @@ class EnipProtocol : public protocol::Protocol {
     return {{kIoRole, "udp", c->io->port}};
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string function_title(const std::string& n) const override {
+    if (n == "read_tag") return tr("Read Tag");
+    if (n == "write_tag") return tr("Write Tag");
+    if (n == "read_tag_fragmented") return tr("Read Tag Fragmented");
+    if (n == "write_tag_fragmented") return tr("Write Tag Fragmented");
+    if (n == "multiple_service") return tr("Multiple Service Packet");
+    if (n == "get_attributes_all") return tr("Get Attributes All");
+    if (n == "get_attribute_single") return tr("Get Attribute Single");
+    if (n == "set_attribute_single") return tr("Set Attribute Single");
+    if (n == "get_instance_attribute_list") return tr("Get Instance Attribute List");
+    if (n == "forward_open") return tr("Forward Open");
+    if (n == "large_forward_open") return tr("Large Forward Open");
+    if (n == "forward_close") return tr("Forward Close");
+    if (n == "get_attribute_list") return tr("Get Attribute List");
+    if (n == "io") return tr("I/O data (implicit)");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options& o) const override {
     const auto* c = dynamic_cast<const ServerConfig*>(&o);
     return c ? c->controller->areas() : std::vector<protocol::AreaInfo>{};

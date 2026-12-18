@@ -556,6 +556,40 @@ class KeyenceKvProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "R") return tr("Relay");
+    if (n == "B") return tr("Link relay");
+    if (n == "MR") return tr("Internal auxiliary relay");
+    if (n == "LR") return tr("Latch relay");
+    if (n == "CR") return tr("Control relay");
+    if (n == "VB") return tr("Work relay");
+    if (n == "DM") return tr("Data memory");
+    if (n == "EM") return tr("Extended data memory");
+    if (n == "FM") return tr("File register");
+    if (n == "ZF") return tr("File register (serial numbers)");
+    if (n == "W") return tr("Link register");
+    if (n == "TM") return tr("Temporary data memory");
+    if (n == "CM") return tr("Control memory");
+    if (n == "VM") return tr("Work memory");
+    if (n == "Z") return tr("Index register");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "RD") return tr("Read");
+    if (n == "RDS") return tr("Read consecutive");
+    if (n == "WR") return tr("Write");
+    if (n == "WRS") return tr("Write consecutive");
+    if (n == "ST") return tr("Set");
+    if (n == "RS") return tr("Reset");
+    if (n == "STS") return tr("Set consecutive");
+    if (n == "RSS") return tr("Reset consecutive");
+    if (n == "?K") return tr("Read the model");
+    if (n == "?M") return tr("Read the operating mode");
+    if (n == "?E") return tr("Read the error number");
+    if (n == "ER") return tr("Clear the error");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override { return memory_areas(); }
 
   // request: { read: DM100, count: 3, format: S } | { write: DM100, values: [1, 2], format: U }

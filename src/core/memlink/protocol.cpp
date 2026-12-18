@@ -774,6 +774,16 @@ class MemlinkProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "memory") return tr("Memory");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "read") return tr("Read");
+    if (n == "write") return tr("Write");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override { return memory_areas(); }
 
   // request: { read: 100, count: 2 } | { write: 100, values: [0x1A2C, 0x145B] } (also value: 1)

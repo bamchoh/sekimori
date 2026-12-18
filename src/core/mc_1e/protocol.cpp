@@ -765,6 +765,50 @@ class Mc1eProtocol : public protocol::Protocol {
   }
   protocol::OptionsPtr parse_server_options(const YAML::Node&) const override { return std::make_shared<protocol::Options>(); }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "X") return tr("Input");
+    if (n == "Y") return tr("Output");
+    if (n == "M") return tr("Internal relay");
+    if (n == "L") return tr("Latch relay");
+    if (n == "F") return tr("Annunciator");
+    if (n == "V") return tr("Edge relay");
+    if (n == "B") return tr("Link relay");
+    if (n == "SM") return tr("Special relay");
+    if (n == "SB") return tr("Link special relay");
+    if (n == "DX") return tr("Direct input");
+    if (n == "DY") return tr("Direct output");
+    if (n == "TS") return tr("Timer contact");
+    if (n == "TC") return tr("Timer coil");
+    if (n == "SS") return tr("Retentive timer contact");
+    if (n == "SC") return tr("Retentive timer coil");
+    if (n == "CS") return tr("Counter contact");
+    if (n == "CC") return tr("Counter coil");
+    if (n == "D") return tr("Data register");
+    if (n == "W") return tr("Link register");
+    if (n == "R") return tr("File register");
+    if (n == "ZR") return tr("File register (serial numbers)");
+    if (n == "SD") return tr("Special register");
+    if (n == "SW") return tr("Link special register");
+    if (n == "TN") return tr("Timer current value");
+    if (n == "SN") return tr("Retentive timer current value");
+    if (n == "CN") return tr("Counter current value");
+    if (n == "Z") return tr("Index register");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "batch_read_bits") return tr("Batch read (bits)");
+    if (n == "batch_read_words") return tr("Batch read (words)");
+    if (n == "batch_write_bits") return tr("Batch write (bits)");
+    if (n == "batch_write_words") return tr("Batch write (words)");
+    if (n == "test_bits") return tr("Test (random write, bits)");
+    if (n == "test_words") return tr("Test (random write, words)");
+    if (n == "remote_run") return tr("Remote RUN");
+    if (n == "remote_stop") return tr("Remote STOP");
+    if (n == "read_type") return tr("Read the CPU model");
+    if (n == "loopback") return tr("Loopback test");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override { return slmp::memory_areas(); }
 
   // SLMP requests that 1E has ({ read: D100, count: 2 }, write, write_random, command:

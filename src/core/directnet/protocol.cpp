@@ -722,6 +722,16 @@ class DirectNetProtocol : public protocol::Protocol {
     return o;
   }
 
+  // Names for people, shown beside the YAML names.
+  std::string area_title(const std::string& n) const override {
+    if (n == "V") return tr("V memory");
+    return {};
+  }
+  std::string function_title(const std::string& n) const override {
+    if (n == "read") return tr("Read");
+    if (n == "write") return tr("Write");
+    return {};
+  }
   std::vector<protocol::AreaInfo> areas(const protocol::Options&) const override {
     return {{"V", protocol::ValueType::UInt, kVWords}};
   }
