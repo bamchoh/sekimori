@@ -1,15 +1,16 @@
 // The whole page: files on the left, the scenario editor in the middle,
 // results and the built-in server on the right, the log at the bottom.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import YAML from "yaml";
 import { api, connectEvents, setApiLang, type Event, type FileInfo, type LogEntry, type ServerState, type Status } from "./api";
 import { initialLang, LangContext, translate, type Key, type Lang } from "./i18n";
 import { clampSizes, DEFAULT_SIZES, loadFolded, loadSizes, saveFolded, saveSizes, type Folded, type PaneSizes } from "./layout";
 import { Splitter } from "./components/Splitter";
-import { fromYaml, hasComments, isServerFile, NEW_SCENARIO, NEW_SERVER, toYaml, type Scenario, type ServerConfig } from "./model";
+import { clean, fromYaml, hasComments, isServerFile, NEW_SCENARIO, NEW_SERVER, sameFaults, toYaml, type Fault, type Scenario, type ServerConfig } from "./model";
 import { ScenarioForm } from "./components/ScenarioForm";
 import { ResultView, type RunView } from "./components/ResultView";
 import { LogView } from "./components/LogView";
-import { groupFiles } from "./fileList";
+import { groupFiles, suggestPath } from "./fileList";
 import { YamlEditor, errorLine } from "./components/YamlEditor";
 import { ServerPanel } from "./components/ServerPanel";
 import { KNOWN_PROTOCOLS, ProtocolsContext, type ProtocolInfo } from "./protocols";
@@ -37,7 +38,13 @@ export default function App() {
 
   // The tool is mostly used as a server: it opens on a new server file.
   const initialText = useMemo(() => toYaml(NEW_SERVER), []);
-  const [path, setPath] = useState("");
+  const [path, setPath] = useState(() => suggestPath("server", NEW_SERVER.protocol, []));
+  // Which editor content started the running server: its settings and faults are then
+  // changed from here ("Restart with the changes", "Apply to the running server").
+  const docId = useRef(0);
+  const [serverDoc, setServerDoc] = useState<{ id: number; path: string } | null>(null);
+  // In a scenario the running server is folded (the scenario has its own test server).
+  const [serverFolded, setServerFolded] = useState(false);
   const [text, setText] = useState(initialText);
   const [savedText, setSavedText] = useState(initialText);
   const [mode, setMode] = useState<"form" | "yaml">("form");
@@ -149,8 +156,15 @@ export default function App() {
     setSavedText(saved ? content : "\u0000");
     setPath(newPath);
     setRun(null);
-    // Nothing to show until a run: give the column to the server.
-    fold("results", true);
+    docId.current++;
+    let server = false;
+    try {
+      server = isServerFile(fromYaml(content));
+    } catch {
+      // read again below
+    }
+    setServerFolded(!server);
+    if (!server) fold("results", false);
     try {
       readForm(content);
     } catch {
@@ -192,7 +206,7 @@ export default function App() {
   const newFile = (server: boolean) => {
     if (!confirmDiscard()) return;
     const content = toYaml(server ? NEW_SERVER : NEW_SCENARIO);
-    load(content, "", false);
+    load(content, suggestPath(server ? "server" : "scenario", NEW_SERVER.protocol, files), false);
     setSavedText(content);
     setMode("form");
     say(t(server ? "msg.newServer" : "msg.newScenario"));
@@ -260,17 +274,6 @@ export default function App() {
     }
   };
 
-  const validate = async () => {
-    try {
-      const r = await api.validate(text);
-      if (r.ok && r.kind === "server") say(t("msg.validServer", r.protocol ?? "", r.listen ?? ""));
-      else if (r.ok) say(t("msg.valid", r.name ?? "", r.steps ?? 0));
-      else say(r.error ?? "", true);
-    } catch (e) {
-      say((e as Error).message, true);
-    }
-  };
-
   const runScenario = async () => {
     fold("results", false);
     runId.current = null;
@@ -289,10 +292,38 @@ export default function App() {
 
   const cancel = () => api.cancel().catch(() => {});
 
+  // The running server was started from what is in the editor (not another file).
+  // (the same editor content, or the same file opened again).
+  const ownServer = !!server?.running && !!serverDoc && (serverDoc.id === docId.current || (serverDoc.path !== "" && serverDoc.path === path.trim()));
+  const liveFaults = (server?.faults ?? []) as unknown as Fault[];
+  const applyFaults = async () => {
+    try {
+      const faults = clean(serverFile?.faults ?? []);
+      setServer(await api.setFaults(YAML.stringify({ faults })));
+      say(t("msg.faultsApplied", faults.length));
+    } catch (e) {
+      say(t("msg.cannotApply", (e as Error).message), true);
+    }
+  };
+  const liveApply =
+    ownServer && serverFile ? (
+      sameFaults(serverFile.faults, liveFaults) ? (
+        <p className="live-apply muted">{t("fault.liveSame")}</p>
+      ) : (
+        <div className="live-apply">
+          <span>{t("fault.liveDiffers")}</span>
+          <button type="button" className="primary" onClick={applyFaults}>
+            {t("fault.applyLive")}
+          </button>
+        </div>
+      )
+    ) : null;
+
   const startServer = async () => {
     try {
       const s = await api.startServer(text);
       setServer(s);
+      setServerDoc({ id: docId.current, path: path.trim() });
       say(t("msg.serverStarted", `${s.title ?? s.protocol} ${s.listen}`));
     } catch (e) {
       say(t("msg.cannotStartServer", (e as Error).message), true);
@@ -373,9 +404,7 @@ export default function App() {
             </span>
           )}
           {!reachable && <span className="badge err">{t("app.disconnected")}</span>}
-          <span className={"badge" + (live ? " on" : "")} title={live ? t("app.live") : t("app.offline")}>
-            ● {live ? t("app.live") : t("app.offline")}
-          </span>
+          {reachable && !live && <span className="badge">● {t("app.offline")}</span>}
           <div className="lang" role="group" aria-label="Language">
             <button type="button" className={lang === "ja" ? "selected" : ""} onClick={() => changeLang("ja")}>
               日本語
@@ -405,11 +434,11 @@ export default function App() {
             </button>
           </div>
           <div className="file-actions">
-            <button type="button" onClick={() => newFile(false)}>
-              {t("files.new")}
-            </button>
             <button type="button" onClick={() => newFile(true)}>
               {t("files.newServer")}
+            </button>
+            <button type="button" onClick={() => newFile(false)}>
+              {t("files.new")}
             </button>
             <button type="button" title={t("files.openLocalTitle")} onClick={() => fileInput.current?.click()}>
               {t("files.openLocal")}
@@ -426,7 +455,7 @@ export default function App() {
             />
           </div>
           {filesError && <p className="error-text">{t("files.cannotList", filesError)}</p>}
-          {files.length === 0 && !filesError && <p className="muted pad">{t("files.empty")}</p>}
+          {files.length === 0 && !filesError && <p className="guide">{t("files.guide")}</p>}
           {files.length > 0 && (
             <div className="file-filter">
               <input type="search" value={fileFilter} placeholder={t("files.filter")} aria-label={t("files.filter")} onChange={(e) => setFileFilter(e.target.value)} />
@@ -476,24 +505,30 @@ export default function App() {
               </button>
             </div>
             <div className="toolbar-row">
-              <button type="button" onClick={validate}>
-                {t("editor.validate")}
-              </button>
-              {running ? (
-                <button type="button" className="danger" onClick={cancel}>
-                  {t("editor.cancel")}
-                </button>
-              ) : (
-                !serverText && (
+              {!serverText &&
+                (running ? (
+                  <button type="button" className="danger" onClick={cancel}>
+                    {t("editor.cancel")}
+                  </button>
+                ) : (
                   <button type="button" className="primary" onClick={runScenario}>
                     ▶ {t("editor.run")}
                   </button>
-                )
-              )}
-              <button type="button" className={serverText ? "primary" : undefined} title={t(serverText ? "editor.startServerFileTitle" : "editor.startServerTitle")} onClick={startServer}>
-                {serverText && "▶ "}
-                {t(server?.running ? "editor.restartServer" : "editor.startServer")}
-              </button>
+                ))}
+              {serverText &&
+                (!server?.running ? (
+                  <button type="button" className="primary" title={t("editor.startServerFileTitle")} onClick={startServer}>
+                    ▶ {t("editor.startServer")}
+                  </button>
+                ) : ownServer ? (
+                  <button type="button" className="primary" title={t("editor.restartServerTitle")} onClick={startServer}>
+                    ⟲ {t("editor.restartServer")}
+                  </button>
+                ) : (
+                  <button type="button" className="primary" title={t("editor.switchServerTitle")} onClick={startServer}>
+                    {t("editor.switchServer")}
+                  </button>
+                ))}
             </div>
           </div>
           <div className="tabs" role="tablist">
@@ -515,7 +550,7 @@ export default function App() {
           )}
           <div className="editor-body">
             {mode === "form" && serverFile ? (
-              <ServerFileForm value={serverFile} onChange={editServerFile} />
+              <ServerFileForm value={serverFile} onChange={editServerFile} live={liveApply} />
             ) : mode === "form" ? (
               <ScenarioForm value={scenario} onChange={editForm} results={run?.steps} />
             ) : (
@@ -533,25 +568,28 @@ export default function App() {
         )}
 
         <section className="side">
-          <div className={"result-panel" + (folded.results ? " folded" : "")}>
-            <div className="panel-head">
-              <button
-                type="button"
-                className="fold-head"
-                title={t(folded.results ? "layout.showResults" : "layout.hideResults")}
-                aria-expanded={!folded.results}
-                onClick={() => fold("results", !folded.results)}
-              >
-                <span className="chevron" aria-hidden="true">{folded.results ? "▸" : "▾"}</span>
-                <h2>{t("result.title")}</h2>
-              </button>
-              {folded.results && !run && <span className="muted fold-note">{t("layout.resultsNote")}</span>}
-              {folded.results && run && <span className={"badge " + (run.running ? "" : run.passed ? "on" : "err")}>{run.running ? t("result.running") : run.passed ? t("result.passed") : t("result.failed")}</span>}
+          {!serverText && (
+            <div className={"result-panel" + (folded.results ? " folded" : "")}>
+              <div className="panel-head">
+                <button
+                  type="button"
+                  className="fold-head"
+                  title={t(folded.results ? "layout.showResults" : "layout.hideResults")}
+                  aria-expanded={!folded.results}
+                  onClick={() => fold("results", !folded.results)}
+                >
+                  <span className="chevron" aria-hidden="true">{folded.results ? "▸" : "▾"}</span>
+                  <h2>{t("result.title")}</h2>
+                </button>
+                {folded.results && run && <span className={"badge " + (run.running ? "" : run.passed ? "on" : "err")}>{run.running ? t("result.running") : run.passed ? t("result.passed") : t("result.failed")}</span>}
+              </div>
+              {!folded.results && <ResultView run={run} />}
             </div>
-            {!folded.results && <ResultView run={run} />}
-          </div>
-          {!folded.results && <Splitter className="split-server" vertical={false} label={t("layout.resize")} value={sizes.server} onMove={(d) => resize("server", -d)} onReset={() => resetSize("server")} onDone={keepSizes} />}
-          <ServerPanel state={server} onState={setServer} onMessage={say} />
+          )}
+          {!serverText && !folded.results && !serverFolded && (
+            <Splitter className="split-server" vertical={false} label={t("layout.resize")} value={sizes.server} onMove={(d) => resize("server", -d)} onReset={() => resetSize("server")} onDone={keepSizes} />
+          )}
+          <ServerPanel state={server} onState={setServer} onMessage={say} foldable={!serverText} folded={!serverText && serverFolded} onFold={setServerFolded} />
         </section>
 
         <section className="bottom">

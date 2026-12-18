@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clean, fromList, fromYaml, isServerFile, toList, toScalar, toYaml, NEW_SCENARIO, NEW_SERVER } from "./model";
+import { clean, fromList, fromYaml, isServerFile, toList, toScalar, toYaml, NEW_SCENARIO, NEW_SERVER, newStep, sameFaults } from "./model";
 
 describe("values", () => {
   it("reads numbers and keeps other text for the server to check", () => {
@@ -65,5 +65,26 @@ describe("faults by address", () => {
     const text = toYaml(server);
     expect(text).toContain("{ action: exception, area: holding_registers, address: 100..109, exception_code: 2 }");
     expect(fromYaml(text)).toEqual(server);
+  });
+});
+
+describe("new steps", () => {
+  it("have no name and expect any good answer", () => {
+    const s = newStep(true);
+    expect(s.name).toBeUndefined();
+    expect(s.expect).toEqual({ status: "ok" });
+    expect(s.request?.function).toBe("read_holding_registers");
+    expect(newStep(false).request).toEqual({});
+  });
+});
+
+describe("sameFaults", () => {
+  it("treats numbers sent back as text, key order and empty values as the same", () => {
+    expect(sameFaults([{ action: "delay", delay_ms: 100, address: 3, count: undefined }], [{ address: "3", action: "delay", delay_ms: "100" }])).toBe(true);
+    expect(sameFaults(undefined, [])).toBe(true);
+  });
+  it("sees a different action or a missing rule", () => {
+    expect(sameFaults([{ action: "delay" }], [{ action: "no_response" }])).toBe(false);
+    expect(sameFaults([{ action: "delay" }], [])).toBe(false);
   });
 });

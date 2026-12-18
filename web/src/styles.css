@@ -608,8 +608,40 @@ input.num.small {
   min-height: 0;
   overflow: auto;
 }
-.server-panel .fault-list {
-  margin-bottom: 6px;
+.server-panel.folded {
+  flex: none;
+  overflow: hidden;
+}
+.side > .server-panel:only-child {
+  flex: 1 1 auto;
+  border-top: none;
+}
+.fault-narrow {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+.fault-narrow > summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.fault-narrow > .row {
+  margin-top: 4px;
+}
+.live-apply {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.guide {
+  margin: 8px 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  background: var(--accent-soft);
+  border-radius: 4px;
 }
 .verdict {
   padding: 8px 12px;
@@ -982,7 +1014,7 @@ body.resizing-h * {
   flex: none;
   overflow: hidden;
 }
-.result-panel.folded ~ .server-panel {
+.result-panel.folded ~ .server-panel:not(.folded) {
   flex: 1 1 auto;
 }
 /* Structures of a tag protocol (EtherNet/IP types:): one box each */

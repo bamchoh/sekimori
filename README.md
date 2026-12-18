@@ -60,10 +60,13 @@ its own switch too.
   (default: `Documents\sekimori`, made when missing); other files on the PC can be opened and saved
   too. `--server` starts the built-in server for a device under test to connect to.
   It takes a server file or a scenario: a scenario's `server:` section listens where its `target`
-  points, or on 127.0.0.1:502 when the target is `builtin`. "Start as server" in the window does
-  the same. To be a Modbus TCP server for other machines, press "New server" (it listens on
+  points, or on 127.0.0.1:502 when the target is `builtin`. In the window, "Start as server" starts
+  a server file. To be a Modbus TCP server for other machines, press "New server" (it listens on
   0.0.0.0:502) and "Start as server", and allow sekimori in the Windows Firewall prompt. A server
   file is started, not run: "Run" is only for scenarios. The window opens on a new server file.
+  While it runs, its faults are changed in the same form ("Apply to the running server") and the
+  other settings with "Restart with the changes"; the right side shows its values. A scenario's
+  own test server (`builtin`) runs only during the run, apart from the running server.
   The listen and target forms offer only what the protocol runs over (Modbus TCP: TCP or UDP;
   Modbus RTU and ASCII: serial, or TCP/UDP through a serial gateway; FINS: UDP or TCP; SLMP, MC 1E, KEYENCE KV and LS XGT: TCP or UDP; MEWTOCOL, FA-M3 and the Memory Link: TCP, UDP or serial; Omron Host Link, the MC protocol (serial), CompoWay/F, DF1, LS XGT Cnet, FATEK, DirectNET and DL/T 645: serial, or TCP/UDP through a serial gateway; S-Bus: UDP, TCP or serial; BACnet/IP: UDP; EtherNet/IP and ADS: TCP), with the fields of that type. Behind the window, the program answers its HTTP API on 127.0.0.1 at a free port, for
   the window only; nothing listens on other addresses. `SEKIMORI_DEVTOOLS=1` opens the developer
@@ -112,7 +115,7 @@ key (the server's `unit` too), and each protocol reads its own `request:`.
 protocol declares one area per tag. `data:` gives the first values by address
 (`holding_registers: { 0: [100, 200] }`); a tag takes a number or a list (`Counter: 5`).
 Unsigned types also take negative numbers as their bit pattern (UINT -1 is 65535). In the window, the
-Values tab of a running tag server lists every tag with its type and value (an array opens to
+values pane of a running tag server lists every tag with its type and value (an array opens to
 its elements); a register server shows a page of one area.
 
 **Requests:** `function` (name or number), `address`, `count`, `value` / `values`, or `raw` (hex PDU).
@@ -312,7 +315,7 @@ the server its inputs (T->O) every RPI over UDP. `examples/server-enip-io.yaml` 
   `assemblies: { 100: [Status, Counter, Temperature], 150: [Command, Setpoint], 101: 32 }`. An
   assembly is its tags' bytes one after another, as Read Tag sends them (a BOOL array as DWORDs,
   a structure laid out as Logix does); a number is a byte count and declares a tag
-  `Assembly101: "SINT[32]"`. So the values are tags: the Values tab, `data:`, `simulate:` and fault
+  `Assembly101: "SINT[32]"`. So the values are tags: the values pane, `data:`, `simulate:` and fault
   rules work on them. The UDP listener (port 2222) is opened only when there are assemblies.
 - `io:` (all optional): `port` (2222), `input_only` (198) and `listen_only` (199), the O->T
   connection points of input only and listen only connections, `run_idle` (true: O->T data starts

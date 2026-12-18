@@ -130,6 +130,27 @@ export const NEW_SCENARIO: Scenario = {
   ],
 };
 
+// A step added with "Add step": no name, a plain read when the form knows the protocol's
+// requests (Modbus), and any good answer.
+export function newStep(modbusForm: boolean): Step {
+  return { request: modbusForm ? structuredClone(NEW_SCENARIO.steps![0].request) : {}, expect: { status: "ok" } };
+}
+
+// Whether two fault lists do the same (the server echoes them back; numbers may come as text).
+export function sameFaults(a: Fault[] | undefined, b: Fault[] | undefined): boolean {
+  const norm = (list: Fault[] | undefined) =>
+    JSON.stringify(
+      clean(list ?? []).map((f) =>
+        Object.fromEntries(
+          Object.entries(f)
+            .map(([k, v]) => [k, String(v)])
+            .sort(([x], [y]) => (x < y ? -1 : 1)),
+        ),
+      ),
+    );
+  return norm(a) === norm(b);
+}
+
 // "12" -> 12, "0x1F" stays text (the server reads it), "" -> undefined.
 export function toScalar(text: string): Scalar | undefined {
   const s = text.trim();

@@ -1,5 +1,6 @@
-// A server file (sekimori serve --server, "Start as server"): what the built-in server
-// listens on, its memory and its faults.
+// A server file (sekimori serve --server, "Start as server"): what the server listens on,
+// its memory and its faults. `live` goes under the faults: applying them to the running server.
+import type { ReactNode } from "react";
 import type { ServerConfig } from "../model";
 import { useT } from "../i18n";
 import { DataEditor } from "./DataEditor";
@@ -13,7 +14,7 @@ import { TagsEditor } from "./TagsEditor";
 import { findProtocol, useProtocols } from "../protocols";
 import { fitEndpoint } from "../endpoint";
 
-export function ServerFileForm(props: { value: ServerConfig; onChange: (s: ServerConfig) => void }) {
+export function ServerFileForm(props: { value: ServerConfig; onChange: (s: ServerConfig) => void; live?: ReactNode }) {
   const { t } = useT();
   const protocols = useProtocols();
   const s = props.value;
@@ -62,6 +63,7 @@ export function ServerFileForm(props: { value: ServerConfig; onChange: (s: Serve
       <section className="card">
         <h3>{t("form.serverFaults")}</h3>
         <FaultList faults={s.faults} protocol={protocol} onChange={(f) => set({ faults: f })} />
+        {props.live}
       </section>
     </div>
   );
