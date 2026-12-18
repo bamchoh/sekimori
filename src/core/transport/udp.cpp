@@ -184,6 +184,26 @@ void UdpServer::stop() {
   peers_.clear();
 }
 
+ChannelPtr UdpServer::peer_to(const std::string& host, std::uint16_t port, std::string& error) {
+  if (!socket_.is_open()) {
+    error = tr("not listening");
+    return nullptr;
+  }
+  std::error_code ec;
+  auto address = asio::ip::make_address_v4(host, ec);
+  if (ec) {
+    error = tr("bad address \"{0}\": {1}", host, ec.message());
+    return nullptr;
+  }
+  asio::ip::udp::endpoint ep(address, port);
+  auto it = peers_.find(ep);
+  if (it != peers_.end()) return it->second;
+  auto peer = std::make_shared<Peer>(*this, ep);
+  peers_.emplace(ep, peer);
+  if (on_peer_) on_peer_(peer);
+  return peer;
+}
+
 void UdpServer::receive_next() {
   auto alive = alive_;
   socket_.async_receive_from(asio::buffer(buffer_), from_, [this, alive](std::error_code ec, std::size_t n) {

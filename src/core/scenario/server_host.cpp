@@ -18,6 +18,14 @@ ServerInstance::ServerInstance(asio::io_context& io, const ServerConfig& config,
   s.options = options_;
   s.memory = memory_;
   s.faults = faults_;
+  s.open_peer = [this](const std::string& role, const std::string& host, std::uint16_t port, std::string& error) {
+    auto it = udp_roles_.find(role);
+    if (it == udp_roles_.end()) {
+      error = tr("not listening on UDP for \"{0}\"", role);
+      return transport::ChannelPtr();
+    }
+    return it->second->peer_to(host, port, error);
+  };
   server_ = config.protocol->create_server(io, s);
   server_->set_log(std::move(log));
 }
@@ -41,6 +49,7 @@ std::string ServerInstance::listen_on(const std::string& type, const std::string
     std::string error = l->listen(host, port, attach);
     if (!error.empty()) return error;
     listening_.push_back("udp " + host + ":" + std::to_string(l->port()));
+    udp_roles_[role] = l.get();
     udp_.push_back(std::move(l));
     return "";
   }

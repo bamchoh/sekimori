@@ -9,6 +9,7 @@
 // (a client) connects to it, and its faults and values can be changed while it runs.
 // Safe to use from several threads (the HTTP API serves each request on its own).
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -60,6 +61,7 @@ class ServerInstance {
   std::shared_ptr<Simulator> simulator_;
   std::vector<std::unique_ptr<transport::TcpListener>> tcp_;
   std::vector<std::unique_ptr<transport::UdpServer>> udp_;
+  std::map<std::string, transport::UdpServer*> udp_roles_;  // for ServerSettings::open_peer
   std::vector<std::string> listening_;  // for listen_text
 };
 

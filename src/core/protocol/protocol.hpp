@@ -99,10 +99,18 @@ class Server {
   virtual void set_log(LogSink sink) = 0;
 };
 
+// Opens a channel from one of the server's UDP listeners (named by its role, as in
+// extra_listeners) to host:port, for a protocol that sends first: EtherNet/IP sends its I/O data
+// to the scanner. The channel is attached to the server as that role before this returns (or is
+// the one already attached for that address). nullptr and an error when there is no such listener.
+using OpenPeer = std::function<transport::ChannelPtr(const std::string& role, const std::string& host,
+                                                     std::uint16_t port, std::string& error)>;
+
 struct ServerSettings {
   OptionsPtr options;                     // from parse_server_options
   std::shared_ptr<Memory> memory;         // laid out as areas() said
   std::shared_ptr<FaultInjector> faults;  // select() a rule per request, then apply it
+  OpenPeer open_peer;                     // may be empty (the built-in target of a scenario)
 };
 
 // How the UI shows the values: by address in a few big areas, or as a list of named tags.

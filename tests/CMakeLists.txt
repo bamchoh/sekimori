@@ -12,6 +12,7 @@ add_executable(sekimori_tests
   test_fins.cpp
   test_slmp.cpp
   test_enip.cpp
+  test_enip_io.cpp
   test_keyence_kv.cpp
   test_mewtocol.cpp
   test_fa_m3.cpp

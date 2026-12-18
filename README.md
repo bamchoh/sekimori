@@ -12,7 +12,7 @@ Named after the 関守 (sekimori), the guard of a checkpoint on the old Japanese
 ## Status
 
 Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E, TCP / UDP), EtherNet/IP
-(explicit messages, Logix tags), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
+(explicit messages, Logix tags, adapter I/O), KEYENCE KV (host link, TCP / UDP), Panasonic MEWTOCOL-COM
 (TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), KOYO DirectNET (serial / TCP / UDP), SAIA S-Bus (Ether-S-Bus on UDP / TCP; the serial data mode), DL/T 645-2007 (serial / TCP / UDP), BACnet/IP (UDP), the Pro-face Memory Link (a host that reads and writes a GP display; TCP / UDP / serial), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
@@ -244,7 +244,8 @@ code) over TCP (the usual one) or UDP, port 5007. The server answers both frames
 ### EtherNet/IP
 
 `protocol: enip` is EtherNet/IP explicit messaging with the Logix tag services (as a
-ControlLogix / CompactLogix answers them) over TCP, port 44818. Implicit I/O (UDP 2222) is not done.
+ControlLogix / CompactLogix answers them) over TCP, port 44818, and, as an adapter, implicit I/O
+(class 1 connections, UDP 2222; see "EtherNet/IP I/O" below).
 The server is meant to look like a CompactLogix to HMIs and drivers: its identity, structures,
 strings, BOOL arrays and bit writes answer as a controller does (checked with pycomm3 and pylogix,
 not with a real controller).
@@ -296,6 +297,54 @@ not with a real controller).
 - `tools/interop_pycomm3.py` and `tools/interop_pylogix.py` check the server with pycomm3 and
   pylogix (`pip install pycomm3 pylogix`, then run one while a fresh
   `sekimori-cli serve --server examples/server-enip.yaml` is running).
+
+#### EtherNet/IP I/O
+
+The server is an adapter: a scanner (a PLC, a test program) opens a class 1 connection with
+Forward Open (or Large Forward Open) on TCP 44818, then the scanner sends its outputs (O->T) and
+the server its inputs (T->O) every RPI over UDP. `examples/server-enip-io.yaml` is one to start from.
+
+- Assemblies are declared in the server file and made of tags:
+  `assemblies: { 100: [Status, Counter, Temperature], 150: [Command, Setpoint], 101: 32 }`. An
+  assembly is its tags' bytes one after another, as Read Tag sends them (a BOOL array as DWORDs,
+  a structure laid out as Logix does); a number is a byte count and declares a tag
+  `Assembly101: "SINT[32]"`. So the values are tags: the Values tab, `data:`, `simulate:` and fault
+  rules work on them. The UDP listener (port 2222) is opened only when there are assemblies.
+- `io:` (all optional): `port` (2222), `input_only` (198) and `listen_only` (199), the O->T
+  connection points of input only and listen only connections, `run_idle` (true: O->T data starts
+  with the 32-bit run/idle header), `multicast` (239.192.1.0, the first of the 32 addresses T->O
+  multicast uses), `log_packets` (false: the cyclic packets are not written to the log one by one).
+- The connection path names the configuration instance and the connection points, O->T then T->O:
+  `20 04 24 <config> 2C <output> 2C <input>`. The configuration instance and its data are not
+  checked, nor the electronic key. In a Rockwell "Generic Ethernet Module" (data format SINT):
+  input 100 with its size, output 150 with its size, configuration any instance with size 0.
+- Connections: exclusive owner (O->T is an assembly: one owner per output assembly), input only
+  (O->T is 198, a heartbeat) and listen only (199; only while another connection sends the same
+  multicast stream). O->T is point to point; T->O point to point (to the scanner's address, or to
+  the address and port in the request's T->O sockaddr item) or multicast (connections to the same
+  input assembly at the same RPI share one stream; the reply says the address). RPIs from 1 ms
+  to 10 s; the T->O data is sent every T->O RPI, its sequence count goes up each time.
+- O->T data with the run bit is written to the output assembly; idle keeps the values. When no O->T
+  packet arrives for RPI x 4 x 2^multiplier (10 s for the first one), the connection times out
+  (logged), and its T->O stops. Forward Close ends it. The values stay as they were.
+- A refused Forward Open answers general status 0x01 with the connection manager's extended
+  status: 0x0100 the same connection is open, 0x0106 the output assembly has an owner, 0x0108 a
+  connection type it does not take, 0x0109 a wrong size (with the size that fits), 0x0111 an RPI
+  out of range (or another RPI than a shared multicast stream), 0x0117 an assembly that is not
+  declared, 0x0119 listen only with nothing to listen to, 0x0315 a path it cannot read.
+- The Assembly object (class 4) answers Get / Set Attribute Single, attribute 3 (data) and 4 (size).
+- Faults on the T->O packets: a rule with `function: io` (and `unit:` the input assembly) applies to
+  each packet the server is about to send: `no_response` skips it (`skip: 200, count: 50` makes
+  the scanner time out), `delay`, `corrupt`, `truncate`, `garbage`, `duplicate` and `split` as
+  for every protocol, `wrong_transaction_id` sends it with another connection id,
+  `wrong_unit` repeats the last encapsulation sequence number (the scanner drops it as old),
+  `bad_checksum` makes the data item's length one byte short, `disconnect` stops the connection
+  without a word (as if the device left), `close_after_reply` sends it, then does that.
+- On Windows the server asks for 1 ms timers while a connection is open (timeBeginPeriod).
+  Multicast is sent on the default interface.
+- Not done: the scanner side (a scenario that opens I/O connections), T->O with the run/idle
+  header, change of state triggers, configuration data. Checked with unit tests; not with a real
+  scanner.
 
 ### KEYENCE KV
 

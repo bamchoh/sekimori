@@ -24,6 +24,7 @@ add_library(sekimori_core STATIC
   core/slmp/request.cpp
   core/slmp/protocol.cpp
   core/enip/cip.cpp
+  core/enip/io.cpp
   core/enip/logix.cpp
   core/enip/protocol.cpp
   core/keyence_kv/protocol.cpp
@@ -56,6 +57,10 @@ target_include_directories(sekimori_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core
 # yaml-cpp is public: a protocol (also one defined in a test) reads its own YAML keys.
 target_link_libraries(sekimori_core
   PUBLIC sekimori_asio nlohmann_json::nlohmann_json ${SEKIMORI_YAML})
+if(WIN32)
+  # timeBeginPeriod: EtherNet/IP I/O needs 1 ms timers (core/enip/io.cpp).
+  target_link_libraries(sekimori_core PRIVATE winmm)
+endif()
 
 # The browser UI (web/, React + Vite) is built into one HTML file and embedded.
 set(SEKIMORI_WEB_CPP ${CMAKE_CURRENT_BINARY_DIR}/web_index.cpp)

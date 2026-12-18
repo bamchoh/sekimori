@@ -24,6 +24,10 @@ class UdpServer {
 
   std::string listen(const std::string& host, std::uint16_t port, std::function<void(ChannelPtr)> on_peer);
   void stop();
+  // The channel to host:port (an IPv4 address, unicast or multicast), as if it had sent a datagram:
+  // on_peer gets a new one. For a protocol that sends first. nullptr and an error if host is bad.
+  // On the io_context's thread.
+  ChannelPtr peer_to(const std::string& host, std::uint16_t port, std::string& error);
   std::uint16_t port() const { return port_; }
 
  private:

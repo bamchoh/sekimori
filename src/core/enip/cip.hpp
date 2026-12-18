@@ -42,6 +42,7 @@ namespace service {
 inline constexpr std::uint8_t get_attributes_all = 0x01;
 inline constexpr std::uint8_t get_attribute_list = 0x03;
 inline constexpr std::uint8_t get_attribute_single = 0x0E;
+inline constexpr std::uint8_t set_attribute_single = 0x10;
 inline constexpr std::uint8_t multiple_service = 0x0A;
 inline constexpr std::uint8_t read_tag = 0x4C;
 inline constexpr std::uint8_t write_tag = 0x4D;

@@ -8,6 +8,7 @@
 #include "../protocol/server_base.hpp"
 #include "../yaml_util.hpp"
 #include "cip.hpp"
+#include "io.hpp"
 
 namespace sekimori::enip {
 
@@ -16,6 +17,7 @@ using namespace yaml_util;
 namespace {
 
 const Bytes kConnectionManager = {0x20, 0x06, 0x24, 0x01};
+const std::string kIoRole = "io";  // the UDP listener for I/O data
 constexpr std::size_t kUnconnectedReply = 504;
 constexpr std::size_t kConnectedReply = 4000;
 
@@ -26,9 +28,11 @@ struct ClientConfig : protocol::Options {
   bool connected = false;
 };
 
-// Server keys: `types` (structures), `tags` ({ Name: TYPE, Name: "TYPE[n]" }) and `identity`.
+// Server keys: `types` (structures), `tags` ({ Name: TYPE, Name: "TYPE[n]" }), `identity`, and for
+// I/O `assemblies` and `io` (io.hpp).
 struct ServerConfig : protocol::Options {
   std::shared_ptr<Controller> controller = std::make_shared<Controller>();
+  std::shared_ptr<IoConfig> io = std::make_shared<IoConfig>();
 };
 
 struct Step : protocol::Request {
@@ -62,15 +66,48 @@ struct SessionState {
 class Server : public protocol::ServerBase<SessionState> {
  public:
   Server(asio::io_context& io, protocol::ServerSettings s) : ServerBase(io, std::move(s)) {
-    if (const auto* o = options<ServerConfig>()) controller_ = o->controller;
+    std::shared_ptr<const IoConfig> io_config;
+    if (const auto* o = options<ServerConfig>()) {
+      controller_ = o->controller;
+      io_config = o->io;
+    }
     if (!controller_) controller_ = std::make_shared<Controller>();
     if (controller_->udts.empty()) controller_->add_udt("", {});
+    if (io_config && io_config->enabled()) {
+      io_log_ = io_config->log_packets;
+      Adapter::Hooks hooks;
+      hooks.log = [this](LogKind kind, const std::string& peer, const std::string& text) { log(kind, peer, text); };
+      hooks.fault = [this](const FaultRequest& request, const std::string& peer) {
+        auto rule = settings().faults ? settings().faults->select(request) : std::nullopt;
+        if (rule) log(LogKind::Fault, peer, fault_action_name(rule->action));
+        return rule;
+      };
+      hooks.open_peer = [this](const std::string& host, std::uint16_t port, std::string& error) {
+        if (!settings().open_peer) {
+          error = tr("no I/O port");
+          return transport::ChannelPtr();
+        }
+        return settings().open_peer(kIoRole, host, port, error);
+      };
+      adapter_ = std::make_shared<Adapter>(io, io_config, controller_, memory(), std::move(hooks));
+    }
+  }
+
+  void stop() override {
+    if (adapter_) adapter_->stop();
+    ServerBase::stop();
   }
 
  protected:
   void on_data(const SessionPtr& s, const Bytes& data) override {
+    if (s->role == kIoRole) {
+      if (adapter_) adapter_->receive(data, s->peer);
+      return;
+    }
     for (auto& packet : frames(s, s->cutter, data)) on_packet(s, parse_encap(packet));
   }
+
+  bool log_traffic(const SessionT& s) const override { return s.role != kIoRole || io_log_; }
 
  private:
   void reply_encap(const SessionPtr& s, const Encap& e, const std::optional<FaultRule>& rule = std::nullopt) {
@@ -156,6 +193,7 @@ class Server : public protocol::ServerBase<SessionState> {
       return;
     }
     Bytes message = (*items)[1].data;
+    std::vector<CpfItem> extra_items(items->begin() + 2, items->end()), extra_reply;
     std::uint32_t sequence = 0;
     Connection conn;
     if (connected) {
@@ -179,9 +217,11 @@ class Server : public protocol::ServerBase<SessionState> {
       auto path = parse_path(mr->path);
       bool to_cm = path && path->class_id == 0x06u && path->tag.empty();
       if (to_cm && (mr->service == service::forward_open || mr->service == service::large_forward_open)) {
-        out = forward_open(s, *mr);
+        out = forward_open(s, *mr, extra_items, extra_reply);
       } else if (to_cm && mr->service == service::forward_close) {
         out = forward_close(s, *mr);
+      } else if (path && path->class_id == 0x04u && path->tag.empty()) {
+        out = adapter_ ? adapter_->assembly_service(*mr, *path) : MrReply{static_cast<std::uint8_t>(mr->service | 0x80), status::path_unknown, {}, {}};
       } else {
         out = process(memory(), *controller_, *mr, connected ? kConnectedReply : kUnconnectedReply);
       }
@@ -210,6 +250,7 @@ class Server : public protocol::ServerBase<SessionState> {
       reply_items = {{0x00A1, id}, {0x00B1, data}};
     } else {
       reply_items = {{0x0000, {}}, {0x00B2, body}};
+      reply_items.insert(reply_items.end(), extra_reply.begin(), extra_reply.end());
     }
     r.data = {0, 0, 0, 0, 0, 0};  // interface handle, timeout
     Bytes cpf = build_cpf(reply_items);
@@ -217,25 +258,36 @@ class Server : public protocol::ServerBase<SessionState> {
     reply_encap(s, r, rule);
   }
 
-  MrReply forward_open(const SessionPtr& s, const MrRequest& req) {
+  MrReply forward_open(const SessionPtr& s, const MrRequest& req, const std::vector<CpfItem>& items,
+                       std::vector<CpfItem>& reply_items) {
     MrReply r;
     r.service = static_cast<std::uint8_t>(req.service | 0x80);
     bool large = req.service == service::large_forward_open;
     const Bytes& d = req.data;
-    std::size_t rpi2 = large ? 32 : 30;  // T->O RPI
-    if (d.size() < rpi2 + 4) {
+    auto fo = parse_forward_open(d, large);
+    if (!fo) {
       r.general = status::not_enough_data;
       return r;
     }
+    if (fo->transport_class() == 1) {
+      // An I/O connection (implicit messaging).
+      if (!adapter_) {
+        log(LogKind::Error, s->peer, tr("Forward Open refused: {0}", tr("the server file declares no assemblies")));
+        r.general = status::connection_failure;
+        r.extended = {0x0117};
+        return r;
+      }
+      return adapter_->open(req, *fo, host_of(s->peer), s->peer, items, reply_items);
+    }
     std::uint32_t o_t = next_connection_++;
-    std::uint32_t t_o = get_le32(d, 6);
-    std::uint16_t serial = static_cast<std::uint16_t>(get_le16(d, 10));
+    std::uint32_t t_o = fo->t_o_id;
+    std::uint16_t serial = fo->serial;
     s->connections[o_t] = Connection{t_o, serial};
     put_le32(r.data, o_t);
     put_le32(r.data, t_o);
     r.data.insert(r.data.end(), d.begin() + 10, d.begin() + 18);  // serial, vendor, originator serial
-    put_le32(r.data, get_le32(d, 22));    // O->T API = RPI
-    put_le32(r.data, get_le32(d, rpi2));  // T->O API
+    put_le32(r.data, fo->o_t_rpi);  // O->T API = RPI
+    put_le32(r.data, fo->t_o_rpi);  // T->O API
     r.data.push_back(0);
     r.data.push_back(0);
     log(LogKind::Info, s->peer, tr("connection opened: O->T {0}, T->O {1}", o_t, t_o));
@@ -251,6 +303,12 @@ class Server : public protocol::ServerBase<SessionState> {
       return r;
     }
     std::uint16_t serial = static_cast<std::uint16_t>(get_le16(d, 2));
+    if (adapter_ && adapter_->close(serial, static_cast<std::uint16_t>(get_le16(d, 4)), get_le32(d, 6), s->peer)) {
+      r.data.assign(d.begin() + 2, d.begin() + 10);
+      r.data.push_back(0);
+      r.data.push_back(0);
+      return r;
+    }
     for (auto it = s->connections.begin(); it != s->connections.end();) {
       it = it->second.serial == serial ? s->connections.erase(it) : std::next(it);
     }
@@ -266,7 +324,17 @@ class Server : public protocol::ServerBase<SessionState> {
     return buf;
   }
 
+  // "tcp 192.168.0.5:50123" -> "192.168.0.5"
+  static std::string host_of(const std::string& peer) {
+    std::string h = peer;
+    if (auto sp = h.find(' '); sp != std::string::npos) h = h.substr(sp + 1);
+    if (auto colon = h.rfind(':'); colon != std::string::npos) h = h.substr(0, colon);
+    return h;
+  }
+
   std::shared_ptr<Controller> controller_;
+  std::shared_ptr<Adapter> adapter_;
+  bool io_log_ = false;
   std::uint32_t next_handle_ = 0x10000001;
   std::uint32_t next_connection_ = 0x20000001;
 };
@@ -612,7 +680,7 @@ class EnipProtocol : public protocol::Protocol {
   protocol::AddressStyle address_style() const override { return protocol::AddressStyle::Tags; }
 
   std::vector<std::string> client_keys() const override { return {"slot", "connected"}; }
-  std::vector<std::string> server_keys() const override { return {"tags", "types", "identity"}; }
+  std::vector<std::string> server_keys() const override { return {"tags", "types", "identity", "assemblies", "io"}; }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();
@@ -675,7 +743,70 @@ class EnipProtocol : public protocol::Protocol {
         if (d.product_name.size() > 32) fail(id["product_name"], "product_name is at most 32 characters");
       }
     }
+    parse_io(node, *o);
     return o;
+  }
+
+  // `io: { port, input_only, listen_only, run_idle, multicast, log_packets }` and
+  // `assemblies: { 100: [Status, Speed], 150: Out, 101: 32 }`.
+  static void parse_io(const YAML::Node& node, ServerConfig& o) {
+    IoConfig& io = *o.io;
+    auto flag = [](const YAML::Node& n, const char* what) {
+      std::string v = text(n, what);
+      if (v != "true" && v != "false") fail(n, "{0} must be true or false", what);
+      return v == "true";
+    };
+    if (const auto& n = node["io"]) {
+      if (!n.IsMap()) fail(n, "io must be a map: port, input_only, listen_only, run_idle, multicast, log_packets");
+      check_keys(n, {"port", "input_only", "listen_only", "run_idle", "multicast", "log_packets"});
+      if (n["port"]) io.port = static_cast<std::uint16_t>(integer_in(n["port"], "port", 1, 65535));
+      if (n["input_only"]) io.input_only = static_cast<std::uint32_t>(integer_in(n["input_only"], "input_only", 1, 65535));
+      if (n["listen_only"]) io.listen_only = static_cast<std::uint32_t>(integer_in(n["listen_only"], "listen_only", 1, 65535));
+      if (n["run_idle"]) io.run_idle = flag(n["run_idle"], "run_idle");
+      if (n["log_packets"]) io.log_packets = flag(n["log_packets"], "log_packets");
+      if (n["multicast"]) {
+        std::string t = text(n["multicast"], "multicast");
+        unsigned a, b, c, d;
+        char extra;
+        if (std::sscanf(t.c_str(), "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4 || a < 224 || a > 239 || b > 255 || c > 255 || d > 224) {
+          fail(n["multicast"], "multicast must be the first of 32 IPv4 multicast addresses (239.192.1.0)");
+        }
+        io.multicast = a << 24 | b << 16 | c << 8 | d;
+      }
+    }
+    const auto& as = node["assemblies"];
+    if (!as) return;
+    if (!as.IsMap()) fail(as, "assemblies must be a map of instances and tags ({ 100: [Status, Speed], 150: Out, 101: 32 })");
+    for (const auto& kv : as) {
+      auto instance = static_cast<std::uint32_t>(integer_in(kv.first, "assembly instance", 1, 65535));
+      if (instance == io.input_only || instance == io.listen_only) {
+        fail(kv.first, "assembly {0} is the input only or listen only connection point", instance);
+      }
+      if (io.assemblies.count(instance)) fail(kv.first, "assembly {0} is declared twice", instance);
+      Assembly a;
+      const auto& v = kv.second;
+      if (v.IsSequence()) {
+        for (const auto& m : v) a.members.push_back(text(m, "tag"));
+        if (a.members.empty()) fail(v, "assembly {0} has no tags", instance);
+      } else if (v.IsScalar() && !v.Scalar().empty() && v.Scalar().find_first_not_of("0123456789") == std::string::npos) {
+        auto size = integer_in(v, "assembly size", 1, 65000);
+        std::string name = "Assembly" + std::to_string(instance);
+        std::string error = o.controller->add_tag(name, "SINT[" + std::to_string(size) + "]");
+        if (!error.empty()) fail_text(v, error);
+        a.members.push_back(name);
+      } else {
+        a.members.push_back(text(v, "tag"));
+      }
+      io.assemblies[instance] = std::move(a);
+    }
+    std::string error = resolve_assemblies(io, *o.controller);
+    if (!error.empty()) fail_text(as, error);
+  }
+
+  std::vector<protocol::ChannelSpec> extra_listeners(const protocol::Options& o) const override {
+    const auto* c = dynamic_cast<const ServerConfig*>(&o);
+    if (!c || !c->io->enabled()) return {};
+    return {{kIoRole, "udp", c->io->port}};
   }
 
   std::vector<protocol::AreaInfo> areas(const protocol::Options& o) const override {
@@ -790,6 +921,7 @@ class EnipProtocol : public protocol::Protocol {
   }
 
   std::optional<std::uint32_t> parse_function(const std::string& text) const override {
+    if (text == "io") return kIoFunction;
     auto s = parse_service(text);
     if (!s) return std::nullopt;
     return *s;
@@ -797,9 +929,11 @@ class EnipProtocol : public protocol::Protocol {
   std::vector<std::string> function_names() const override {
     std::vector<std::string> out;
     for (auto s : known_services()) out.push_back(service_name(s));
+    out.push_back("io");
     return out;
   }
   std::string function_name(std::uint32_t code) const override {
+    if (code == kIoFunction) return "io";
     return code <= 0xFF ? service_name(static_cast<std::uint8_t>(code)) : std::to_string(code);
   }
   bool supports(FaultAction) const override { return true; }
