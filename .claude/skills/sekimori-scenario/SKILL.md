@@ -16,7 +16,7 @@ sekimori 自身がクライアントになって相手（組み込みサーバ�
 
 利用者に聞く（会話やファイルで分かっていれば聞かない）。
 
-1. **プロトコル**: `modbus-tcp`、`fins`、`slmp`、`enip` など（一覧は手順 2 の `/api/protocols`）。
+1. **プロトコル**: `modbus-tcp`、`fins`、`slmp`、`enip` など（一覧は手順 2 の `sekimori-cli protocols`）。
 2. **試す相手（どちらが被試験機か）**
    - 被試験機が **サーバー（PLC など）** → シナリオを作る。`target` を実機に向け、`server:` は書かない。
    - 被試験機が **クライアント（HMI・上位システムなど）** → シナリオではなく **サーバーファイル**
@@ -31,15 +31,27 @@ sekimori 自身がクライアントになって相手（組み込みサーバ�
 
 ## 2. 調べる
 
-リポジトリ（bamchoh/sekimori）があるときは、ビルドして実物から読む。
+まず、どこに何があるかを確かめる。
+
+- **配布の zip を展開したフォルダ**（利用者のふつうの環境。Windows）: `sekimori-cli.exe`・`README.md`・
+  `README.ja.md`・`examples\` が並んでいる。ここから読む
+- **リポジトリ（bamchoh/sekimori）**: ビルドして使う。
+  `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build --target sekimori-cli`
+  （CLI は `build/src/sekimori-cli`、Windows の Visual Studio なら `build\src\Release\sekimori-cli.exe`）
+- **どちらもない**（claude.ai など、sekimori-cli を実行できない）: 利用者に README と、そのプロトコルの
+  `examples/<protocol>-builtin.yaml` を添付してもらう。手順 5 の実行は利用者にしてもらい、結果を貼ってもらう
+
+以下 `sekimori-cli` は、その環境の CLI のパスに読み替える。プロトコルの定義を出す:
 
 ```
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build --target sekimori-cli
-./build/src/sekimori-cli serve --port 8790 &      # Windows: sekimori-cli.exe
-curl -s 127.0.0.1:8790/api/protocols              # 全プロトコルの定義（JSON）
+sekimori-cli protocols            # 全プロトコル（JSON）
+sekimori-cli protocols slmp       # 1 つだけ
 ```
 
-`/api/protocols` の 1 件から読むもの:
+（古い版で `protocols` がなければ、`sekimori-cli serve --port 8790` を起動して
+`GET http://127.0.0.1:8790/api/protocols` で同じものが読める）
+
+`protocols` の 1 件から読むもの:
 
 | キー | 使い道 |
 |---|---|
@@ -54,15 +66,13 @@ curl -s 127.0.0.1:8790/api/protocols              # 全プロトコルの定義�
 
 ```
 grep -n '^## \|^### \|^#### ' README.md     # 見出しを探して、その節だけ読む
+Select-String '^#{2,4} ' README.md            # PowerShell なら
 ```
 
 - 共通の書き方: README の「Scenarios」「How the client ends a request」「Faults」「Values that change by themselves」
 - プロトコルの節: Keys / Areas / Requests / サーバーが返すエラーコード / 状態の決まり方 / Faults の意味
 - 雛形: `examples/<protocol>-builtin.yaml`（正常系と異常系がそろった実例）、
   ネットワーク越しは `examples/modbus-tcp-network.yaml`、サーバーファイルは `examples/server-<protocol>.yaml`
-
-リポジトリがなく `sekimori.exe` だけのときは、利用者にプロトコルの README の節か、
-画面で作ったシナリオを 1 つ見せてもらう。
 
 ## 3. ケースを選ぶ
 
@@ -145,9 +155,11 @@ steps:
 ## 5. 実行して直す
 
 ```
-./build/src/sekimori-cli run <file>.yaml          # 合否の一覧。終了コード 0 = 全部合格、1 = 不合格あり、2 = 読めない
-./build/src/sekimori-cli run <file>.yaml --json   # 要求と応答のバイト列つき
+sekimori-cli run <file>.yaml          # 合否の一覧。終了コード 0 = 全部合格、1 = 不合格あり、2 = 読めない
+sekimori-cli run <file>.yaml --json   # 要求と応答のバイト列つき
 ```
+
+画面（`sekimori.exe`）で開いて「実行」しても同じ結果になる。
 
 - 終了コード 2（`line N: unknown key ...` など）: 書き方の誤り。メッセージどおりに直す
 - 不合格: `status is X, expected Y` と応答のバイト列を見て、**どちらが正しいかを考える**

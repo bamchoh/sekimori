@@ -51,6 +51,7 @@ The core and `sekimori-cli` also build on Linux; CI uses that only to run the te
 ```
 sekimori.exe [--workspace DIR] [--server server.yaml] [--lang ja|en]
 sekimori-cli.exe run <scenario.yaml> [--json] [--verbose]
+sekimori-cli.exe protocols [name]
 ```
 
 The language defaults to the `SEKIMORI_LANG` variable, then the system's language; the window has
@@ -74,6 +75,24 @@ its own switch too.
 - `sekimori-cli.exe run` runs a scenario and prints the verdicts. The exit code is 0 only when
   every step passes, so it can run in CI. `--json` prints the result with every request and
   response.
+- `sekimori-cli.exe protocols` prints what each protocol takes (keys, areas with their sizes,
+  functions, fault actions) as JSON, the same as `GET /api/protocols`; `protocols slmp` prints one.
+
+### Having an AI write scenarios
+
+`skills/sekimori-scenario/SKILL.md` (in the repository: `.claude/skills/sekimori-scenario/`) is a
+skill that tells an AI how to write a scenario: what to ask, where to look things up
+(`sekimori-cli protocols`, this README, `examples/`), which normal and abnormal cases to choose,
+and to run it with `sekimori-cli run` until every step passes.
+
+- Claude Code: copy the `sekimori-scenario` folder into `.claude\skills\` of the folder you work in
+  (or `%USERPROFILE%\.claude\skills\` for every folder), and keep `sekimori-cli.exe`, this README
+  and `examples` where the AI can read them (the unzipped folder). Then ask, for example, "write
+  a scenario that tests our PLC's SLMP".
+- claude.ai: zip the `sekimori-scenario` folder and upload it from your skills list
+  (https://claude.ai/customize/skills/yours). There the AI cannot run `sekimori-cli.exe` (it is a
+  Windows program): attach this README and the protocol's example to the chat, run the scenario
+  yourself, and paste the result back.
 
 ## Scenarios
 

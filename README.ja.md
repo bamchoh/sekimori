@@ -31,6 +31,7 @@ ctest --test-dir build -C Release
 ```
 sekimori.exe [--workspace フォルダ] [--server サーバー.yaml] [--lang ja|en]
 sekimori-cli.exe run <シナリオ.yaml> [--json] [--verbose]
+sekimori-cli.exe protocols [名前]
 ```
 
 言語の既定は環境変数 `SEKIMORI_LANG`、なければ OS の言語です。ウィンドウにも切り替えのボタンがあります。
@@ -40,6 +41,14 @@ sekimori-cli.exe run <シナリオ.yaml> [--json] [--verbose]
   - ウィンドウの裏で、HTTP API を 127.0.0.1 の空いているポートで受けます。ウィンドウだけが使います。ほかのアドレスでは待ち受けません。
   - `SEKIMORI_DEVTOOLS=1` で開発者ツールを開けます。
 - `sekimori-cli.exe run` はシナリオを実行して合否を出します。すべてのステップが合格したときだけ終了コードが 0 なので、CI でも使えます。`--json` を付けると、送受信のバイト列を含む結果を JSON で出します。
+- `sekimori-cli.exe protocols` は、各プロトコルが受け付けるもの（キー・エリアとその大きさ・関数・故障）を JSON で出します（`GET /api/protocols` と同じ）。`protocols slmp` なら 1 つだけ出します。
+
+### AI にシナリオを書かせる
+
+`skills/sekimori-scenario/SKILL.md`（リポジトリでは `.claude/skills/sekimori-scenario/`）は、AI にシナリオの書き方を教える SKILL です。何を聞くか、どこで調べるか（`sekimori-cli protocols`・README・`examples/`）、どんな正常系と異常系を選ぶか、`sekimori-cli run` で全部合格するまで直すことが書いてあります。
+
+- Claude Code: `sekimori-scenario` のフォルダを、作業するフォルダの `.claude\skills\`（どのフォルダでも使うなら `%USERPROFILE%\.claude\skills\`）にコピーします。`sekimori-cli.exe`・README・`examples` は、AI が読める場所（zip を展開したフォルダ）に置いておきます。あとは「うちの PLC の SLMP を試すシナリオを書いて」のように頼みます。
+- claude.ai: `sekimori-scenario` のフォルダを zip にして、スキルの一覧（https://claude.ai/customize/skills/yours）からアップロードします。claude.ai の AI は `sekimori-cli.exe`（Windows のプログラム）を実行できないので、README とそのプロトコルの例をチャットに添付し、シナリオは手元で実行して、結果を貼って返してください。
 
 故障は、ファンクション・ユニットのほか、エリアとアドレスでも対象を絞れます（`area: holding_registers, address: 100..109` なら、40101〜40110 のどれかを読み書きする要求だけ）。シナリオの書き方、故障の種類、クライアントが要求を終える条件は [README.md](README.md) にあります。例は `examples/` にあります。
 
