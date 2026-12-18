@@ -91,11 +91,15 @@ export default function App() {
     loadFiles();
     api.server().then(setServer).catch(() => {});
     api.log(0).then((r) => addLog(r.entries)).catch(() => {});
+  }, [loadFiles, addLog]);
+
+  // The protocols' field labels come in the language asked for: ask again when it changes.
+  useEffect(() => {
     api
       .protocols()
       .then((list) => list.length && setProtocols(list))
       .catch(() => {});
-  }, [loadFiles, addLog]);
+  }, [lang]);
 
   // Live events. When the socket is down, poll instead.
   useEffect(() => {

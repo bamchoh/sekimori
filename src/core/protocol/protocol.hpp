@@ -113,6 +113,25 @@ struct ServerSettings {
   OpenPeer open_peer;                     // may be empty (the built-in target of a scenario)
 };
 
+// A protocol key the form shows as a field (GET /api/protocols tells the UI). Keys without one
+// (lists and maps such as tags) are written in the YAML or have an editor of their own.
+// Labels are made with tr() when the fields are asked for, so they follow the request's language.
+struct KeyField {
+  enum class Kind { Number, Choice, Switch, Text };
+  std::string name;
+  Kind kind = Kind::Number;
+  std::string label;
+  std::string hint;  // Number / Text: shown in the empty box (the default, or "any")
+  std::vector<std::pair<std::string, std::string>> choices;  // Choice: value, label; the first is the default
+  std::int64_t min = 0, max = 0;  // Number (min == max: no limit)
+  bool on = false;                // Switch: the value when the key is left out
+};
+
+KeyField number_field(std::string name, std::string label, std::int64_t min, std::int64_t max, std::string hint);
+KeyField choice_field(std::string name, std::string label, std::vector<std::pair<std::string, std::string>> choices);
+KeyField switch_field(std::string name, std::string label, bool on);
+KeyField text_field(std::string name, std::string label, std::string hint);
+
 // How the UI shows the values: by address in a few big areas, or as a list of named tags.
 enum class AddressStyle { Registers, Tags };
 
@@ -133,6 +152,9 @@ class Protocol {
   // and reading them. A missing key takes the protocol's default.
   virtual std::vector<std::string> client_keys() const { return {}; }
   virtual std::vector<std::string> server_keys() const { return {}; }
+  // The keys above that the form shows as fields, in the order shown. Only keys in the lists above.
+  virtual std::vector<KeyField> client_fields() const { return {}; }
+  virtual std::vector<KeyField> server_fields() const { return {}; }
   virtual OptionsPtr parse_client_options(const YAML::Node& scenario) const = 0;
   virtual OptionsPtr parse_server_options(const YAML::Node& server) const = 0;
 

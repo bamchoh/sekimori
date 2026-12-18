@@ -541,6 +541,10 @@ class KeyenceKvProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {}; }
   std::vector<std::string> server_keys() const override { return {"model_code"}; }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::text_field("model_code", tr("Model code"), "55")};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node&) const override { return std::make_shared<protocol::Options>(); }
   protocol::OptionsPtr parse_server_options(const YAML::Node& node) const override {

@@ -6,7 +6,7 @@ import { DataEditor } from "./DataEditor";
 import { EndpointEditor } from "./EndpointEditor";
 import { FaultList } from "./FaultList";
 import { Select } from "./Fields";
-import { NumberKeys, isNumberKey } from "./ProtocolKeys";
+import { KeyFields, shownKeys } from "./ProtocolKeys";
 import { SimulateList } from "./SimulateList";
 import { TagsEditor } from "./TagsEditor";
 import { findProtocol, useProtocols } from "../protocols";
@@ -17,7 +17,7 @@ export function ServerFileForm(props: { value: ServerConfig; onChange: (s: Serve
   const protocols = useProtocols();
   const s = props.value;
   const protocol = findProtocol(protocols, s.protocol);
-  const ownKeys = protocol.server_keys.filter((k) => !isNumberKey(k));
+  const ownKeys = protocol.server_keys.filter((k) => !shownKeys(protocol.server_fields).has(k));
   const set = (patch: Partial<ServerConfig>) => props.onChange({ ...s, ...patch });
   return (
     <div className="form">
@@ -32,7 +32,7 @@ export function ServerFileForm(props: { value: ServerConfig; onChange: (s: Serve
             fallback={protocols[0]?.name}
             onChange={(v) => set({ protocol: v, listen: fitEndpoint(s.listen, protocol, findProtocol(protocols, v), false, true) })}
           />
-          <NumberKeys server keys={protocol.server_keys} values={s} onChange={(k, v) => set({ [k]: v })} />
+          <KeyFields fields={protocol.server_fields} values={s} onChange={(k, v) => set({ [k]: v })} />
         </div>
         {ownKeys.length > 0 && <p className="note">{t("form.protocolKeys", ownKeys.join(", "))}</p>}
         <EndpointEditor allowBuiltin={false} transports={protocol.transports} defaultPort={protocol.default_port} value={s.listen} onChange={(e) => set({ listen: e })} />

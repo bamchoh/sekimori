@@ -744,6 +744,24 @@ class MemlinkProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"frame", "code", "mode", "station", "checksum", "crlf"}; }
   std::vector<std::string> server_keys() const override { return {"frame", "code", "mode", "station", "checksum", "crlf"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::choice_field("frame", tr("Frame"), {{"ethernet", "Ethernet"}, {"serial", tr("Serial")}}),
+      protocol::choice_field("code", tr("Code"), {{"ascii", "ASCII"}, {"binary", "Binary"}}),
+      protocol::choice_field("mode", tr("Mode"), {{"extended", tr("Extended")}, {"compatible", tr("Compatible")}}),
+      protocol::number_field("station", tr("Station"), 0, 31, tr("none")),
+      protocol::switch_field("checksum", tr("Checksum"), true),
+      protocol::switch_field("crlf", tr("CR LF at the end"), true)};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::choice_field("frame", tr("Frame"), {{"ethernet", "Ethernet"}, {"serial", tr("Serial")}}),
+      protocol::choice_field("code", tr("Code"), {{"ascii", "ASCII"}, {"binary", "Binary"}}),
+      protocol::choice_field("mode", tr("Mode"), {{"extended", tr("Extended")}, {"compatible", tr("Compatible")}}),
+      protocol::number_field("station", tr("Station"), 0, 31, tr("none")),
+      protocol::switch_field("checksum", tr("Checksum"), true),
+      protocol::switch_field("crlf", tr("CR LF at the end"), true)};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<Link>();

@@ -628,6 +628,21 @@ class FaM3Protocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"frame", "station", "cpu", "checksum", "cr"}; }
   std::vector<std::string> server_keys() const override { return {"frame", "station", "checksum", "cr"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::choice_field("frame", tr("Frame"), {{"ethernet", "Ethernet"}, {"serial", tr("Serial")}}),
+      protocol::number_field("station", tr("Station"), 1, 32, "1"),
+      protocol::number_field("cpu", tr("CPU"), 1, 4, "1"),
+      protocol::switch_field("checksum", tr("Checksum"), false),
+      protocol::switch_field("cr", tr("CR at the end"), true)};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::choice_field("frame", tr("Frame"), {{"ethernet", "Ethernet"}, {"serial", tr("Serial")}}),
+      protocol::number_field("station", tr("Station"), 1, 32, "1"),
+      protocol::switch_field("checksum", tr("Checksum"), false),
+      protocol::switch_field("cr", tr("CR at the end"), true)};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<Link>();

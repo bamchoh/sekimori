@@ -619,6 +619,15 @@ class MewtocolProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"unit"}; }
   std::vector<std::string> server_keys() const override { return {"unit", "model_code"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::number_field("unit", tr("Station"), 1, 99, "1")};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::number_field("unit", tr("Station"), 1, 99, tr("any")),
+      protocol::text_field("model_code", tr("Model code"), "20")};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

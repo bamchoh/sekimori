@@ -518,6 +518,14 @@ class CompowayFProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"node"}; }
   std::vector<std::string> server_keys() const override { return {"node"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::number_field("node", tr("Node"), 0, 99, "1")};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::number_field("node", tr("Node"), 0, 99, tr("any"))};
+  }
 
   protocol::OptionsPtr parse_client_options(const YAML::Node& root) const override {
     auto o = std::make_shared<ClientConfig>();

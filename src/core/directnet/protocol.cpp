@@ -692,6 +692,16 @@ class DirectNetProtocol : public protocol::Protocol {
 
   std::vector<std::string> client_keys() const override { return {"station", "mode"}; }
   std::vector<std::string> server_keys() const override { return {"station", "mode"}; }
+  std::vector<protocol::KeyField> client_fields() const override {
+    return {
+      protocol::number_field("station", tr("Station"), 1, 90, "1"),
+      protocol::choice_field("mode", tr("Mode"), {{"hex", "HEX"}, {"ascii", "ASCII"}})};
+  }
+  std::vector<protocol::KeyField> server_fields() const override {
+    return {
+      protocol::number_field("station", tr("Station"), 1, 90, tr("any")),
+      protocol::choice_field("mode", tr("Mode"), {{"hex", "HEX"}, {"ascii", "ASCII"}})};
+  }
 
   static bool ascii_of(const YAML::Node& n) {
     std::string m = text(n, "mode");
