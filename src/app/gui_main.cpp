@@ -23,6 +23,7 @@
 #include <webview/webview.h>
 
 #include "backend.hpp"
+#include "resource.h"
 #include "i18n.hpp"
 
 namespace {
@@ -89,6 +90,28 @@ LRESULT CALLBACK offscreen_window(int code, WPARAM wp, LPARAM lp) {
 // a hidden window gives its place in front to the one behind it (Explorer, when sekimori was
 // started from there), and Windows does not let a program take it back later.
 bool g_shown = false;
+
+// The application icon (sekimori.rc) on the title bar, the taskbar and Alt+Tab. The window class
+// is webview's, so the icon is set on the window and its class here.
+void set_icon(HWND hwnd) {
+  if (!hwnd) return;
+  HINSTANCE inst = GetModuleHandleW(nullptr);
+  auto load = [&](int metric_x, int metric_y) {
+    return static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(IDI_SEKIMORI), IMAGE_ICON,
+                                         GetSystemMetrics(metric_x), GetSystemMetrics(metric_y),
+                                         LR_DEFAULTCOLOR | LR_SHARED));
+  };
+  HICON big = load(SM_CXICON, SM_CYICON);
+  HICON small_icon = load(SM_CXSMICON, SM_CYSMICON);
+  if (big) {
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
+    SetClassLongPtrW(hwnd, GCLP_HICON, reinterpret_cast<LONG_PTR>(big));
+  }
+  if (small_icon) {
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small_icon));
+    SetClassLongPtrW(hwnd, GCLP_HICONSM, reinterpret_cast<LONG_PTR>(small_icon));
+  }
+}
 
 void show_centered(HWND hwnd) {
   if (!hwnd || g_shown) return;
@@ -171,6 +194,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     w.set_size(1440, 900, WEBVIEW_HINT_NONE);
     HWND hwnd = nullptr;
     if (auto r = w.window(); r.ok()) hwnd = static_cast<HWND>(r.value());
+    set_icon(hwnd);
     // On the screen when the page has drawn (the page calls __sekimoriShown), or after 5 s at the
     // latest so a slow page still shows its window.
     w.bind("__sekimoriShown", [&](const std::string&) -> std::string {

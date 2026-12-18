@@ -75,11 +75,14 @@ target_compile_definitions(sekimori_backend PUBLIC SEKIMORI_VERSION="${PROJECT_V
 
 # sekimori-cli: run scenarios (CI), serve the UI for UI development.
 add_executable(sekimori-cli app/cli_main.cpp)
+if(WIN32)
+  target_sources(sekimori-cli PRIVATE app/sekimori.rc)
+endif()
 target_link_libraries(sekimori-cli PRIVATE sekimori_backend)
 
 # sekimori: the UI in a WebView2 window. Windows only.
 if(WIN32)
-  add_executable(sekimori WIN32 app/gui_main.cpp)
+  add_executable(sekimori WIN32 app/gui_main.cpp app/sekimori.rc)
   target_link_libraries(sekimori PRIVATE sekimori_backend webview::core shell32 ole32)
   target_compile_definitions(sekimori PRIVATE UNICODE _UNICODE)
 endif()
