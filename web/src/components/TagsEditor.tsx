@@ -1,6 +1,6 @@
 // A tag protocol's tags (EtherNet/IP: `tags: { Speed: REAL, Counts: "DINT[10]" }`), as a grid:
 // one header line, then one row per tag.
-// Structures (`types:`) are written in the YAML; their names are offered as tag types here.
+// Structures (`types:`, StructsEditor) are offered as tag types here.
 import { useT } from "../i18n";
 import { newTagName, tagTypeChoices, tagRows, tagsFromRows, type TagRow } from "../tags";
 import { IconButton, TrashIcon } from "./Fields";
