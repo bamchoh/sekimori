@@ -28,6 +28,8 @@
 #include <cctype>
 #include <cstdio>
 
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -48,43 +50,9 @@ constexpr std::uint32_t kVWords = 65535;  // V0..V177776 (the address is V + 1, 
 constexpr std::uint32_t kMaxBytes = 65535;
 constexpr std::uint32_t kRead = 0, kWrite = 1;  // fault functions
 
-std::string hex_text(std::uint64_t v, int chars) {
-  char buf[24];
-  std::snprintf(buf, sizeof buf, "%0*llX", chars, static_cast<unsigned long long>(v));
-  std::string s = buf;
-  return s.substr(s.size() - static_cast<std::size_t>(chars));
-}
-
-int hex_digit(std::uint8_t c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  return -1;
-}
-
-std::optional<std::uint32_t> hex_at(const Bytes& b, std::size_t at, std::size_t n) {
-  std::uint32_t v = 0;
-  for (std::size_t i = 0; i < n; ++i) {
-    int d = hex_digit(b[at + i]);
-    if (d < 0) return std::nullopt;
-    v = v * 16 + static_cast<std::uint32_t>(d);
-  }
-  return v;
-}
-
-std::uint8_t xor_of(const Bytes& b, std::size_t from, std::size_t to) {
-  std::uint8_t x = 0;
-  for (std::size_t i = from; i < to; ++i) x ^= b[i];
-  return x;
-}
-
 void append_lrc(Bytes& out, std::uint8_t lrc, bool ascii) {
-  if (ascii) {
-    std::string t = hex_text(lrc, 2);
-    out.insert(out.end(), t.begin(), t.end());
-  } else {
-    out.push_back(lrc);
-  }
+  if (ascii) put_hex(out, lrc, 2);
+  else out.push_back(lrc);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -150,7 +118,7 @@ Bytes encode_block(const Bytes& data, bool last, bool ascii) {
   } else {
     out.insert(out.end(), data.begin(), data.end());
   }
-  const std::uint8_t lrc = xor_of(out, 1, out.size());
+  const std::uint8_t lrc = xor8(out, 1, out.size());
   out.push_back(last ? ETX : ETB);
   append_lrc(out, lrc, ascii);
   return out;
@@ -174,13 +142,13 @@ BlockCheck read_block(const Bytes& b, std::uint32_t n, bool last, bool ascii, st
   length = 1 + wire + 1 + (ascii ? 2 : 1);
   if (b.size() < length) return BlockCheck::NeedMore;
   if (b[0] != STX || b[1 + wire] != (last ? ETX : ETB)) return BlockCheck::Bad;
-  const std::uint8_t lrc = xor_of(b, 1, 1 + wire);
+  const std::uint8_t lrc = xor8(b, 1, 1 + wire);
   if (ascii) {
-    auto got = hex_at(b, 2 + wire, 2);
+    auto got = get_hex(b, 2 + wire, 2);
     if (!got || *got != lrc) return BlockCheck::Bad;
     data.clear();
     for (std::size_t i = 0; i < n; ++i) {
-      auto v = hex_at(b, 1 + 2 * i, 2);
+      auto v = get_hex(b, 1 + 2 * i, 2);
       if (!v) return BlockCheck::Bad;
       data.push_back(static_cast<std::uint8_t>(*v));
     }
@@ -302,17 +270,17 @@ class Server : public protocol::ServerBase<SessionState> {
     if (b.size() < length) return false;
     Bytes h(b.begin(), b.begin() + static_cast<std::ptrdiff_t>(length));
     drop(s, length);
-    const std::uint8_t lrc = xor_of(h, 1, 15);
-    const bool lrc_ok = h[15] == ETB && (cfg_.ascii ? hex_at(h, 16, 2) == std::optional<std::uint32_t>(lrc) : h[16] == lrc);
+    const std::uint8_t lrc = xor8(h, 1, 15);
+    const bool lrc_ok = h[15] == ETB && (cfg_.ascii ? get_hex(h, 16, 2) == std::optional<std::uint32_t>(lrc) : h[16] == lrc);
     if (!lrc_ok) {
       info(s, tr("the header's LRC does not match; NAK"));
       reply(s, Bytes{NAK});
       return true;
     }
-    auto slave = hex_at(h, 1, 2);
-    auto address = hex_at(h, 5, 4);
-    auto blocks = hex_at(h, 9, 2);
-    auto partial = hex_at(h, 11, 2);
+    auto slave = get_hex(h, 1, 2);
+    auto address = get_hex(h, 5, 4);
+    auto blocks = get_hex(h, 9, 2);
+    auto partial = get_hex(h, 11, 2);
     const std::uint8_t rw = h[3], type = h[4];
     std::string why;
     if (!slave || !address || !blocks || !partial || (rw != '0' && rw != '8')) why = tr("the header is not DirectNET");
@@ -500,7 +468,7 @@ class Client : public protocol::RequestClient {
                     hex_text(st.address, 4) + hex_text(st.total / kBlock, 2) + hex_text(st.total % kBlock, 2) + "00";
     Bytes out{SOH};
     out.insert(out.end(), t.begin(), t.end());
-    const std::uint8_t lrc = xor_of(out, 1, out.size());
+    const std::uint8_t lrc = xor8(out, 1, out.size());
     out.push_back(ETB);
     append_lrc(out, lrc, cfg_.ascii);
     return out;

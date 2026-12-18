@@ -14,6 +14,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ./build/tests/sekimori_tests
 ./build/tests/sekimori_template_tests
+./build/tests/sekimori_template_ascii_tests
 for f in examples/*-builtin.yaml examples/*-network.yaml; do ./build/src/sekimori-cli run "$f"; done
 (cd web && npx vitest run)
 python3 tools/check_i18n.py
@@ -34,11 +35,14 @@ there). The user decided: no Linux support for users, no opening from a browser.
 - Protocols implement `protocol::Protocol` (`src/core/protocol/protocol.hpp`) and are listed in the
   registry (`src/core/protocol/protocol.cpp`). Nothing outside a protocol's folder names a protocol:
   scenarios, the server host, the API and the UI use only the interface and `/api/protocols`.
-  How to add one: `python3 tools/new_protocol.py name "Title"` copies the working template
-  (`tools/protocol_template`, built and tested as `sekimori_template_tests`); `docs/adding-a-protocol.md`.
-- Servers derive from `protocol::ServerBase` and use the SDK (`FrameCutter`, `ResponseFaults`,
-  `byte_order.hpp`); server tests use `tests/server_kit.hpp`. Do not copy session, log or fault
-  code into a protocol, and do not write local be16/le16/put16 helpers.
+  How to add one: `python3 tools/new_protocol.py [--ascii] name "Title"` copies a working template
+  (`tools/protocol_template`, binary; `tools/protocol_template_ascii`, serial text; built and tested as
+  `sekimori_template_tests` / `sekimori_template_ascii_tests`); `docs/adding-a-protocol.md`.
+- Servers derive from `protocol::ServerBase` and use the SDK (`FrameCutter`, `Delimited`,
+  `ResponseFaults`, `byte_order.hpp`, `hex_text.hpp`, `checksum.hpp`); clients cut with
+  `RequestClient::frames`; server tests use `tests/server_kit.hpp`. Do not copy session, log or
+  fault code into a protocol, and do not write local be16/le16/put16, hex digit, sum/XOR/CRC or
+  line-cutting helpers.
 - A channel belongs to one io_context; its handlers run on that thread.
 - Fault behaviour and the client's end states (ok / exception / timeout / error) are documented in
   README.md. Change the README when they change.

@@ -3,10 +3,16 @@
 #include <doctest/doctest.h>
 
 #include "byte_order.hpp"
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "protocol/server_base.hpp"
 #include "server_kit.hpp"
 
 using namespace sekimori;
+
+namespace {
+Bytes text_bytes(const std::string& s) { return Bytes(s.begin(), s.end()); }
+}  // namespace
 
 TEST_CASE("byte order helpers") {
   Bytes b;
@@ -26,6 +32,72 @@ TEST_CASE("byte order helpers") {
   Bytes neg;
   put_be16(neg, static_cast<std::uint64_t>(-1));
   CHECK(to_hex(neg) == "FF FF");
+}
+
+TEST_CASE("hexadecimal text helpers") {
+  CHECK(hex_text(0x1A, 2) == "1A");
+  CHECK(hex_text(0x1234, 2) == "34");  // the low digits
+  CHECK(hex_text(0xF, 4) == "000F");
+  Bytes out;
+  put_hex(out, 0xBEEF, 4);
+  CHECK(std::string(out.begin(), out.end()) == "BEEF");
+  CHECK(get_hex<std::uint16_t>(std::string("@01ab12"), 3, 4) == 0xAB12);
+  CHECK_FALSE(get_hex(std::string("ab"), 0, 2, HexCase::Upper));
+  CHECK(get_hex(out, 0, 4, HexCase::Upper) == 0xBEEFu);
+  CHECK_FALSE(get_hex(out, 2, 4));  // past the end
+  CHECK_FALSE(get_hex(std::string("1G"), 0, 2));
+  CHECK(hex_digit('f') == 15);
+  CHECK(hex_digit('f', HexCase::Upper) == -1);
+}
+
+TEST_CASE("checksums: the usual check values") {
+  const std::string digits = "123456789";
+  CHECK(crc16_ibm(digits) == 0x4B37);     // CRC-16/MODBUS
+  CHECK(crc16_ibm(digits, 0) == 0xBB3D);  // CRC-16/ARC (DF1)
+  CHECK(crc16_ccitt(digits) == 0x31C3);   // CRC-16/XMODEM
+  CHECK(sum8(digits) == 0xDD);
+  CHECK(xor8(digits) == 0x31);
+  CHECK(lrc8(digits) == 0x23);
+  CHECK(sum8(digits, 1, 3) == '2' + '3');
+  CHECK(xor8(digits, 0, 100) == 0x31);  // to is clamped
+  // Host Link: "@00RD00000001" has the FCS 57.
+  CHECK(hex_text(xor8(std::string("@00RD00000001")), 2) == "57");
+}
+
+TEST_CASE("Delimited: frames that end with a byte") {
+  std::vector<Bytes> frames;
+  std::string error;
+  auto text = [](const Bytes& b) { return std::string(b.begin(), b.end()); };
+
+  protocol::FrameCutter lines(protocol::Delimited("\r", 16));
+  CHECK(lines.feed(text_bytes("AB\rCD"), frames, error));
+  REQUIRE(frames.size() == 1);
+  CHECK(text(frames[0]) == "AB\r");
+  CHECK(lines.feed(text_bytes("\r"), frames, error));
+  CHECK(text(frames[1]) == "CD\r");
+  CHECK_FALSE(lines.feed(Bytes(17, 'x'), frames, error));
+  CHECK(error.find("17 bytes") != std::string::npos);
+
+  frames.clear();
+  protocol::FrameCutter crlf(protocol::Delimited("\r\n", 64).lf_after_cr());
+  CHECK(crlf.feed(text_bytes("A\r\nB\nC\r"), frames, error));
+  REQUIRE(frames.size() == 3);
+  CHECK(text(frames[0]) == "A\r\n");
+  CHECK(text(frames[1]) == "B\n");
+  CHECK(text(frames[2]) == "C\r");
+
+  frames.clear();
+  // STX ... ETX BCC; junk before STX is a frame of its own; an STX before the end starts again.
+  protocol::FrameCutter stx(protocol::Delimited("\x03", 64).starts("\x02").trailer(1).restart());
+  CHECK(stx.feed(text_bytes("zz\x02" "AB\x03"), frames, error));
+  REQUIRE(frames.size() == 1);
+  CHECK(text(frames[0]) == "zz");
+  CHECK(stx.feed(text_bytes("K\x02" "C\x02" "D\x03" "L"), frames, error));
+  REQUIRE(frames.size() == 4);
+  CHECK(text(frames[1]) == "\x02" "AB\x03" "K");
+  CHECK(text(frames[2]) == "\x02" "C");
+  CHECK(text(frames[3]) == "\x02" "D\x03" "L");
+  CHECK(stx.check_datagram(text_bytes("\x02" "AB\x03" "K"), error));
 }
 
 namespace {

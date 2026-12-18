@@ -135,4 +135,27 @@ void RequestClient::fail_all(const std::string& reason) {
   }
 }
 
+
+void RequestClient::frames(FrameCutter& cutter, const Bytes& data, const std::function<void(const Bytes&)>& on_frame) {
+  std::vector<Bytes> cut;
+  std::string error;
+  bool ok = true;
+  if (channel_->is_datagram()) {
+    ok = cutter.check_datagram(data, error);
+    if (ok) cut.push_back(data);
+  } else {
+    ok = cutter.feed(data, cut, error);
+  }
+  for (const auto& f : cut) on_frame(f);
+  if (ok) return;
+  if (!waiting()) {
+    log(LogKind::Error, {}, error);
+    return;
+  }
+  Result r;
+  r.message = error;
+  r.response = data;
+  complete(std::move(r));
+}
+
 }  // namespace sekimori::protocol

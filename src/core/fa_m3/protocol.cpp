@@ -18,6 +18,8 @@
 
 #include <cstdio>
 
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -130,30 +132,17 @@ std::string device_text(const Address& a) {
   return name + buf;
 }
 
-std::string hex4(std::uint16_t w) {
-  char buf[8];
-  std::snprintf(buf, sizeof buf, "%04X", w);
-  return buf;
-}
-
+// FA-M3 writes hexadecimal in upper case only.
 std::optional<std::uint16_t> parse_hex4(const std::string& s) {
-  if (s.size() != 4 || s.find_first_not_of("0123456789ABCDEF") != std::string::npos) return std::nullopt;
-  return static_cast<std::uint16_t>(std::stoul(s, nullptr, 16));
+  if (s.size() != 4) return std::nullopt;
+  return get_hex<std::uint16_t>(s, 0, 4, HexCase::Upper);
 }
-
 std::optional<std::uint32_t> decimal(const std::string& s) {
   if (s.empty() || s.size() > 6 || s.find_first_not_of("0123456789") != std::string::npos) return std::nullopt;
   return static_cast<std::uint32_t>(std::stoul(s));
 }
 
-std::string sum_of(const std::string& s) {
-  unsigned x = 0;
-  for (unsigned char c : s) x += c;
-  char buf[4];
-  std::snprintf(buf, sizeof buf, "%02X", x & 0xFF);
-  return buf;
-}
-
+std::string sum_of(const std::string& s) { return hex_text(sum8(s), 2); }
 // ---------------------------------------------------------------------------------------------
 // Framing, shared by the server and the client
 
@@ -169,17 +158,8 @@ struct Link : protocol::Options {
 // The server takes a line that ends in CR LF, LF or CR; the client waits for the LF of CR LF.
 protocol::FrameCutter make_cutter(const Link& link, bool server) {
   if (!link.serial) {
-    return protocol::FrameCutter([server](const Bytes& b) {
-      for (std::size_t i = 0; i < b.size(); ++i) {
-        if (b[i] == '\n') return protocol::Measured::frame(i + 1);
-        if (b[i] == '\r' && server) {
-          if (i + 1 < b.size() && b[i + 1] == '\n') return protocol::Measured::frame(i + 2);
-          return protocol::Measured::frame(i + 1);
-        }
-      }
-      if (b.size() > kMaxLine) return protocol::Measured::bad(tr("a line of {0} bytes without an end; discarded", b.size()));
-      return protocol::Measured::need_more();
-    });
+    // The server also takes a bare CR as the end of a request.
+    return protocol::FrameCutter(protocol::Delimited(server ? "\r\n" : "\n", kMaxLine).lf_after_cr());
   }
   const bool cr = link.cr;
   return protocol::FrameCutter([cr](const Bytes& b) {
@@ -282,7 +262,7 @@ Answer process(protocol::Memory& m, const std::string& text) {
     if (!c->write) {
       if (t.size() != 2) return fail_with(err::command);
       for (std::uint32_t i = 0; i < *n; ++i) {
-        if (c->words) ans.data += hex4(get_word(m, *a, a->index + i * step));
+        if (c->words) ans.data += hex_text(get_word(m, *a, a->index + i * step), 4);
         else ans.data += m.get(a->device, a->index + i) ? '1' : '0';
       }
       return ans;
@@ -342,7 +322,7 @@ Answer process(protocol::Memory& m, const std::string& text) {
       if (c->words) set_word(m, a, a.index, v);
       else m.set(a.device, a.index, v);
     } else if (c->words) {
-      ans.data += hex4(get_word(m, a, a.index));
+      ans.data += hex_text(get_word(m, a, a.index), 4);
     } else {
       ans.data += m.get(a.device, a.index) ? '1' : '0';
     }
@@ -493,24 +473,7 @@ class Client : public protocol::RequestClient {
   }
 
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:
@@ -703,7 +666,7 @@ class FaM3Protocol : public protocol::Protocol {
         step->text += device_text(items[i].first);
         if (read) continue;
         if (words) {
-          step->text += "," + hex4(word_value(items[i].second));
+          step->text += "," + hex_text(word_value(items[i].second), 4);
         } else {
           step->text += integer_in(items[i].second, "value", 0, 1) ? ",1" : ",0";
         }
@@ -729,7 +692,7 @@ class FaM3Protocol : public protocol::Protocol {
     std::uint32_t count = 0;
     auto add = [&](const YAML::Node& x) {
       if (words) {
-        data += hex4(word_value(x));
+        data += hex_text(word_value(x), 4);
       } else {
         data += integer_in(x, "value", 0, 1) ? '1' : '0';
       }

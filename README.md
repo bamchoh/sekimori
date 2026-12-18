@@ -995,7 +995,8 @@ Messages come in the language of `?lang=ja|en` or the `Accept-Language` header.
 - `src/core/protocol` the interface every protocol implements, the registry, typed values
   (`Memory`), and the SDK protocols are built on (`ServerBase`, `FrameCutter`, `RequestClient`).
   Adding a protocol: `python3 tools/new_protocol.py name "Title"` starts one from a working
-  template; [docs/adding-a-protocol.md](docs/adding-a-protocol.md) explains each part
+  template (`--ascii` for a serial text protocol); [docs/adding-a-protocol.md](docs/adding-a-protocol.md)
+  explains each part
 - `src/core/modbus` PDUs, framing, server, client; `protocol.*` plugs them into the interface
 - `src/core/fault.*` fault rules
 - `src/core/scenario` YAML, runner, verdicts

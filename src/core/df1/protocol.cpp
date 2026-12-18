@@ -33,6 +33,8 @@
 #include <map>
 
 #include "byte_order.hpp"
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -129,32 +131,16 @@ std::vector<protocol::AreaInfo> areas_of(const std::vector<File>& files) {
   return out;
 }
 
-std::string hex2(std::uint32_t v) {
-  char buf[8];
-  std::snprintf(buf, sizeof buf, "%02X", v & 0xFF);
-  return buf;
-}
-
 // ---------------------------------------------------------------------------------------------
 // Link layer
 
 enum class Check { Crc, Bcc };
 
+// CRC-16 over the application data and ETX.
 std::uint16_t crc16(const Bytes& app) {
-  std::uint16_t crc = 0;
-  auto add = [&](std::uint8_t b) {
-    crc ^= b;
-    for (int i = 0; i < 8; ++i) crc = (crc & 1) ? static_cast<std::uint16_t>((crc >> 1) ^ 0xA001) : static_cast<std::uint16_t>(crc >> 1);
-  };
-  for (auto b : app) add(b);
-  add(ETX);
-  return crc;
-}
-
-std::uint8_t bcc(const Bytes& app) {
-  std::uint8_t sum = 0;
-  for (auto b : app) sum = static_cast<std::uint8_t>(sum + b);
-  return static_cast<std::uint8_t>(-sum);
+  Bytes b = app;
+  b.push_back(ETX);
+  return crc16_ibm(b, 0);
 }
 
 std::size_t check_size(Check c) { return c == Check::Crc ? 2 : 1; }
@@ -170,7 +156,7 @@ Bytes frame_of(const Bytes& app, Check check) {
   if (check == Check::Crc) {
     put_le16(out, crc16(app));
   } else {
-    out.push_back(bcc(app));
+    out.push_back(lrc8(app));
   }
   return out;
 }
@@ -232,7 +218,7 @@ std::optional<Bytes> app_of(const Bytes& f, Check check) {
   }
   if (check == Check::Crc) {
     if (get_le16(f, f.size() - 2) != crc16(app)) return std::nullopt;
-  } else if (f.back() != bcc(app)) {
+  } else if (f.back() != lrc8(app)) {
     return std::nullopt;
   }
   return app;
@@ -301,9 +287,9 @@ std::string status_text(std::uint8_t s, std::uint8_t e) {
       switch (e) {
         case 0x06: return tr("EXT STS 06: address does not point to something usable");
         case 0x07: return tr("EXT STS 07: file is wrong size");
-        default: return tr("EXT STS {0}", hex2(e));
+        default: return tr("EXT STS {0}", hex_text(e, 2));
       }
-    default: return tr("STS {0}", hex2(s));
+    default: return tr("STS {0}", hex_text(s, 2));
   }
 }
 
@@ -595,24 +581,7 @@ class Client : public protocol::RequestClient {
   }
 
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:
@@ -675,7 +644,7 @@ class Client : public protocol::RequestClient {
   void read(const Step& step, const Bytes& app, protocol::Result& r) {
     const std::uint8_t cmd = app[2], s = app[3];
     if (cmd != (step.cmd | 0x40)) {
-      r.message = tr("the answer's command is {0}, expected {1}", hex2(cmd), hex2(step.cmd | 0x40));
+      r.message = tr("the answer's command is {0}, expected {1}", hex_text(cmd, 2), hex_text(step.cmd | 0x40, 2));
       return;
     }
     if (app[1] != cfg_.node) {

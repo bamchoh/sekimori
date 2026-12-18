@@ -35,6 +35,8 @@
 #include <cstdio>
 
 #include "byte_order.hpp"
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -81,34 +83,11 @@ std::size_t route_chars(Kind k) {
   }
   return 0;
 }
-std::string hex_text(std::uint32_t v, int width) {
-  char buf[16];
-  std::snprintf(buf, sizeof buf, "%0*X", width, v);
-  return buf;
-}
 
+// The MC protocol writes hexadecimal in upper case only.
 std::optional<std::uint32_t> parse_hex_text(const std::string& s, std::size_t at, std::size_t n) {
-  if (at + n > s.size() || n == 0) return std::nullopt;
-  std::uint32_t v = 0;
-  for (std::size_t i = 0; i < n; ++i) {
-    char c = s[at + i];
-    int d = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-    if (d < 0) return std::nullopt;
-    v = v * 16 + static_cast<std::uint32_t>(d);
-  }
-  return v;
-}
-
-std::string sum_text(const std::string& s) {
-  unsigned x = 0;
-  for (unsigned char c : s) x += c;
-  return hex_text(x & 0xFF, 2);
-}
-
-std::uint8_t sum_bytes(const Bytes& b) {
-  unsigned x = 0;
-  for (auto c : b) x += c;
-  return static_cast<std::uint8_t>(x);
+  if (n == 0) return std::nullopt;
+  return get_hex(s, at, n, HexCase::Upper);
 }
 
 bool starts(std::uint8_t c) { return c == ENQ || c == STX || c == ACK || c == NAK || c == DLE; }
@@ -164,8 +143,8 @@ std::optional<Bytes> unwrap5(const Bytes& b, bool sum, std::string& error) {
   }
   if (sum) {
     std::string got(b.end() - 2, b.end());
-    if (got != hex_text(sum_bytes(payload), 2)) {
-      error = tr("the sum check {0} does not match ({1})", got, hex_text(sum_bytes(payload), 2));
+    if (got != hex_text(sum8(payload), 2)) {
+      error = tr("the sum check {0} does not match ({1})", got, hex_text(sum8(payload), 2));
       return std::nullopt;
     }
   }
@@ -194,7 +173,7 @@ Bytes wrap5(const Bytes& route, const Bytes& body, bool sum) {
   out.push_back(DLE);
   out.push_back(ETX);
   if (sum) {
-    std::string s = hex_text(sum_bytes(payload), 2);
+    std::string s = hex_text(sum8(payload), 2);
     out.insert(out.end(), s.begin(), s.end());
   }
   return out;
@@ -204,7 +183,7 @@ Bytes wrap5(const Bytes& route, const Bytes& body, bool sum) {
 Bytes build4(std::uint8_t ctrl, const std::string& head, const std::string& text, bool sum) {
   std::string s = head + text;
   if (ctrl == STX) s.push_back(static_cast<char>(ETX));
-  if (sum && (ctrl == ENQ || ctrl == STX)) s += sum_text(s);
+  if (sum && (ctrl == ENQ || ctrl == STX)) s += hex_text(sum8(s), 2);
   Bytes out{ctrl};
   out.insert(out.end(), s.begin(), s.end());
   out.push_back(CR);
@@ -395,7 +374,7 @@ class Server : public protocol::ServerBase<SessionState> {
     Bytes data;
     std::string body_text = text.substr(head_len);
     if (cfg_.sum) {
-      if (body_text.size() < 2 || body_text.substr(body_text.size() - 2) != sum_text(text.substr(0, text.size() - 2))) {
+      if (body_text.size() < 2 || body_text.substr(body_text.size() - 2) != hex_text(sum8(text, 0, text.size() - 2), 2)) {
         code = qna ? slmp::end::content : end1c::sum;
       }
       if (body_text.size() >= 2) body_text.resize(body_text.size() - 2);
@@ -551,24 +530,7 @@ class Client : public protocol::RequestClient {
   }
 
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:
@@ -665,7 +627,7 @@ class Client : public protocol::RequestClient {
       return;
     }
     if (cfg_.sum) {
-      if (rest.size() < 3 || rest.substr(rest.size() - 2) != sum_text(text.substr(0, text.size() - 2))) {
+      if (rest.size() < 3 || rest.substr(rest.size() - 2) != hex_text(sum8(text, 0, text.size() - 2), 2)) {
         r.message = tr("the sum check does not match the answer");
         return;
       }

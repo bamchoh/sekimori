@@ -19,6 +19,8 @@
 
 #include <cstdio>
 
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -103,12 +105,8 @@ std::optional<std::uint32_t> decimal(const std::string& s) {
   return static_cast<std::uint32_t>(std::stoul(s));
 }
 
-int hex_digit(char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return -1;
-}
-
+// MEWTOCOL writes hexadecimal in upper case only.
+int hex_digit(char c) { return sekimori::hex_digit(static_cast<unsigned char>(c), HexCase::Upper); }
 // A contact number on the wire: "010F" (X Y R L: word and bit) or "0005" (T, C).
 std::optional<std::uint32_t> wire_contact(const Device& d, const std::string& s) {
   if (s.size() != 4) return std::nullopt;
@@ -142,23 +140,10 @@ std::optional<std::uint16_t> hex_word(const std::string& s, std::size_t at) {
   return static_cast<std::uint16_t>((d[0] << 4 | d[1]) | (d[2] << 4 | d[3]) << 8);
 }
 
-std::string bcc(const std::string& s) {
-  unsigned x = 0;
-  for (unsigned char c : s) x ^= c;
-  char buf[4];
-  std::snprintf(buf, sizeof buf, "%02X", x & 0xFF);
-  return buf;
-}
-
+std::string bcc(const std::string& s) { return hex_text(xor8(s), 2); }
 // A frame is a line up to CR.
 protocol::FrameCutter make_cutter() {
-  return protocol::FrameCutter([](const Bytes& b) {
-    for (std::size_t i = 0; i < b.size(); ++i) {
-      if (b[i] == '\r') return protocol::Measured::frame(i + 1);
-    }
-    if (b.size() > kMaxFrame) return protocol::Measured::bad(tr("a line of {0} bytes without an end; discarded", b.size()));
-    return protocol::Measured::need_more();
-  });
+  return protocol::FrameCutter(protocol::Delimited("\r", kMaxFrame));
 }
 
 std::string line_text(const Bytes& frame) {
@@ -429,24 +414,7 @@ class Client : public protocol::RequestClient {
   }
 
   void on_data(const Bytes& data) override {
-    std::vector<Bytes> frames;
-    std::string error;
-    bool ok = true;
-    if (channel_->is_datagram()) {
-      ok = cutter_.check_datagram(data, error);
-      if (ok) frames.push_back(data);
-    } else {
-      ok = cutter_.feed(data, frames, error);
-    }
-    for (auto& f : frames) on_frame(f);
-    if (ok) return;
-    if (!waiting()) {
-      log(LogKind::Error, {}, error);
-      return;
-    }
-    protocol::Result r;
-    r.message = error;
-    complete(std::move(r));
+    frames(cutter_, data, [&](const Bytes& f) { on_frame(f); });
   }
 
  private:

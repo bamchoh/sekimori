@@ -1,0 +1,51 @@
+# Example ASCII protocol against the built-in server, with no serial port.
+# Run: sekimori-cli run examples/example-ascii-builtin.yaml
+name: Example ASCII - normal and abnormal cases
+protocol: example-ascii
+target: { type: builtin }
+station: 1
+timeout_ms: 300
+
+server:
+  station: 1
+  data:
+    words: { 100: [100, 200, 300] }
+
+steps:
+  - name: read words
+    request: { read: 100, count: 3 }
+    expect: { status: ok, values: [100, 200, 300], max_ms: 100 }
+
+  - name: write then read back
+    request: { write: 200, values: [0x1234, -1] }
+  - request: { read: 200, count: 2 }
+    expect: { values: [0x1234, 65535] }
+
+  - name: past the end is status 02
+    request: { read: 65535, count: 2 }
+    expect: { status: exception, exception: 2 }
+
+  - name: the server answers with an error on purpose
+    request: { read: 100 }
+    faults: [ { action: exception, exception_code: 9 } ]
+    expect: { status: exception, exception: 9 }
+
+  - name: no answer is a timeout
+    request: { read: 100 }
+    faults: [ { action: no_response, area: words, address: 100 } ]
+    expect: { status: timeout }
+
+  - name: an answer from another station is an error
+    request: { read: 100 }
+    faults: [ { action: wrong_unit } ]
+    expect: { status: error }
+
+  - name: a wrong FCS is an error
+    request: { read: 100 }
+    faults: [ { action: bad_checksum } ]
+    expect: { status: error }
+
+  - name: an answer cut short makes the client wait for its CR, then a timeout
+    request: { read: 100 }
+    faults: [ { action: truncate } ]
+    expect: { status: timeout }

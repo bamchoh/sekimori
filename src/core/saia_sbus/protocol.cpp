@@ -32,6 +32,8 @@
 #include <ctime>
 
 #include "byte_order.hpp"
+#include "checksum.hpp"
+#include "hex_text.hpp"
 #include "i18n.hpp"
 #include "protocol/request_client.hpp"
 #include "protocol/server_base.hpp"
@@ -70,18 +72,12 @@ const Command kCommands[] = {
     {"write_timers", cmd::wr_timer},      {"read_status", cmd::rd_status_own},   {"read_station", cmd::rd_station},
 };
 
-std::string hex2(std::uint32_t v) {
-  char buf[8];
-  std::snprintf(buf, sizeof buf, "%02X", v & 0xFF);
-  return buf;
-}
-
 std::string command_text(std::uint32_t code) {
   for (const auto& c : kCommands) {
     if (c.code == code) return c.name;
   }
   if (code >= cmd::rd_status_cpu0 && code <= cmd::rd_status_own) return "read_status";
-  return hex2(code);
+  return hex_text(code, 2);
 }
 
 std::string nak_text(std::uint32_t code) {
@@ -94,15 +90,7 @@ std::string nak_text(std::uint32_t code) {
   }
 }
 
-std::uint16_t crc16(const Bytes& b, std::size_t n) {
-  std::uint16_t crc = 0;
-  for (std::size_t i = 0; i < n; ++i) {
-    crc = static_cast<std::uint16_t>(crc ^ (b[i] << 8));
-    for (int k = 0; k < 8; ++k) crc = static_cast<std::uint16_t>(crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1);
-  }
-  return crc;
-}
-
+std::uint16_t crc16(const Bytes& b, std::size_t n) { return crc16_ccitt(b, 0, 0, n); }
 // The areas: what each command reads or writes.
 struct Area {
   const char* name;

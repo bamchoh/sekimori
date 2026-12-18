@@ -3,23 +3,12 @@
 #include <cstdio>
 
 #include "../byte_order.hpp"
+#include "../hex_text.hpp"
 #include "../i18n.hpp"
 
 namespace sekimori::slmp::ascii {
 
 namespace {
-
-int digit(std::uint8_t c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  return -1;
-}
-
-void put_hex(Bytes& out, std::uint32_t v, int width) {
-  static const char* digits = "0123456789ABCDEF";
-  for (int i = width - 1; i >= 0; --i) out.push_back(static_cast<std::uint8_t>(digits[(v >> (4 * i)) & 0xF]));
-}
 
 // The device code as text: the name, padded with '*' ("D*", "ZR").
 std::string code_text(const Device& d) {
@@ -41,7 +30,7 @@ struct In {
     }
     std::uint32_t v = 0;
     for (std::size_t i = 0; i < n; ++i) {
-      int d = digit(t[at + i]);
+      int d = hex_digit(t[at + i]);
       if (d < 0 || d >= base) {
         bad = end::content;
         return 0;
@@ -143,7 +132,7 @@ long frame_length(const Bytes& b, bool response) {
   if (b.size() < len_at + 4) return 0;
   std::uint32_t len = 0;
   for (std::size_t i = 0; i < 4; ++i) {
-    int d = digit(b[len_at + i]);
+    int d = hex_digit(b[len_at + i]);
     if (d < 0) return -1;
     len = len * 16 + static_cast<std::uint32_t>(d);
   }
