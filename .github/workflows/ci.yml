@@ -71,6 +71,8 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item build/src/Release/sekimori.exe, build/src/Release/sekimori-cli.exe, LICENSE, README.md, README.ja.md dist/
           Copy-Item -Recurse examples dist/examples
+          New-Item -ItemType Directory dist/skills | Out-Null
+          Copy-Item -Recurse .claude/skills/sekimori-scenario dist/skills/sekimori-scenario
       - uses: actions/upload-artifact@v4
         with:
           name: sekimori-windows

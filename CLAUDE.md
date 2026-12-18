@@ -27,6 +27,8 @@ CI (`.github/workflows/ci.yml`): Windows MSVC with downloaded libraries (tests, 
 and sekimori-cli with ASan/UBSan to run the tests (the window, `src/app/gui_main.cpp`, is not built
 there). The user decided: no Linux support for users, no opening from a browser.
 
+To write a test scenario (YAML) for a user, follow the skill `.claude/skills/sekimori-scenario/SKILL.md`.
+
 ## Rules
 
 - `src/core` never depends on the UI. Everything the UI does goes through `src/core/http/api.*`.

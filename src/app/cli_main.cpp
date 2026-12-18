@@ -2,6 +2,7 @@
 //
 //   sekimori-cli run <scenario.yaml> [--json] [--verbose]
 //   sekimori-cli serve [--port N] [--workspace DIR] [--server server.yaml]
+//   sekimori-cli protocols [name]
 #include <atomic>
 #include <csignal>
 #include <filesystem>
@@ -17,6 +18,7 @@
 #include "i18n.hpp"
 #include "http/http_server.hpp"
 #include "log_buffer.hpp"
+#include "protocol/protocol.hpp"
 #include "scenario/scenario.hpp"
 #include "scenario/server_host.hpp"
 
@@ -35,6 +37,8 @@ constexpr const char* kUsageEn =
     "  sekimori-cli serve [--port N] [--workspace DIR] [--server server.yaml]\n"
     "      Serve the UI at http://127.0.0.1:N/ (default 8790), for working on the UI.\n"
     "      The UI is normally opened with sekimori.exe.\n"
+    "  sekimori-cli protocols [name]\n"
+    "      Print the protocols as JSON (keys, areas, functions, fault actions), as /api/protocols.\n"
     "  sekimori-cli version\n"
     "\n"
     "Options for every command:\n"
@@ -49,6 +53,8 @@ constexpr const char* kUsageJa =
     "  sekimori-cli serve [--port N] [--workspace フォルダ] [--server サーバー.yaml]\n"
     "      画面を http://127.0.0.1:N/（既定は 8790）で出します。画面の開発用です。\n"
     "      ふだんは sekimori.exe で開きます。\n"
+    "  sekimori-cli protocols [名前]\n"
+    "      プロトコルの定義（キー・エリア・関数・障害）を JSON で出します（/api/protocols と同じ）。\n"
     "  sekimori-cli version\n"
     "\n"
     "どのコマンドにも付けられるもの:\n"
@@ -98,6 +104,27 @@ int cmd_run(const std::vector<std::string>& args) {
     std::cout << sekimori::scenario::to_text(result);
   }
   return result.passed ? 0 : 1;
+}
+
+int cmd_protocols(const std::vector<std::string>& args) {
+  namespace protocol = sekimori::protocol;
+  if (args.size() > 1) {
+    std::cerr << sekimori::tr("unexpected argument: {0}", args[1]) << "\n";
+    return 2;
+  }
+  if (args.size() == 1) {
+    const auto* proto = protocol::find(args[0]);
+    if (!proto) {
+      std::cerr << sekimori::tr("unknown protocol \"{0}\" ({1})", args[0], protocol::protocol_names()) << "\n";
+      return 2;
+    }
+    std::cout << proto->describe().dump(2) << "\n";
+    return 0;
+  }
+  nlohmann::json list = nlohmann::json::array();
+  for (const auto* proto : protocol::protocols()) list.push_back(proto->describe());
+  std::cout << list.dump(2) << "\n";
+  return 0;
 }
 
 int cmd_serve(const std::vector<std::string>& args) {
@@ -177,6 +204,7 @@ int main(int argc, char** argv) {
   args.erase(args.begin());
   if (cmd == "run") return cmd_run(args);
   if (cmd == "serve") return cmd_serve(args);
+  if (cmd == "protocols") return cmd_protocols(args);
   if (cmd == "version" || cmd == "--version") {
     std::cout << "sekimori-cli " SEKIMORI_VERSION "\n";
     return 0;
