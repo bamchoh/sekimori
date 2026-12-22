@@ -285,7 +285,7 @@ not with a real controller).
   an earlier structure; BOOL arrays inside a structure are not supported. In the window, the
   "Structures" card of a server file makes them (name, members with type and array elements, order);
   renaming a structure renames it where it is used. They are laid out as
-  Logix does (BOOL members packed into hidden SINTs, aligned members, size rounded to 4 or 8) and
+  Logix does (BOOL members packed into hidden SINTs, aligned members, arrays on 32-bit boundaries, size rounded to 4 or 8) and
   described by the Template object (class 0x6C), so clients can read and write a whole structure.
   Each member that holds values is its own area, named by its path (`Pump.Speed`,
   `Pump.Faults` with 4 values, `Message.LEN` / `Message.DATA` for a STRING): use those in `data:`,

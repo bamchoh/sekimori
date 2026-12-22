@@ -543,3 +543,32 @@ TEST_CASE("EtherNet/IP starts without UDP discovery when the port is taken") {
   CHECK(host.running());
   host.stop();
 }
+
+// STRUCT_B and the tag MachineSummary of Rockwell's 1756-PM020J, "CIP Services and User-created Tags".
+TEST_CASE("Logix structures: the example of the Data Access manual") {
+  enip::Controller c;
+  c.add_udt("", {});
+  REQUIRE(c.add_udt("STRUCT_B", {{"pilot_on", "BOOL"}, {"hourlyCount", "INT[12]"}, {"rate", "REAL"}}) == "");
+  REQUIRE(c.add_tag("MachineSummary", "STRUCT_B") == "");
+  protocol::Memory m(c.areas());
+  const auto& u = c.udts[1];
+  // members: host SINT @0, BOOL bit 0 @0, INT[12] @4, REAL @0x1C
+  CHECK(to_hex(Bytes(u.template_data.begin(), u.template_data.begin() + 32)) ==
+        "00 00 C2 00 00 00 00 00 00 00 C1 00 00 00 00 00 0C 00 C3 20 04 00 00 00 00 00 CA 00 1C 00 00 00");
+  // attributes 4 (0x1E words), 5 (0x20 bytes) and 2 (4 members); the template is the 0x61 bytes the manual reads
+  auto r = ask(c, m, "03 03 20 6C 25 00 01 01 03 00 04 00 05 00 02 00");
+  CHECK(to_hex(r.data) == "03 00 04 00 00 00 1E 00 00 00 05 00 00 00 20 00 00 00 02 00 00 00 04 00");
+  CHECK(u.template_data.size() == 0x61);
+  {
+    std::lock_guard lock(m.mutex());
+    m.set(static_cast<std::size_t>(m.find("MachineSummary.pilot_on")), 0, 1);
+    for (int i = 0; i < 12; ++i) m.set(static_cast<std::size_t>(m.find("MachineSummary.hourlyCount")), static_cast<std::size_t>(i), i);
+    m.set_real(static_cast<std::size_t>(m.find("MachineSummary.rate")), 0, 1.0);
+  }
+  r = enip::process(m, c, req(0x4C, "MachineSummary", "01 00"), 504);
+  REQUIRE(r.data.size() == 4 + 0x20);
+  CHECK(to_hex(Bytes(r.data.begin() + 4, r.data.end())) ==
+        "01 00 00 00 00 00 01 00 02 00 03 00 04 00 05 00 06 00 07 00 08 00 09 00 0A 00 0B 00 00 00 80 3F");
+  // fewer attributes than the count says
+  CHECK(ask(c, m, "03 03 20 6C 25 00 01 01 03 00 04 00").general == 0x1C);
+}

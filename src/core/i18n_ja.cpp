@@ -413,6 +413,7 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
       {"partial transfer", "一部だけの転送"},
       {"service not supported", "対応していないサービス"},
       {"attribute list error", "属性の一覧のエラー"},
+      {"attribute list too short", "属性の一覧が、指定した数より短いです"},
       {"attribute not supported", "この属性はありません"},
       {"not enough data", "データが足りない"},
       {"too much data", "データが多すぎる"},

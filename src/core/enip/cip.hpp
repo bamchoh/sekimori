@@ -67,6 +67,7 @@ inline constexpr std::uint8_t attribute_list = 0x0A;  // an attribute of the lis
 inline constexpr std::uint8_t not_enough_data = 0x13;
 inline constexpr std::uint8_t attribute_not_supported = 0x14;
 inline constexpr std::uint8_t too_much_data = 0x15;
+inline constexpr std::uint8_t attribute_list_short = 0x1C;  // fewer attributes than it says
 inline constexpr std::uint8_t embedded_failure = 0x1E;
 inline constexpr std::uint8_t general = 0xFF;  // Logix: with an extended status
 inline constexpr std::uint16_t ext_range = 0x2105;  // past the end of the tag

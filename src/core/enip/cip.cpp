@@ -157,7 +157,7 @@ MrReply attribute_list(const MrRequest& req, Value value) {
   const Bytes& d = req.data;
   if (d.size() < 2) return fail(req.service, status::not_enough_data);
   std::size_t n = get_le16(d, 0);
-  if (d.size() < 2 + 2 * n) return fail(req.service, status::not_enough_data);
+  if (d.size() < 2 + 2 * n) return fail(req.service, status::attribute_list_short);
   MrReply r;
   r.service = static_cast<std::uint8_t>(req.service | 0x80);
   put_le16(r.data, static_cast<std::uint32_t>(n));
@@ -345,6 +345,7 @@ std::string status_text(std::uint8_t general, const std::vector<std::uint16_t>& 
     case 0x13: name = tr("not enough data"); break;
     case 0x14: name = tr("attribute not supported"); break;
     case 0x15: name = tr("too much data"); break;
+    case 0x1C: name = tr("attribute list too short"); break;
     case 0x1E: name = tr("embedded service error"); break;
     default: name = tr("general status"); break;
   }

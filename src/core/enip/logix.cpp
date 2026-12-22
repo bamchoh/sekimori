@@ -102,7 +102,7 @@ void Controller::layout(Udt& u) {
       size = sub.size;
     } else {
       size = static_cast<std::uint32_t>(type_size(m.atomic));
-      a = size;
+      a = m.dim > 0 ? std::max<std::uint32_t>(size, 4) : size;  // an array begins on a 32-bit boundary
     }
     offset = round_up(offset, a);
     m.offset = offset;
