@@ -154,13 +154,13 @@ TEST_CASE("links are checked") {
   CHECK_THROWS_WITH_AS(links("[{ action: set, address: 0 }]"), doctest::Contains("needs a value"), ConfigError);
   CHECK_THROWS_WITH_AS(links("[{ action: increment, value: 3 }]"), doctest::Contains("is for action: set"), ConfigError);
   CHECK_THROWS_WITH_AS(links("[{ action: set, value: 70000 }]"), doctest::Contains("does not fit"), ConfigError);
-  CHECK_THROWS_WITH_AS(links("[{ action: copy, when: rise }]"), doctest::Contains("on, off, change or equals"), ConfigError);
+  CHECK_THROWS_WITH_AS(links("[{ action: copy, when: rise }]"), doctest::Contains("unknown when"), ConfigError);
   CHECK_THROWS_WITH_AS(links("[{ action: copy, from: nowhere }]"), doctest::Contains("unknown area"), ConfigError);
   CHECK_THROWS_WITH_AS(links("[{ action: copy, area: nowhere }]"), doctest::Contains("unknown area"), ConfigError);
   CHECK_THROWS_WITH_AS(links("[{ action: copy, from_address: 65536 }]"), doctest::Contains("past its end"), ConfigError);
   CHECK_THROWS_WITH_AS(links("[{ action: copy, address: 65535, count: 2 }]"), doctest::Contains("links: holding_registers"), ConfigError);
   CHECK_THROWS_WITH_AS(links("[{ action: copy, when: equals }]"), doctest::Contains("needs from_value"), ConfigError);
-  CHECK_THROWS_WITH_AS(links("[{ action: copy, from_value: 1 }]"), doctest::Contains("is for when: equals"), ConfigError);
+  CHECK_THROWS_WITH_AS(links("[{ action: copy, from_value: 1 }]"), doctest::Contains("is for when"), ConfigError);
   CHECK_THROWS_WITH_AS(links("[{ action: copy, from_bit: 0 }]"), doctest::Contains("no bits"), ConfigError);
   CHECK_THROWS_WITH_AS(links("[{ action: copy, bit: 16 }]"), doctest::Contains("0..15"), ConfigError);
   CHECK_THROWS_WITH_AS(links("[{ action: increment, bit: 1 }]"), doctest::Contains("is for action"), ConfigError);
@@ -195,4 +195,142 @@ TEST_CASE("links follow a value written from the UI") {
   std::vector<nlohmann::json> v;
   REQUIRE(host.read_memory("holding_registers", 3, 1, v) == "");
   CHECK(v == std::vector<nlohmann::json>{9});
+}
+
+TEST_CASE("a condition decides whether a link acts") {
+  Linked s("[{ when: on, action: increment, address: 1, if: { address: 0, below: 3 } },"
+           " { when: on, action: set, address: 2, value: 1, if: { address: 0, bit: 1, equals: on } },"
+           " { when: on, action: set, address: 3, value: 1, if: { address: 9, above: -5 } }]");
+  s.set_hr(9, 65535 - 9);  // -10
+  auto pulse = [&] {
+    s.coil(0, true);
+    s.coil(0, false);
+  };
+  pulse();
+  CHECK(s.hr(1) == 1);
+  CHECK(s.hr(2) == 0);
+  CHECK(s.hr(3) == 0);
+  s.set_hr(0, 3);
+  s.set_hr(9, 65535);  // -1
+  pulse();
+  CHECK(s.hr(1) == 1);
+  CHECK(s.hr(2) == 1);
+  CHECK(s.hr(3) == 1);
+}
+
+TEST_CASE("conditions on other types") {
+  protocol::Memory m({{"R", protocol::ValueType::Real, 1}, {"U", protocol::ValueType::ULInt, 1}});
+  m.set_real(0, 0, 0.1);
+  m.set(1, 0, -1);  // the largest ULINT
+  CHECK(holds({"R", 0, {}, Compare::Equals, 0.1}, m));
+  CHECK(holds({"R", 0, {}, Compare::Below, 1u}, m));
+  CHECK(holds({"U", 0, {}, Compare::Above, 5u}, m));
+  CHECK_FALSE(holds({"none", 0, {}, Compare::Not, 5u}, m));
+}
+
+TEST_CASE("a register counts until another one becomes a value") {
+  auto result = run_scenario(parse_scenario(R"(
+name: until
+target: { type: builtin }
+timeout_ms: 300
+server:
+  simulate:
+    - { action: increment, address: 101, every_ms: 10, if: { address: 100, not: 100 } }
+  links:
+    - { when: equals, from: holding_registers, from_address: 101, from_value: 5, action: set, address: 100, value: 100 }
+steps:
+  - wait_ms: 300
+  - request: { function: read_holding_registers, address: 100, count: 2 }
+    expect: { values: [100, 5] }
+)"));
+  CHECK(result.passed);
+}
+
+TEST_CASE("conditions are checked") {
+  auto with = [](const std::string& c) { return links("[{ action: copy, if: " + c + " }]"); };
+  CHECK_THROWS_WITH_AS(with("5"), doctest::Contains("if must be a map"), ConfigError);
+  CHECK_THROWS_WITH_AS(with("{ address: 0 }"), doctest::Contains("one of equals"), ConfigError);
+  CHECK_THROWS_WITH_AS(with("{ above: 1, below: 3 }"), doctest::Contains("one of equals"), ConfigError);
+  CHECK_THROWS_WITH_AS(with("{ area: nowhere, equals: 1 }"), doctest::Contains("unknown area"), ConfigError);
+  CHECK_THROWS_WITH_AS(with("{ address: 65536, equals: 1 }"), doctest::Contains("past its end"), ConfigError);
+  CHECK_THROWS_WITH_AS(with("{ equals: 70000 }"), doctest::Contains("does not fit"), ConfigError);
+  CHECK_THROWS_WITH_AS(with("{ area: coils, bit: 0, equals: 1 }"), doctest::Contains("no bits"), ConfigError);
+  CHECK_THROWS_WITH_AS(parse_server_text("simulate: [{ action: increment, if: { equals: 70000 } }]"), doctest::Contains("does not fit"), ConfigError);
+}
+
+TEST_CASE("triggers on what the value does") {
+  Linked s("[{ when: above, from: holding_registers, from_value: 10, action: increment, address: 10 },"
+           " { when: below, from: holding_registers, from_value: 5, action: increment, address: 11 },"
+           " { when: not, from: holding_registers, from_value: 20, action: increment, address: 12 },"
+           " { when: increase, from: holding_registers, action: increment, address: 13 },"
+           " { when: decrease, from: holding_registers, action: increment, address: 14 },"
+           " { when: write, from: holding_registers, action: increment, address: 15 }]");
+  for (int v : {10, 11, 20, 20, 3, 2}) s.set_hr(0, v);
+  CHECK(s.hr(10) == 1);  // 10 -> 11; still above at 20
+  CHECK(s.hr(11) == 1);  // 20 -> 3
+  CHECK(s.hr(12) == 1);  // 20 -> 3
+  CHECK(s.hr(13) == 3);
+  CHECK(s.hr(14) == 2);
+  CHECK(s.hr(15) == 6);
+}
+
+TEST_CASE("triggers on how long a value stays") {
+  Linked s("[{ when: on, for_ms: 60, action: increment, address: 0 },"
+           " { when: unchanged, for_ms: 100, from: holding_registers, from_address: 5, action: increment, address: 1 }]");
+  s.linker->start();
+  using namespace std::chrono_literals;
+  s.coil(0, true);
+  s.io.run_for(20ms);
+  s.coil(0, false);  // too short
+  s.set_hr(5, 1);    // the wait begins again
+  s.io.run_for(70ms);
+  CHECK(s.hr(0) == 0);
+  CHECK(s.hr(1) == 0);
+  s.coil(0, true);
+  s.coil(0, true);
+  s.io.run();
+  CHECK(s.hr(0) == 1);
+  CHECK(s.hr(1) == 1);  // once, until it changes again
+}
+
+TEST_CASE("triggers on requests, connections and the start") {
+  auto result = run_scenario(parse_scenario(R"(
+name: events
+target: { type: builtin }
+timeout_ms: 300
+server:
+  data: { holding_registers: { 0: [5] } }
+  links:
+    - { when: start, action: set, address: 10, value: 7 }
+    - { when: connect, action: increment, address: 11 }
+    - { when: disconnect, action: increment, address: 12 }
+    - { when: request, function: read_holding_registers, from: holding_registers, from_address: 0, action: set, address: 0, value: 0 }
+    - { when: request, function: read_coils, action: increment, address: 13 }
+steps:
+  - request: { function: read_holding_registers, address: 10, count: 4 }
+    expect: { values: [7, 1, 0, 0] }
+  - request: { function: read_holding_registers, address: 0, count: 2 }
+    expect: { values: [5, 0] }          # cleared after the read
+  - request: { function: read_holding_registers, address: 0, count: 1 }
+    expect: { values: [0] }
+  - request: { function: read_coils, address: 50, count: 1 }
+  - reconnect: true
+  - request: { function: read_holding_registers, address: 10, count: 4 }
+    expect: { values: [7, 2, 1, 1] }
+)"));
+  CHECK(result.passed);
+}
+
+TEST_CASE("trigger keys are checked") {
+  auto bad = [](const std::string& keys, const char* what) {
+    CHECK_THROWS_WITH_AS(links("[{ action: set, value: 1, " + keys + " }]"), doctest::Contains(what), ConfigError);
+  };
+  bad("when: above", "needs from_value");
+  bad("when: unchanged", "needs for_ms");
+  bad("when: change, for_ms: 5", "is for when");
+  bad("when: on, function: read_coils", "is for when: request");
+  bad("when: request, function: fly", "unknown function");
+  bad("when: request, from_address: 3", "needs from");
+  bad("when: connect, from: coils", "does not go with");
+  CHECK_THROWS_WITH_AS(links("[{ action: copy, when: start }]"), doctest::Contains("needs a value to copy"), ConfigError);
 }

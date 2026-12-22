@@ -991,6 +991,18 @@ changes that many addresses the same way, `every_ms` is 1000 unless given (10 or
 `max` default to the area's type: 0 and 1 for BOOL, 0 and the largest value for integers (65535
 for UINT; a negative `min` reads the values as signed, so INT/UINT max 32767), 0 and 100 for REAL.
 
+`if` makes a rule act only while another value is so. Register 101 counts until register 100 becomes 100:
+
+```yaml
+simulate:
+  - { action: increment, address: 101, every_ms: 1000, if: { address: 100, not: 100 } }
+  - { action: increment, address: 102, every_ms: 1000, max: 100, wrap: false }    # counts to 100 itself and stays
+```
+
+It takes `area` (`holding_registers` unless given), `address` (0), `bit` (one bit of a word) and one of
+`equals`, `not`, `below`, `above` with a number (`on` / `off` for a bit). A tick while it does not hold
+changes nothing; the rule goes on when it holds again.
+
 ### Values that follow another value
 
 `links:` (next to `simulate:`) changes a value when another one changes: a coil turns on and a
@@ -1006,11 +1018,29 @@ links:
   - { when: equals, from: holding_registers, from_address: 10, from_value: 5, action: set, address: 11, value: 1, delay_ms: 200 }
 ```
 
-| `when` | starts when the source |
+| `when` | starts when |
 |---|---|
-| `change` (default) | gets another value |
-| `on` / `off` | goes from 0 to not 0 / from not 0 to 0 |
-| `equals` | becomes `from_value` |
+| `change` (default) | the source gets another value |
+| `on` / `off` | it goes from 0 to not 0 / from not 0 to 0 |
+| `equals` / `not` | it becomes `from_value` / stops being it |
+| `above` / `below` | it becomes more / less than `from_value` (once, until it has been back) |
+| `increase` / `decrease` | it gets a larger / smaller value |
+| `write` | it is written, also with the same value |
+| `unchanged` | it has not changed for `for_ms` (a heartbeat that stopped); once, until it changes again |
+| `request` | a client's request that touches the source was carried out; only `function` if given (as in fault rules); every request without `from` |
+| `connect` / `disconnect` | a client connected / its connection closed (UDP: its first datagram) |
+| `start` | the server started |
+
+`for_ms` with `on`, `off`, `equals`, `not`, `above` and `below` waits until the source has stayed so that
+long; if it changes back earlier, nothing happens.
+
+```yaml
+links:
+  - { when: on, from_address: 4, for_ms: 3000, action: set, address: 110, value: 1 }                         # coil 4 held on for 3 s
+  - { when: unchanged, from: holding_registers, from_address: 50, for_ms: 5000, action: set, address: 111, value: 1 }  # heartbeat lost
+  - { when: request, function: read_holding_registers, from: holding_registers, from_address: 60, action: set, address: 60, value: 0 }  # clear after a read
+  - { when: disconnect, action: increment, address: 112 }
+```
 
 | `action` | |
 |---|---|
@@ -1021,11 +1051,13 @@ links:
 The source is `from` (`coils` unless given) at `from_address` (0); the target is `area`
 (`holding_registers` unless given) at `address` (0), `count` (1) addresses. `from_bit` watches one bit
 of a word (0 is the lowest; for protocols whose bits live in words, such as FINS) and `bit` changes
-one bit of the target (`set`, `copy`, `toggle`). `delay_ms` (0) runs the action later.
+one bit of the target (`set`, `copy`, `toggle`). `delay_ms` (0) runs the action later. `if` is as for
+`simulate:`, looked at when the source changes (not after the delay).
 
 A link acts on a change whoever makes it (a client, the window, `simulate:`, another link); writing the
-same value again is not a change, and `data:` does not start links. Without a delay the target changes
-within the same write, so a client that got the answer reads the new value. Every start of a delayed link
+same value again is not a change (`write` is for that), and `data:` does not start links. Without a delay the target changes
+within the same write, so a client that got the answer reads the new value. (A `request` link acts after
+the answer is made, so a read still returns the old value.) Every start of a delayed link
 runs, also when the source has changed back by then. Links may chain; a link does not start itself
 again while it runs, so a circle ends (a circle with a `delay_ms` goes on).
 

@@ -10,6 +10,7 @@
 // Byte-level actions work the same for every protocol (protocol::send_faulted). The others change
 // the content and are done by each protocol that supports them (Protocol::supports).
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -86,6 +87,10 @@ class FaultInjector {
   std::vector<FaultRule> rules() const;
   void seed(std::uint32_t s);
 
+  // Called with every request the server asks a rule for, after it was carried out. Set it before
+  // the server runs.
+  void set_on_request(std::function<void(const FaultRequest&)> on_request) { on_request_ = std::move(on_request); }
+
   // The rule to apply to a request, if any. Counts the match.
   std::optional<FaultRule> select(const FaultRequest& request);
   std::optional<FaultRule> select(std::uint32_t function, std::optional<std::uint32_t> unit = std::nullopt) {
@@ -98,6 +103,7 @@ class FaultInjector {
     int matched = 0;
     int applied = 0;
   };
+  std::function<void(const FaultRequest&)> on_request_;
   mutable std::mutex mutex_;
   std::vector<State> rules_;
   std::mt19937 rng_{std::random_device{}()};

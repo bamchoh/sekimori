@@ -2,6 +2,7 @@
 import { SIM_ACTIONS, type SimRule } from "../model";
 import { useT, type Key } from "../i18n";
 import { isBitType, type ProtocolInfo } from "../protocols";
+import { ConditionFields } from "./ConditionFields";
 import { AreaInput } from "./DataEditor";
 import { CardHead, ListInput, NumInput, RemoveButton, Select } from "./Fields";
 
@@ -24,8 +25,7 @@ export function SimulateList({
   };
   return (
     <div className="fault-list">
-      {list.map((r, i) => {
-        return (
+      {list.map((r, i) => (
           <div className="fault sim" key={i}>
             <CardHead title={t("sim.card", String(i + 1))}>
               <RemoveButton label={t("form.remove")} title={t("sim.remove", String(i + 1))} onClick={() => remove(i)} />
@@ -41,9 +41,9 @@ export function SimulateList({
             <NumInput small label={t("sim.count")} value={r.count} placeholder="1" onChange={(v) => set(i, { ...r, count: v })} />
             <NumInput label={t("sim.every")} value={r.every_ms} placeholder="1000" onChange={(v) => set(i, { ...r, every_ms: v })} />
             <ChangeFields rule={r} protocol={protocol} onChange={(x) => set(i, { ...r, ...x })} />
+            <ConditionFields value={r.if} protocol={protocol} onChange={(c) => set(i, { ...r, if: c })} />
           </div>
-        );
-      })}
+      ))}
       <button
         type="button"
         className="add"

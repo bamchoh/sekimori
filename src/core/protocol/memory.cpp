@@ -97,7 +97,7 @@ double Memory::get_real(std::size_t area, std::size_t i) const {
 void Memory::store(std::size_t area, std::size_t i, std::int64_t raw) {
   const std::int64_t before = values_[area][i];
   values_[area][i] = raw;
-  if (raw != before && on_change_) on_change_({area, i, before, raw});
+  if (on_write_) on_write_({area, i, before, raw});
 }
 
 void Memory::set(std::size_t area, std::size_t i, std::int64_t value) {

@@ -20,50 +20,98 @@ std::int64_t stored(ValueType type, const nlohmann::json& value) {
   return protocol::is_real(type) ? std::bit_cast<std::int64_t>(one.get_real(0, 0)) : one.get(0, 0);
 }
 
-bool triggers(const LinkRule& r, ValueType type, const protocol::MemoryChange& c) {
-  if (r.when == LinkWhen::Equals) return c.after == stored(type, r.from_value);
-  auto on = [&](std::int64_t v) {
+struct Name {
+  LinkWhen when;
+  const char* name;
+};
+constexpr Name kWhens[] = {
+    {LinkWhen::Change, "change"},     {LinkWhen::On, "on"},
+    {LinkWhen::Off, "off"},           {LinkWhen::Equals, "equals"},
+    {LinkWhen::Not, "not"},           {LinkWhen::Above, "above"},
+    {LinkWhen::Below, "below"},       {LinkWhen::Increase, "increase"},
+    {LinkWhen::Decrease, "decrease"}, {LinkWhen::Write, "write"},
+    {LinkWhen::Unchanged, "unchanged"}, {LinkWhen::Request, "request"},
+    {LinkWhen::Connect, "connect"},   {LinkWhen::Disconnect, "disconnect"},
+    {LinkWhen::Start, "start"},
+};
+
+// Whether a value is in the state the trigger waits for (On ... Below).
+bool in_state(const LinkRule& r, ValueType type, std::int64_t v) {
+  auto on = [&] {
     if (r.from_bit) return bit_of(v, *r.from_bit);
     return protocol::is_real(type) ? std::bit_cast<double>(v) != 0 : v != 0;
   };
-  const bool before = on(c.before), after = on(c.after);
   switch (r.when) {
-    case LinkWhen::On: return !before && after;
-    case LinkWhen::Off: return before && !after;
-    default: return !r.from_bit || before != after;
+    case LinkWhen::On: return on();
+    case LinkWhen::Off: return !on();
+    case LinkWhen::Equals: return compare_stored(Compare::Equals, type, v, r.from_value);
+    case LinkWhen::Not: return compare_stored(Compare::Not, type, v, r.from_value);
+    case LinkWhen::Above: return compare_stored(Compare::Above, type, v, r.from_value);
+    case LinkWhen::Below: return compare_stored(Compare::Below, type, v, r.from_value);
+    default: return false;
   }
 }
 
-std::string check_bit(int bit, const protocol::AreaInfo& a) {
-  const int bits = protocol::value_bits(a.type);
-  if (bits == 1 || protocol::is_real(a.type)) {
-    return tr("links: {0} is {1}; it has no bits to pick", a.name, protocol::value_type_name(a.type));
+bool less(ValueType type, std::int64_t a, std::int64_t b) {
+  if (protocol::is_real(type)) return std::bit_cast<double>(a) < std::bit_cast<double>(b);
+  if (type == ValueType::ULInt) return static_cast<std::uint64_t>(a) < static_cast<std::uint64_t>(b);
+  return a < b;
+}
+
+bool triggers(const LinkRule& r, ValueType type, const protocol::MemoryChange& c) {
+  if (r.when == LinkWhen::Write) return true;
+  if (c.before == c.after) return false;
+  switch (r.when) {
+    case LinkWhen::Change:
+    case LinkWhen::Unchanged: return !r.from_bit || bit_of(c.before, *r.from_bit) != bit_of(c.after, *r.from_bit);
+    case LinkWhen::Increase: return less(type, c.before, c.after);
+    case LinkWhen::Decrease: return less(type, c.after, c.before);
+    default: return !in_state(r, type, c.before) && in_state(r, type, c.after);
   }
-  if (bit >= bits) return tr("links: {0} is {1}; its bits are 0..{2}", a.name, protocol::value_type_name(a.type), bits - 1);
-  return "";
 }
 
 }  // namespace
 
 std::optional<LinkWhen> parse_link_when(const std::string& text) {
-  if (text == "change") return LinkWhen::Change;
-  if (text == "on") return LinkWhen::On;
-  if (text == "off") return LinkWhen::Off;
-  if (text == "equals") return LinkWhen::Equals;
+  for (const auto& w : kWhens) {
+    if (text == w.name) return w.when;
+  }
   return std::nullopt;
 }
 
+std::string link_when_names() {
+  std::string out;
+  for (const auto& w : kWhens) out += (out.empty() ? "" : ", ") + std::string(w.name);
+  return out;
+}
+
+bool link_has_source(const LinkRule& r) {
+  return r.when != LinkWhen::Connect && r.when != LinkWhen::Disconnect && r.when != LinkWhen::Start && !r.any_request;
+}
+
+bool link_takes_value(LinkWhen w) {
+  return w == LinkWhen::Equals || w == LinkWhen::Not || w == LinkWhen::Above || w == LinkWhen::Below;
+}
+
+bool link_takes_for(LinkWhen w) {
+  return link_takes_value(w) || w == LinkWhen::On || w == LinkWhen::Off || w == LinkWhen::Unchanged;
+}
+
+bool link_takes_bit(LinkWhen w) {
+  return w == LinkWhen::On || w == LinkWhen::Off || w == LinkWhen::Change || w == LinkWhen::Unchanged;
+}
+
 std::string check_link_rule(const LinkRule& r, const protocol::AreaInfo& from, const protocol::AreaInfo& to) {
-  if (r.from_address >= from.size) {
-    return tr("links: {0} has {1} values; {2} is past its end", from.name, from.size, r.from_address);
+  if (link_has_source(r) && r.from_address >= from.size) {
+    return tr("{0}: {1} has {2} values; {3} is past its end", "links", from.name, from.size, r.from_address);
   }
   if (r.from_bit) {
-    if (std::string err = check_bit(*r.from_bit, from); !err.empty()) return err;
+    if (std::string err = check_bit(*r.from_bit, from, "links"); !err.empty()) return err;
   }
   if (r.bit) {
-    if (std::string err = check_bit(*r.bit, to); !err.empty()) return err;
+    if (std::string err = check_bit(*r.bit, to, "links"); !err.empty()) return err;
   }
-  if (r.when == LinkWhen::Equals) {
+  if (link_takes_value(r.when)) {
     protocol::Memory one({{from.name, from.type, 1}});
     if (std::string err = one.set_json(0, 0, r.from_value); !err.empty()) return err;
   }
@@ -78,13 +126,17 @@ std::shared_ptr<Linker> Linker::create(asio::io_context& io, const std::shared_p
                                        const std::vector<LinkRule>& rules) {
   std::shared_ptr<Linker> self(new Linker(io, memory));
   for (const auto& r : rules) {
-    const int from = memory->find(r.from), to = memory->find(r.change.area);
+    const int from = link_has_source(r) ? memory->find(r.from) : 0, to = memory->find(r.change.area);
     if (from < 0 || to < 0) continue;
-    self->links_.push_back({r, static_cast<std::size_t>(from), static_cast<std::size_t>(to), 0, false});
+    Link l;
+    l.rule = r;
+    l.from = static_cast<std::size_t>(from);
+    l.to = static_cast<std::size_t>(to);
+    self->links_.push_back(std::move(l));
   }
   std::lock_guard lock(memory->mutex());
   // The memory owns the function, so it may keep a plain pointer to the memory.
-  memory->set_on_change([self, mem = memory.get()](const protocol::MemoryChange& c) { self->on_change(*mem, c); });
+  memory->set_on_write([self, mem = memory.get()](const protocol::MemoryChange& c) { self->on_write(*mem, c); });
   return self;
 }
 
@@ -93,21 +145,94 @@ void Linker::stop() {
   if (!memory) return;
   auto self = shared_from_this();  // the memory may hold the last reference
   std::lock_guard lock(memory->mutex());
-  memory->set_on_change(nullptr);
+  memory->set_on_write(nullptr);
   delayed_.clear();  // cancels the timers
+  for (auto& l : links_) drop_hold(l);
 }
 
-void Linker::on_change(protocol::Memory& mem, const protocol::MemoryChange& c) {
+void Linker::start() {
+  auto memory = memory_.lock();
+  if (!memory) return;
+  std::lock_guard lock(memory->mutex());
+  for (auto& l : links_) {
+    if (l.rule.when == LinkWhen::Start) trigger(*memory, l);
+    if (l.rule.when == LinkWhen::Unchanged) hold(l);
+  }
+}
+
+void Linker::on_connection(bool connected) {
+  auto memory = memory_.lock();
+  if (!memory) return;
+  std::lock_guard lock(memory->mutex());
+  for (auto& l : links_) {
+    if (l.rule.when == (connected ? LinkWhen::Connect : LinkWhen::Disconnect)) trigger(*memory, l);
+  }
+}
+
+void Linker::on_request(const FaultRequest& request) {
+  bool any = false;
+  for (const auto& l : links_) any = any || l.rule.when == LinkWhen::Request;
+  if (!any) return;
+  // Later: the protocol may hold the memory's mutex here.
+  asio::post(io_, [weak = weak_from_this(), request] {
+    auto self = weak.lock();
+    auto memory = self ? self->memory_.lock() : nullptr;
+    if (!memory) return;
+    std::lock_guard lock(memory->mutex());
+    for (auto& l : self->links_) {
+      if (l.rule.when != LinkWhen::Request) continue;
+      FaultRule match;
+      match.function = l.rule.function;
+      if (!l.rule.any_request) {
+        match.area = l.rule.from;
+        match.first = l.rule.from_address;
+      }
+      if (fault_matches(match, request)) self->trigger(*memory, l);
+    }
+  });
+}
+
+void Linker::on_write(protocol::Memory& mem, const protocol::MemoryChange& c) {
   const ValueType type = mem.areas()[c.area].type;
   for (auto& l : links_) {
-    if (l.running || l.from != c.area || l.rule.from_address != c.index || !triggers(l.rule, type, c)) continue;
-    Source s;
-    s.real = protocol::is_real(type);
-    if (s.real) s.number = std::bit_cast<double>(c.after);
-    else s.integer = l.rule.from_bit ? bit_of(c.after, *l.rule.from_bit) : c.after;
-    if (l.rule.delay_ms > 0) run_later(l, s);
-    else run(mem, l, s);
+    if (l.rule.when >= LinkWhen::Request || l.from != c.area || l.rule.from_address != c.index) continue;
+    if (l.hold && l.rule.when != LinkWhen::Unchanged && !in_state(l.rule, type, c.after)) drop_hold(l);
+    if (l.running || !triggers(l.rule, type, c)) continue;
+    if (l.rule.for_ms > 0) hold(l);
+    else trigger(mem, l);
   }
+}
+
+void Linker::trigger(protocol::Memory& mem, Link& l) {
+  if (l.running || (l.rule.change.only_if && !holds(*l.rule.change.only_if, mem))) return;
+  Source s;
+  if (l.rule.action == LinkAction::Copy) {
+    const std::int64_t now = stored_value(mem, l.from, l.rule.from_address);
+    s.real = protocol::is_real(mem.areas()[l.from].type);
+    if (s.real) s.number = std::bit_cast<double>(now);
+    else s.integer = l.rule.from_bit ? bit_of(now, *l.rule.from_bit) : now;
+  }
+  if (l.rule.delay_ms > 0) run_later(l, s);
+  else run(mem, l, s);
+}
+
+void Linker::hold(Link& link) {
+  drop_hold(link);
+  link.hold = std::make_unique<asio::steady_timer>(io_, std::chrono::milliseconds(link.rule.for_ms));
+  link.hold->async_wait([self = shared_from_this(), &link, wait = link.held](const std::error_code& ec) {
+    if (ec) return;
+    auto memory = self->memory_.lock();
+    if (!memory) return;
+    std::lock_guard lock(memory->mutex());
+    if (link.held != wait) return;  // dropped after the timer had expired
+    self->drop_hold(link);
+    self->trigger(*memory, link);
+  });
+}
+
+void Linker::drop_hold(Link& link) {
+  link.hold.reset();  // cancels the timer
+  ++link.held;
 }
 
 void Linker::run_later(Link& link, const Source& source) {

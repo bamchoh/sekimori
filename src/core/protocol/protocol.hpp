@@ -111,6 +111,7 @@ struct ServerSettings {
   std::shared_ptr<Memory> memory;         // laid out as areas() said
   std::shared_ptr<FaultInjector> faults;  // select() a rule per request, then apply it
   OpenPeer open_peer;                     // may be empty (the built-in target of a scenario)
+  std::function<void(bool connected)> on_connection;  // a main channel came / went; may be empty
 };
 
 // A protocol key the form shows as a field (GET /api/protocols tells the UI). Keys without one

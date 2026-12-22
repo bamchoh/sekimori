@@ -35,8 +35,8 @@ class ServerInstance {
 
   // Listens on config.listen and the protocol's extra listeners. Returns an error, or "".
   std::string listen();
-  // Starts the simulate rules.
-  void start_simulate();
+  // Starts the simulate rules and the links that wait for the start.
+  void start_rules();
   // Answers on a channel (the built-in target's loopback end, an extra channel).
   void attach(transport::ChannelPtr channel, const std::string& role);
   // Closes the listeners and channels. Call on the io_context's thread.

@@ -5,6 +5,9 @@ protocol: modbus-tcp
 target: { type: builtin }
 timeout_ms: 300
 server:
+  simulate:
+    # counts until register 110 becomes 100
+    - { action: increment, address: 111, every_ms: 20, if: { address: 110, not: 100 } }
   links:
     - { when: on, from: coils, from_address: 0, action: set, address: 100, value: 1 }
     - { when: off, from: coils, from_address: 0, action: set, address: 100, value: 0 }
@@ -29,3 +32,9 @@ steps:
   - name: it turned itself off
     request: { function: read_coils, address: 1, count: 1 }
     expect: { values: [0] }
+  - name: stop the count
+    request: { function: write_multiple_registers, address: 110, values: [100, 7] }
+  - wait_ms: 100
+  - name: it stays
+    request: { function: read_holding_registers, address: 111, count: 1 }
+    expect: { values: [7] }

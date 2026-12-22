@@ -13,6 +13,7 @@
 #include <asio.hpp>
 
 #include "../protocol/memory.hpp"
+#include "condition.hpp"
 
 namespace sekimori::scenario {
 
@@ -37,6 +38,7 @@ struct SimRule {
   std::optional<double> min, max;  // default: see sim_min / sim_max
   bool wrap = true;
   std::vector<double> values;  // Sequence
+  std::optional<Condition> only_if;  // a tick while it does not hold changes nothing
 };
 
 // The range a rule works in on an area of this type: by default 0..1 (BOOL), 0..the type's

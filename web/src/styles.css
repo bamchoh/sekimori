@@ -885,6 +885,9 @@ table.grid tbody tr + tr td {
   background: #f1f8f0;
   border-color: #cbe3c7;
 }
+.fault .condition {
+  flex-basis: 100%;
+}
 .link-side {
   align-self: center;
   min-width: 64px;

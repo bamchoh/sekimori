@@ -32,7 +32,7 @@ struct AreaInfo {
   std::uint32_t size = 1;  // elements
 };
 
-// One value that a write changed (a write of the same value is not a change).
+// One value that was written (before == after: with the same value).
 struct MemoryChange {
   std::size_t area = 0;
   std::size_t index = 0;
@@ -68,16 +68,16 @@ class Memory {
   // written as -1); a real takes any number in its range. Returns an error, or "".
   std::string set_json(std::size_t area, std::size_t i, const nlohmann::json& value);
 
-  // Called on every change of a value, whoever writes it, right after it is stored. It runs in the
+  // Called on every write of a value, whoever writes it, right after it is stored. It runs in the
   // writer's thread with mutex() held, and may use the accessors above (a set() calls it again).
-  void set_on_change(std::function<void(const MemoryChange&)> on_change) { on_change_ = std::move(on_change); }
+  void set_on_write(std::function<void(const MemoryChange&)> on_write) { on_write_ = std::move(on_write); }
 
-  void clear();  // does not call on_change
+  void clear();  // does not call on_write
 
  private:
   void store(std::size_t area, std::size_t i, std::int64_t raw);
 
-  std::function<void(const MemoryChange&)> on_change_;
+  std::function<void(const MemoryChange&)> on_write_;
   std::vector<AreaInfo> areas_;
   std::vector<std::vector<std::int64_t>> values_;  // integers as values, reals as the bits of a double
   mutable std::mutex mutex_;

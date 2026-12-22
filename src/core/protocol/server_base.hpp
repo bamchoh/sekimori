@@ -123,6 +123,7 @@ class ServerBase : public Server, public std::enable_shared_from_this<ServerBase
     std::weak_ptr<SessionT> ws = s;  // the channel owns these handlers: no cycle
     log(LogKind::Info, s->peer, tr("connected"));
     on_attached(s);
+    if (role == "main" && settings_.on_connection) settings_.on_connection(true);
     transport::ChannelEvents ev;
     ev.on_data = [weak, ws](const Bytes& data) {
       auto self = weak.lock();
@@ -143,6 +144,7 @@ class ServerBase : public Server, public std::enable_shared_from_this<ServerBase
       self->log(LogKind::Info, peer, tr("disconnected: {0}", reason));
       if (auto s = ws.lock()) {
         self->on_closed(s);
+        if (s->role == "main" && self->settings_.on_connection) self->settings_.on_connection(false);
         self->sessions_.erase(s);
       }
     };

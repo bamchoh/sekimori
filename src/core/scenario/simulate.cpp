@@ -151,7 +151,9 @@ void Simulator::schedule(std::size_t i) {
     auto& run = self->rules_[i];
     {
       std::lock_guard lock(self->store_->mutex());
-      apply_sim_rule(*self->store_, run.area, run.rule, run.ticks++, self->rng_);
+      if (!run.rule.only_if || holds(*run.rule.only_if, *self->store_)) {
+        apply_sim_rule(*self->store_, run.area, run.rule, run.ticks++, self->rng_);
+      }
     }
     // Keep the pace: the next tick is counted from the planned time, not from now,
     // but never schedule in the past after a stall.
