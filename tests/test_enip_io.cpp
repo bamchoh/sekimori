@@ -376,9 +376,9 @@ TEST_CASE("EtherNet/IP I/O config is checked") {
   const auto* p = protocol::find("enip");
   auto with = p->parse_server_options(YAML::Load("{ assemblies: { 101: 4 } }"));
   auto extra = p->extra_listeners(*with);
-  REQUIRE(extra.size() == 1);
-  CHECK(extra[0].type == "udp");
-  CHECK(extra[0].port == 2222);
-  CHECK(p->extra_listeners(*p->parse_server_options(YAML::Load("{ tags: { A: INT } }"))).empty());
+  REQUIRE(extra.size() == 2);  // UDP discovery, then I/O
+  CHECK(extra[1].type == "udp");
+  CHECK(extra[1].port == 2222);
+  CHECK(p->extra_listeners(*p->parse_server_options(YAML::Load("{ tags: { A: INT } }"))).size() == 1);
   CHECK(p->parse_function("io") == enip::kIoFunction);
 }

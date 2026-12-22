@@ -412,6 +412,8 @@ const std::unordered_map<std::string_view, const char*>& catalog() {
       {"path destination unknown", "パスの宛先がない"},
       {"partial transfer", "一部だけの転送"},
       {"service not supported", "対応していないサービス"},
+      {"attribute list error", "属性の一覧のエラー"},
+      {"attribute not supported", "この属性はありません"},
       {"not enough data", "データが足りない"},
       {"too much data", "データが多すぎる"},
       {"embedded service error", "中のサービスの誤り"},

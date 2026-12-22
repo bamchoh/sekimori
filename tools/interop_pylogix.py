@@ -34,6 +34,9 @@ with PLC(host) as plc:
     check("the next element stays", plc.Read("Flags[41]").Value, False)
     check("write and read a bit of a DINT", (plc.Write("Counts[2].4", True).Status, plc.Read("Counts[2].4").Value), ("Success", True))
     check("read array elements", plc.Read("Counts[1]", 2).Value, [2, 3 | 16])
+    check("names in another case", plc.Read("SPEED").Status, "Success")
+    plc.ConnectionSize = 504
+    check("read 1000 INT over a 504-byte connection", len(plc.Read("Big", 1000).Value or []), 1000)
     check("a program tag", plc.Read("Program:Main.Step").Status, "Success")
     check("an unknown tag", plc.Read("Nope").Status != "Success", True)
 

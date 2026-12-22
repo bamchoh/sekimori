@@ -311,6 +311,18 @@ not with a real controller).
   Forward Close, the Identity object, and the symbol list (class 0x6B, Get Instance Attribute List;
   program tags under `Program:Name`), the Template object (class 0x6C) and Read Modify Write
   (0x4E), so tools like pycomm3 and pylogix can open it, list its tags and read its structures.
+  Class 0xAC (attributes 1, 2, 3, 4, 10), which HMIs poll to see that the tag list changed, answers
+  new values when the server is started with other tags or structures.
+- Names are the same in upper and lower case (`speed` reads `Speed`), as on a controller, so two tags
+  may not differ in case only.
+- A reply never exceeds the T->O size of the client's Forward Open (504 bytes unconnected). What does
+  not fit is left out with general status 0x06 (partial transfer): the client goes on with Read Tag
+  Fragmented, or for the symbol list from the last instance + 1.
+- List Identity is also answered over UDP on the server's port (44818), broadcasts included, so tools
+  that search the network find the server. When another program has that UDP port, the log says so and
+  the server runs without it.
+- Not there yet: arrays of two or three dimensions, BOOL arrays inside a structure, the predefined
+  TIMER / COUNTER / CONTROL structures, the controller's clock (class 0x8B).
   A STRING read back is text (`expect: { values: [hello] }`); another structure is its bytes.
   An unknown tag is general status 0x05; past the end 0xFF with extended status 0x2105; a write of
   the wrong type 0xFF / 0x2107. The service names (`read_tag`, `write_tag`, ...) are the fault

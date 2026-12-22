@@ -32,7 +32,8 @@ ServerInstance::ServerInstance(asio::io_context& io, const ServerConfig& config,
     return it->second->peer_to(host, port, error);
   };
   server_ = config.protocol->create_server(io, s);
-  server_->set_log(std::move(log));
+  server_->set_log(log);
+  log_ = std::move(log);
 }
 
 ServerInstance::~ServerInstance() {
@@ -76,8 +77,17 @@ std::string ServerInstance::listen() {
     if (!error.empty()) return error;
   }
   for (const auto& extra : config_.protocol->extra_listeners(*options_)) {
-    error = listen_on(extra.type, ep.type == "serial" ? "0.0.0.0" : ep.host, extra.port, extra.role);
-    if (!error.empty()) return error;
+    std::uint16_t port = extra.port;
+    if (port == 0 && !tcp_.empty()) port = tcp_.front()->port();
+    if (port == 0 && !udp_.empty()) port = udp_.front()->port();
+    error = listen_on(extra.type, ep.type == "serial" ? "0.0.0.0" : ep.host, port, extra.role);
+    if (error.empty()) continue;
+    if (!extra.optional) return error;
+    LogEntry e;
+    e.source = "server";
+    e.kind = LogKind::Error;
+    e.text = error;
+    if (log_) log_(e);
   }
   return "";
 }

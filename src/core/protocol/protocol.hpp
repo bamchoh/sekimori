@@ -67,7 +67,10 @@ using RequestPtr = std::shared_ptr<const Request>;
 struct ChannelSpec {
   std::string role;  // the protocol's name for it; the main channel's role is "main"
   std::string type;  // tcp | udp
-  std::uint16_t port = 0;
+  std::uint16_t port = 0;  // a listener's 0: the main endpoint's port
+  // A listener the server can do without: when the port cannot be opened, that is logged and the
+  // server starts all the same.
+  bool optional = false;
 };
 
 // Opens one of the client's extra channels: at the target's host (or to the built-in server).

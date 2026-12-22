@@ -38,6 +38,11 @@ inline constexpr std::uint16_t kDword = 0xD3;        // a BOOL array's element o
 inline constexpr std::uint16_t kStructType = 0x02A0;  // a structure's type code in Read / Write Tag
 inline constexpr std::uint16_t kStringHandle = 0x0FCE;
 
+// Names of tags, programs, members and types: a controller does not tell "Speed" from "SPEED".
+bool same_name(const std::string& a, const std::string& b);
+// "Program:Main" of "Program:Main.Step", or "" for a tag of the controller scope.
+std::string program_of(const std::string& tag);
+
 struct Member {
   std::string name;
   protocol::ValueType atomic = protocol::ValueType::DInt;
@@ -129,6 +134,8 @@ class Controller {
   std::uint16_t symbol_type(const Tag& t) const;
   std::uint32_t symbol_size(const Tag& t) const;
   std::uint32_t symbol_dim(const Tag& t) const;  // attribute 8, first dimension (0: not an array)
+  // A number made from every tag and structure definition: it changes when one of them does.
+  std::uint32_t definition_id() const;
 
  private:
   void layout(Udt& u);
