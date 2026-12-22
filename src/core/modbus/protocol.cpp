@@ -199,7 +199,7 @@ class ModbusProtocol : public protocol::Protocol {
     ServerOptions opt;
     opt.mode = mode_;
     if (const auto* o = dynamic_cast<const ServerConfig*>(s.options.get())) opt.unit = o->unit;
-    return Server::create(io, opt, std::move(s.memory), std::move(s.faults));
+    return std::make_shared<Server>(io, opt, std::move(s));
   }
 
   std::shared_ptr<protocol::Client> create_client(asio::io_context& io, transport::ChannelPtr main,

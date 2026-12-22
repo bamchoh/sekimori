@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { clean, fromList, fromYaml, isServerFile, toList, toScalar, toYaml, NEW_SCENARIO, NEW_SERVER, newStep, sameFaults } from "./model";
+import { clean, compareOf, fromList, fromYaml, isServerFile, toList, toScalar, toYaml, NEW_SCENARIO, NEW_SERVER, newStep, sameFaults, withCompare, withLinkAction, withLinkWhen } from "./model";
+import type { ServerConfig } from "./model";
 
 describe("values", () => {
   it("reads numbers and keeps other text for the server to check", () => {
@@ -56,6 +57,34 @@ describe("simulate", () => {
     const text = toYaml(server);
     expect(text).toContain("simulate:\n  - { action: increment, area: holding_registers, address: 10, every_ms: 1000 }");
     expect(fromYaml(text)).toEqual(server);
+  });
+});
+
+describe("links", () => {
+  it("writes one link per line, and `on` stays text", () => {
+    const server = { ...NEW_SERVER, links: [{ when: "on", from_address: 0, action: "set", address: 100, value: 1 }] };
+    const text = toYaml(server);
+    expect(text).toContain("links:\n  - { when: on, from_address: 0, action: set, address: 100, value: 1 }");
+    expect(fromYaml(text)).toEqual(server);
+  });
+  it("drops the keys another action or condition does not take", () => {
+    const set = { when: "on", from_bit: 2, action: "set", bit: 3, value: 1 };
+    expect(clean(withLinkAction(set, "increment"))).toEqual({ when: "on", from_bit: 2, action: "increment" });
+    expect(clean(withLinkAction({ action: "increment", step: 2, max: 9, wrap: false }, "random"))).toEqual({ action: "random", max: 9 });
+    expect(clean(withLinkWhen(set, "equals"))).toEqual({ when: "equals", from_value: 1, action: "set", bit: 3, value: 1 });
+    expect(clean(withLinkWhen({ when: "above", from: "x", from_value: 9, for_ms: 5, action: "copy" }, "start"))).toEqual({ when: "start", action: "set", value: 1 });
+    expect(withLinkWhen({ action: "set", value: 1 }, "unchanged").for_ms).toBe(1000);
+  });
+});
+
+describe("conditions", () => {
+  it("are written on the rule's line, with one comparison", () => {
+    const cond = withCompare({ address: 100, equals: 1 }, "not", 100);
+    const server = { ...NEW_SERVER, simulate: [{ action: "increment", address: 101, if: cond }] };
+    const text = toYaml(server);
+    expect(text).toContain("  - { action: increment, address: 101, if: { address: 100, not: 100 } }");
+    expect(compareOf((fromYaml(text) as ServerConfig).simulate![0].if!)).toBe("not");
+    expect(clean(withCompare(cond, "not", undefined))).toEqual({ address: 100, not: 0 });
   });
 });
 

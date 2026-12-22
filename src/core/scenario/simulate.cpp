@@ -54,25 +54,25 @@ double sim_max(const SimRule& r, ValueType t) {
   return hi;
 }
 
-std::string check_sim_rule(const SimRule& r, const protocol::AreaInfo& a) {
+std::string check_sim_rule(const SimRule& r, const protocol::AreaInfo& a, const std::string& key) {
   if (static_cast<std::uint64_t>(r.address) + r.count > a.size) {
-    return tr("simulate: {0} has {1} values; {2}..{3} is past its end", a.name, a.size, r.address, r.address + r.count - 1);
+    return tr("{0}: {1} has {2} values; {3}..{4} is past its end", key, a.name, a.size, r.address, r.address + r.count - 1);
   }
   const ValueType t = a.type;
   const double lo = sim_min(r, t), hi = sim_max(r, t);
-  if (lo > hi) return tr("simulate: min must not be more than max");
+  if (lo > hi) return tr("{0}: min must not be more than max", key);
   double tlo, thi;
   type_range(t, lo < 0, tlo, thi);
   if (lo < tlo || hi > thi) {
-    return tr("simulate: {0} is {1}; min and max must be {2}..{3}", a.name, protocol::value_type_name(t), tlo, thi);
+    return tr("{0}: {1} is {2}; min and max must be {3}..{4}", key, a.name, protocol::value_type_name(t), tlo, thi);
   }
   if (!protocol::is_real(t)) {
     bool ok = whole(lo) && whole(hi) && whole(r.step);
     for (double v : r.values) ok = ok && whole(v);
-    if (!ok) return tr("simulate: {0} is {1}; min, max, step and values must be whole numbers", a.name, protocol::value_type_name(t));
+    if (!ok) return tr("{0}: {1} is {2}; min, max, step and values must be whole numbers", key, a.name, protocol::value_type_name(t));
   }
   for (double v : r.values) {
-    if (v < tlo || v > thi) return tr("simulate: {0} does not fit {1}", v, protocol::value_type_name(t));
+    if (v < tlo || v > thi) return tr("{0}: {1} does not fit {2}", key, v, protocol::value_type_name(t));
   }
   return "";
 }
@@ -151,7 +151,9 @@ void Simulator::schedule(std::size_t i) {
     auto& run = self->rules_[i];
     {
       std::lock_guard lock(self->store_->mutex());
-      apply_sim_rule(*self->store_, run.area, run.rule, run.ticks++, self->rng_);
+      if (!run.rule.only_if || holds(*run.rule.only_if, *self->store_)) {
+        apply_sim_rule(*self->store_, run.area, run.rule, run.ticks++, self->rng_);
+      }
     }
     // Keep the pace: the next tick is counted from the planned time, not from now,
     // but never schedule in the past after a stall.

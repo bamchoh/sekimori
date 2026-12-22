@@ -93,6 +93,7 @@ bool fault_matches(const FaultRule& r, const FaultRequest& q) {
 }
 
 std::optional<FaultRule> FaultInjector::select(const FaultRequest& request) {
+  if (on_request_) on_request_(request);
   std::lock_guard lock(mutex_);
   for (auto& s : rules_) {
     if (!fault_matches(s.rule, request)) continue;

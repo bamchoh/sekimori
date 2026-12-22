@@ -7,6 +7,7 @@ import { DataEditor } from "./DataEditor";
 import { EndpointEditor } from "./EndpointEditor";
 import { FaultList } from "./FaultList";
 import { Select } from "./Fields";
+import { LinkList } from "./LinkList";
 import { KeyFields, shownKeys } from "./ProtocolKeys";
 import { SimulateList } from "./SimulateList";
 import { StructsEditor } from "./StructsEditor";
@@ -59,6 +60,10 @@ export function ServerFileForm(props: { value: ServerConfig; onChange: (s: Serve
       <section className="card">
         <h3>{t("sim.title")}</h3>
         <SimulateList rules={s.simulate} protocol={protocol} onChange={(r) => set({ simulate: r })} />
+      </section>
+      <section className="card">
+        <h3>{t("link.title")}</h3>
+        <LinkList rules={s.links} protocol={protocol} onChange={(r) => set({ links: r })} />
       </section>
       <section className="card">
         <h3>{t("form.serverFaults")}</h3>

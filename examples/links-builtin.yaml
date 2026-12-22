@@ -1,0 +1,40 @@
+# Values that follow another value: a coil turns on and registers change, as a PLC program would do.
+# Run: sekimori-cli run examples/links-builtin.yaml
+name: linked values
+protocol: modbus-tcp
+target: { type: builtin }
+timeout_ms: 300
+server:
+  simulate:
+    # counts until register 110 becomes 100
+    - { action: increment, address: 111, every_ms: 20, if: { address: 110, not: 100 } }
+  links:
+    - { when: on, from: coils, from_address: 0, action: set, address: 100, value: 1 }
+    - { when: off, from: coils, from_address: 0, action: set, address: 100, value: 0 }
+    - { when: on, from: coils, from_address: 0, action: increment, address: 101 }
+    - { from: coils, from_address: 0, action: copy, address: 102, bit: 3 }
+    # a command coil that turns itself off
+    - { when: on, from: coils, from_address: 1, action: set, area: coils, address: 1, value: 0, delay_ms: 100 }
+steps:
+  - name: coil 0 on
+    request: { function: write_single_coil, address: 0, value: 1 }
+  - name: the registers followed
+    request: { function: read_holding_registers, address: 100, count: 3 }
+    expect: { values: [1, 1, 8] }
+  - name: coil 0 off
+    request: { function: write_single_coil, address: 0, value: 0 }
+  - name: the count stays
+    request: { function: read_holding_registers, address: 100, count: 3 }
+    expect: { values: [0, 1, 0] }
+  - name: the command coil on
+    request: { function: write_single_coil, address: 1, value: 1 }
+  - wait_ms: 250
+  - name: it turned itself off
+    request: { function: read_coils, address: 1, count: 1 }
+    expect: { values: [0] }
+  - name: stop the count
+    request: { function: write_multiple_registers, address: 110, values: [100, 7] }
+  - wait_ms: 100
+  - name: it stays
+    request: { function: read_holding_registers, address: 111, count: 1 }
+    expect: { values: [7] }

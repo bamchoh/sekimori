@@ -13,11 +13,16 @@ ServerInstance::ServerInstance(asio::io_context& io, const ServerConfig& config,
                                LogSink log)
     : io_(io), config_(config), memory_(std::move(memory)), faults_(std::make_shared<FaultInjector>()) {
   faults_->set_rules(config.faults);
+  if (!config.links.empty()) linker_ = Linker::create(io_, memory_, config.links);
+  if (linker_) {
+    faults_->set_on_request([l = linker_](const FaultRequest& q) { l->on_request(q); });
+  }
   options_ = config.options ? config.options : config.protocol->parse_server_options(YAML::Node());
   protocol::ServerSettings s;
   s.options = options_;
   s.memory = memory_;
   s.faults = faults_;
+  if (linker_) s.on_connection = [l = linker_](bool connected) { l->on_connection(connected); };
   s.open_peer = [this](const std::string& role, const std::string& host, std::uint16_t port, std::string& error) {
     auto it = udp_roles_.find(role);
     if (it == udp_roles_.end()) {
@@ -30,7 +35,9 @@ ServerInstance::ServerInstance(asio::io_context& io, const ServerConfig& config,
   server_->set_log(std::move(log));
 }
 
-ServerInstance::~ServerInstance() = default;
+ServerInstance::~ServerInstance() {
+  if (linker_) linker_->stop();
+}
 
 std::string ServerInstance::listen_on(const std::string& type, const std::string& host, std::uint16_t port,
                                       const std::string& role) {
@@ -75,7 +82,8 @@ std::string ServerInstance::listen() {
   return "";
 }
 
-void ServerInstance::start_simulate() {
+void ServerInstance::start_rules() {
+  if (linker_) linker_->start();
   if (config_.simulate.empty()) return;
   simulator_ = Simulator::create(io_, memory_, config_.simulate);
   simulator_->start();
@@ -87,6 +95,7 @@ void ServerInstance::stop() {
   for (auto& l : tcp_) l->stop();
   for (auto& l : udp_) l->stop();
   if (simulator_) simulator_->stop();
+  if (linker_) linker_->stop();
   server_->stop();
 }
 
@@ -124,9 +133,13 @@ std::string ServerHost::start(const ServerConfig& config) {
   e.source = "server";
   e.text = tr("{0} server listening on {1}", config.protocol->title(), instance_->listen_text());
   log_.add(e);
+  instance_->start_rules();
   if (!config.simulate.empty()) {
-    instance_->start_simulate();
     e.text = tr("{0} simulate rules running", config.simulate.size());
+    log_.add(e);
+  }
+  if (!config.links.empty()) {
+    e.text = tr("{0} links running", config.links.size());
     log_.add(e);
   }
   thread_ = std::thread([io = io_.get()] {

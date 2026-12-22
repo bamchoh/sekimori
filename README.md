@@ -18,7 +18,8 @@ Milestone 5: the core, Modbus TCP / RTU / ASCII, FINS (UDP / TCP), SLMP (3E / 4E
 (TCP / UDP / serial), Yokogawa FA-M3 (personal computer link, TCP / UDP / serial), Omron Host Link (C-mode and FINS, serial / TCP / UDP), the Mitsubishi MC protocol on serial lines (4C / 3C / 2C / 1C, serial / TCP / UDP) and its 1E frame (TCP / UDP), Omron CompoWay/F (serial / TCP / UDP), Allen-Bradley DF1 (serial / TCP / UDP), Beckhoff ADS (TwinCAT, TCP), LS ELECTRIC XGT (FEnet, TCP / UDP; Cnet, serial / TCP / UDP), FATEK FBs (serial / TCP / UDP), KOYO DirectNET (serial / TCP / UDP), SAIA S-Bus (Ether-S-Bus on UDP / TCP; the serial data mode), DL/T 645-2007 (serial / TCP / UDP), BACnet/IP (UDP), the Pro-face Memory Link (a host that reads and writes a GP display; TCP / UDP / serial), fault injection, scenarios with verdicts, a command line
 runner, and a window where scenarios and server files are edited in a form (or as YAML), run
 with live results, and the built-in server's values and faults seen and changed while it runs.
-The built-in server can change values by itself (counters, blinking bits, random readings); its
+The built-in server can change values by itself (counters, blinking bits, random readings) or when another
+value changes (a coil turns on, a register follows); its
 values last while it runs. Messages and the UI are in Japanese or English. Protocols plug into a common interface, for
 register protocols like Modbus and tag protocols like EtherNet/IP alike
 ([docs/adding-a-protocol.md](docs/adding-a-protocol.md)).
@@ -989,6 +990,76 @@ simulate:
 changes that many addresses the same way, `every_ms` is 1000 unless given (10 or more). `min` and
 `max` default to the area's type: 0 and 1 for BOOL, 0 and the largest value for integers (65535
 for UINT; a negative `min` reads the values as signed, so INT/UINT max 32767), 0 and 100 for REAL.
+
+`if` makes a rule act only while another value is so. Register 101 counts until register 100 becomes 100:
+
+```yaml
+simulate:
+  - { action: increment, address: 101, every_ms: 1000, if: { address: 100, not: 100 } }
+  - { action: increment, address: 102, every_ms: 1000, max: 100, wrap: false }    # counts to 100 itself and stays
+```
+
+It takes `area` (`holding_registers` unless given), `address` (0), `bit` (one bit of a word) and one of
+`equals`, `not`, `below`, `above` with a number (`on` / `off` for a bit). A tick while it does not hold
+changes nothing; the rule goes on when it holds again.
+
+### Values that follow another value
+
+`links:` (next to `simulate:`) changes a value when another one changes: a coil turns on and a
+register follows, as the program of a real PLC would do.
+
+```yaml
+links:
+  - { when: on, from: coils, from_address: 0, action: set, address: 100, value: 1 }    # coil 0 on: register 100 = 1
+  - { when: off, from: coils, from_address: 0, action: set, address: 100, value: 0 }   # and off: 0
+  - { when: on, from_address: 1, action: increment, address: 101 }                     # counts how often coil 1 turned on
+  - { from_address: 2, action: copy, address: 102, bit: 3 }                            # bit 3 of register 102 follows coil 2
+  - { when: on, from_address: 3, action: set, area: coils, address: 3, value: 0, delay_ms: 500 }   # coil 3 turns itself off
+  - { when: equals, from: holding_registers, from_address: 10, from_value: 5, action: set, address: 11, value: 1, delay_ms: 200 }
+```
+
+| `when` | starts when |
+|---|---|
+| `change` (default) | the source gets another value |
+| `on` / `off` | it goes from 0 to not 0 / from not 0 to 0 |
+| `equals` / `not` | it becomes `from_value` / stops being it |
+| `above` / `below` | it becomes more / less than `from_value` (once, until it has been back) |
+| `increase` / `decrease` | it gets a larger / smaller value |
+| `write` | it is written, also with the same value |
+| `unchanged` | it has not changed for `for_ms` (a heartbeat that stopped); once, until it changes again |
+| `request` | a client's request that touches the source was carried out; only `function` if given (as in fault rules); every request without `from` |
+| `connect` / `disconnect` | a client connected / its connection closed (UDP: its first datagram) |
+| `start` | the server started |
+
+`for_ms` with `on`, `off`, `equals`, `not`, `above` and `below` waits until the source has stayed so that
+long; if it changes back earlier, nothing happens.
+
+```yaml
+links:
+  - { when: on, from_address: 4, for_ms: 3000, action: set, address: 110, value: 1 }                         # coil 4 held on for 3 s
+  - { when: unchanged, from: holding_registers, from_address: 50, for_ms: 5000, action: set, address: 111, value: 1 }  # heartbeat lost
+  - { when: request, function: read_holding_registers, from: holding_registers, from_address: 60, action: set, address: 60, value: 0 }  # clear after a read
+  - { when: disconnect, action: increment, address: 112 }
+```
+
+| `action` | |
+|---|---|
+| `set` | writes `value` |
+| `copy` | writes the source's value (when it changed) |
+| `increment`, `decrement`, `toggle`, `random`, `sequence` | one tick of the same `simulate:` action, with its `step`, `min`, `max`, `wrap`, `values` |
+
+The source is `from` (`coils` unless given) at `from_address` (0); the target is `area`
+(`holding_registers` unless given) at `address` (0), `count` (1) addresses. `from_bit` watches one bit
+of a word (0 is the lowest; for protocols whose bits live in words, such as FINS) and `bit` changes
+one bit of the target (`set`, `copy`, `toggle`). `delay_ms` (0) runs the action later. `if` is as for
+`simulate:`, looked at when the source changes (not after the delay).
+
+A link acts on a change whoever makes it (a client, the window, `simulate:`, another link); writing the
+same value again is not a change (`write` is for that), and `data:` does not start links. Without a delay the target changes
+within the same write, so a client that got the answer reads the new value. (A `request` link acts after
+the answer is made, so a read still returns the old value.) Every start of a delayed link
+runs, also when the source has changed back by then. Links may chain; a link does not start itself
+again while it runs, so a circle ends (a circle with a `delay_ms` goes on).
 
 ## HTTP API
 

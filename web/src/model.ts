@@ -64,6 +64,29 @@ export interface Step {
 // An area of the server's values: a Modbus area, or a tag the server file declares.
 export type Area = string;
 
+// `if:` of a changing value or a link: one of equals / not / below / above.
+export interface Condition {
+  area?: Area;
+  address?: Scalar;
+  bit?: Scalar;
+  equals?: Scalar;
+  not?: Scalar;
+  below?: Scalar;
+  above?: Scalar;
+}
+
+export const COMPARES = ["equals", "not", "below", "above"] as const;
+export type Compare = (typeof COMPARES)[number];
+
+export function compareOf(c: Condition): Compare {
+  return COMPARES.find((k) => c[k] !== undefined) ?? "equals";
+}
+
+// The condition with this comparison only. An empty value stays 0, so the comparison is kept.
+export function withCompare(c: Condition, compare: Compare, value: Scalar | undefined): Condition {
+  return { ...c, equals: undefined, not: undefined, below: undefined, above: undefined, [compare]: value ?? 0 };
+}
+
 export interface SimRule {
   action: string;
   area?: Area;
@@ -75,6 +98,88 @@ export interface SimRule {
   max?: Scalar;
   wrap?: boolean;
   values?: Scalar[];
+  if?: Condition;
+}
+
+// A value that follows another one: when the source changes, the action runs on area/address.
+export interface LinkRule extends Omit<SimRule, "every_ms"> {
+  when?: string;
+  from?: Area;
+  from_address?: Scalar;
+  from_bit?: Scalar;
+  from_value?: Scalar;
+  for_ms?: Scalar;
+  function?: Scalar;
+  bit?: Scalar;
+  value?: Scalar;
+  delay_ms?: Scalar;
+}
+
+// What starts a link, and the keys each takes besides from and from_address.
+export const LINK_WHENS = {
+  change: ["from_bit"],
+  on: ["from_bit", "for_ms"],
+  off: ["from_bit", "for_ms"],
+  equals: ["from_value", "for_ms"],
+  not: ["from_value", "for_ms"],
+  above: ["from_value", "for_ms"],
+  below: ["from_value", "for_ms"],
+  increase: [],
+  decrease: [],
+  write: [],
+  unchanged: ["from_bit", "for_ms"],
+  request: ["function"],
+  connect: [],
+  disconnect: [],
+  start: [],
+} as const satisfies Record<string, readonly (keyof LinkRule)[]>;
+export type LinkWhen = keyof typeof LINK_WHENS;
+
+export function linkTakes(when: string, key: keyof LinkRule): boolean {
+  return ((LINK_WHENS as Record<string, readonly string[]>)[when] ?? []).includes(key);
+}
+
+// These start without a value that changes, so there is no from.
+export function hasSource(when: string): boolean {
+  return when !== "connect" && when !== "disconnect" && when !== "start";
+}
+export const LINK_ACTIONS = ["set", "copy", "increment", "decrement", "toggle", "random", "sequence"] as const;
+// The actions that can change one bit of a word.
+export const LINK_BIT_ACTIONS: readonly string[] = ["set", "copy", "toggle"];
+
+// Changes a link's action, dropping the keys the new one does not take.
+export function withLinkAction(r: LinkRule, action: string): LinkRule {
+  const counting = action === "increment" || action === "decrement";
+  const ranged = counting || action === "toggle" || action === "random";
+  return {
+    ...r,
+    action,
+    value: action === "set" ? (r.value ?? 1) : undefined,
+    values: action === "sequence" ? (r.values ?? [0, 1]) : undefined,
+    bit: LINK_BIT_ACTIONS.includes(action) ? r.bit : undefined,
+    step: counting ? r.step : undefined,
+    wrap: counting ? r.wrap : undefined,
+    min: ranged ? r.min : undefined,
+    max: ranged ? r.max : undefined,
+  };
+}
+
+// Changes what starts a link, dropping the keys the new trigger does not take.
+export function withLinkWhen(r: LinkRule, when: string): LinkRule {
+  const keep = <K extends keyof LinkRule>(key: K, first?: LinkRule[K]) => (linkTakes(when, key) ? (r[key] ?? first) : undefined);
+  const source = hasSource(when);
+  const next: LinkRule = {
+    ...r,
+    when,
+    from: source ? r.from : undefined,
+    from_address: source ? r.from_address : undefined,
+    from_bit: keep("from_bit"),
+    from_value: keep("from_value", 1),
+    for_ms: keep("for_ms", when === "unchanged" ? 1000 : undefined),
+    function: keep("function"),
+  };
+  // Nothing to copy without a source.
+  return !source && r.action === "copy" ? withLinkAction(next, "set") : next;
 }
 
 export const SIM_ACTIONS = ["increment", "decrement", "toggle", "random", "sequence"] as const;
@@ -87,6 +192,7 @@ export interface ServerConfig {
   [key: string]: unknown; // the protocol's own keys (Modbus: unit; tag protocols: tags)
   faults?: Fault[];
   simulate?: SimRule[];
+  links?: LinkRule[];
 }
 
 export interface Scenario {
@@ -197,7 +303,7 @@ export function clean<T>(value: T): T {
 
 // Keys whose maps read better on one line, and lists whose items do.
 const FLOW_MAPS = new Set(["target", "listen", "request", "expect", "data_row"]);
-const FLOW_ITEMS = new Set(["faults", "simulate"]);
+const FLOW_ITEMS = new Set(["faults", "simulate", "links"]);
 
 export function toYaml(s: Scenario | ServerConfig): string {
   const doc = new YAML.Document(clean(s));
@@ -243,7 +349,7 @@ export const NEW_SERVER: ServerConfig = {
 // A server file has what the built-in server needs and nothing of a scenario.
 export function isServerFile(v: object): boolean {
   const o = v as Record<string, unknown>;
-  return o.steps === undefined && o.target === undefined && (o.listen !== undefined || o.faults !== undefined || o.data !== undefined || o.simulate !== undefined);
+  return o.steps === undefined && o.target === undefined && (o.listen !== undefined || o.faults !== undefined || o.data !== undefined || o.simulate !== undefined || o.links !== undefined);
 }
 
 export class YamlError extends Error {}

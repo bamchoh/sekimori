@@ -2,6 +2,7 @@
 import { SIM_ACTIONS, type SimRule } from "../model";
 import { useT, type Key } from "../i18n";
 import { isBitType, type ProtocolInfo } from "../protocols";
+import { ConditionFields } from "./ConditionFields";
 import { AreaInput } from "./DataEditor";
 import { CardHead, ListInput, NumInput, RemoveButton, Select } from "./Fields";
 
@@ -24,9 +25,7 @@ export function SimulateList({
   };
   return (
     <div className="fault-list">
-      {list.map((r, i) => {
-        const counting = r.action === "increment" || r.action === "decrement";
-        return (
+      {list.map((r, i) => (
           <div className="fault sim" key={i}>
             <CardHead title={t("sim.card", String(i + 1))}>
               <RemoveButton label={t("form.remove")} title={t("sim.remove", String(i + 1))} onClick={() => remove(i)} />
@@ -41,23 +40,10 @@ export function SimulateList({
             <NumInput small label={t("form.address")} value={r.address} onChange={(v) => set(i, { ...r, address: v })} />
             <NumInput small label={t("sim.count")} value={r.count} placeholder="1" onChange={(v) => set(i, { ...r, count: v })} />
             <NumInput label={t("sim.every")} value={r.every_ms} placeholder="1000" onChange={(v) => set(i, { ...r, every_ms: v })} />
-            {counting && <NumInput small label={t("sim.step")} value={r.step} placeholder="1" onChange={(v) => set(i, { ...r, step: v })} />}
-            {r.action !== "sequence" && (
-              <>
-                <NumInput small label={t("sim.min")} value={r.min} placeholder="0" onChange={(v) => set(i, { ...r, min: v })} />
-                <NumInput small label={t("sim.max")} value={r.max} placeholder={maxPlaceholder(protocol, r.area ?? "holding_registers")} onChange={(v) => set(i, { ...r, max: v })} />
-              </>
-            )}
-            {counting && (
-              <label className="field check">
-                <input type="checkbox" checked={r.wrap !== false} onChange={(e) => set(i, { ...r, wrap: e.target.checked ? undefined : false })} />
-                <span>{t("sim.wrap")}</span>
-              </label>
-            )}
-            {r.action === "sequence" && <ListInput label={t("sim.values")} value={r.values} onChange={(v) => set(i, { ...r, values: v })} />}
+            <ChangeFields rule={r} protocol={protocol} onChange={(x) => set(i, { ...r, ...x })} />
+            <ConditionFields value={r.if} protocol={protocol} onChange={(c) => set(i, { ...r, if: c })} />
           </div>
-        );
-      })}
+      ))}
       <button
         type="button"
         className="add"
@@ -66,6 +52,26 @@ export function SimulateList({
         + {t("sim.add")}
       </button>
     </div>
+  );
+}
+
+// How the value moves: step, min, max, wrap, values (the ones the action takes). Links use it too.
+export function ChangeFields({ rule: r, protocol, onChange }: { rule: SimRule; protocol: ProtocolInfo; onChange: (patch: Partial<SimRule>) => void }) {
+  const { t } = useT();
+  const counting = r.action === "increment" || r.action === "decrement";
+  if (r.action === "sequence") return <ListInput label={t("sim.values")} value={r.values} onChange={(v) => onChange({ values: v })} />;
+  return (
+    <>
+      {counting && <NumInput small label={t("sim.step")} value={r.step} placeholder="1" onChange={(v) => onChange({ step: v })} />}
+      <NumInput small label={t("sim.min")} value={r.min} placeholder="0" onChange={(v) => onChange({ min: v })} />
+      <NumInput small label={t("sim.max")} value={r.max} placeholder={maxPlaceholder(protocol, r.area ?? "holding_registers")} onChange={(v) => onChange({ max: v })} />
+      {counting && (
+        <label className="field check">
+          <input type="checkbox" checked={r.wrap !== false} onChange={(e) => onChange({ wrap: e.target.checked ? undefined : false })} />
+          <span>{t("sim.wrap")}</span>
+        </label>
+      )}
+    </>
   );
 }
 

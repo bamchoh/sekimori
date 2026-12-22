@@ -225,7 +225,7 @@ class Runner {
     auto memory = std::make_shared<protocol::Memory>(cfg.areas());
     if (std::string err = apply_data(*memory, cfg.data); !err.empty()) return tr("built-in server: {0}", err);
     server_ = std::make_unique<ServerInstance>(io_, cfg, memory, [this](const LogEntry& e) { log(e); });
-    server_->start_simulate();
+    server_->start_rules();
     if (sc_.target.type == "builtin") return "";
     return server_->listen();
   }

@@ -880,6 +880,20 @@ table.grid tbody tr + tr td {
   background: #eef6ff;
   border-color: #c9ddf5;
 }
+.fault.link {
+  display: block;
+  background: #f1f8f0;
+  border-color: #cbe3c7;
+}
+.fault .condition {
+  flex-basis: 100%;
+}
+.link-side {
+  align-self: center;
+  min-width: 64px;
+  font-size: 12px;
+  color: var(--muted);
+}
 .tabs.small button {
   padding: 4px 12px;
 }

@@ -52,6 +52,18 @@ sekimori-cli.exe protocols [名前]
 
 故障は、ファンクション・ユニットのほか、エリアとアドレスでも対象を絞れます（`area: holding_registers, address: 100..109` なら、40101〜40110 のどれかを読み書きする要求だけ）。シナリオの書き方、故障の種類、クライアントが要求を終える条件は [README.md](README.md) にあります。例は `examples/` にあります。
 
+内蔵サーバーの値は、別の値の変化に連動させられます（サーバーの設定の `links:`、画面では「値の連動」）。
+
+```yaml
+links:
+  - { when: on, from: coils, from_address: 0, action: set, address: 100, value: 1 }  # コイル 0 が ON になったらレジスタ 100 を 1 に
+  - { when: on, from: coils, from_address: 1, action: increment, address: 101 }      # コイル 1 が ON になるたびに 1 増やす
+```
+
+`when` は、値については `change`（変わったら。既定）・`on`・`off`・`equals` / `not`（`from_value` になったら / でなくなったら）・`above` / `below`（`from_value` を超えたら / 下回ったら）・`increase` / `decrease`（増えたら / 減ったら）・`write`（同じ値でも書かれたら）・`unchanged`（`for_ms` の間変わらなかったら。ハートビートの停止など）、通信については `request`（クライアントの要求。`function` で絞れる）・`connect`・`disconnect`・`start`（サーバーの起動）です。`on` などに `for_ms` を付けると、その状態が続いたときだけ動きます。
+
+`action` は `set`・`copy`（きっかけの値を写す）・`increment`・`decrement`・`toggle`・`random`・`sequence` です。`if: { address: 100, not: 100 }` で「レジスタ 100 が 100 でない間だけ」のように条件を付け（`equals`・`not`・`below`・`above`。`simulate:` にも書けます）、`delay_ms` で遅らせ、`from_bit`・`bit` でワードの中の 1 ビットを指せます。機器・画面・`simulate:`・ほかの連動のどれが変えても動き、遅れがなければ、書き込みの応答が返った時点で連動先も変わっています。同じ値の書き込みと `data:` の初期値では動きません。例は `examples/links-builtin.yaml` です。
+
 FINS（`protocol: fins`）は、オムロンの FINS を UDP（FINS/UDP）か TCP（FINS/TCP）で話します。既定のポートは 9600 です。エリアは `CIO`・`WR`・`HR`・`AR`・`DM`・`E0`（各 65536 ワード）と、タイマ・カウンタの現在値 `TIM`・`CNT` です。要求は `{ read: DM100, count: 3 }`、`{ write: CIO0.01, value: 1 }`、`{ read_multiple: [DM100, CIO0.02] }` のように書きます。終了コードが 0 でない応答は `exception` になり、`expect: { exception: 0x1104 }` で確かめられます。故障の `exception_code` は終了コードとして返します。詳しくは [README.md](README.md) の「FINS」にあります。例は `examples/fins-builtin.yaml` です。
 
 SLMP（`protocol: slmp`）は、三菱電機の SLMP（MC プロトコルの 3E・4E フレーム、バイナリコードと ASCII コード）を TCP か UDP で話します。既定のポートは 5007 です。サーバーはどちらのフレームにも、どちらのコードにも応答します（要求と同じコードで返します）。クライアントは `frame: 3e`（既定）か `4e`、`code: binary`（既定）か `ascii` で送ります。ASCII コードは MELSEC-Q / L のデバイスの形（サブコマンド 0000 / 0001）だけで、デバイスコードは 2 文字（`D*`、`ZR`）、番号は 6 桁です。デバイス（D・W・R・ZR・M・X・Y・B など）が、それぞれ 1 つのエリアです。要求は `{ read: D100, count: 3 }`、`{ write: X1E, values: [1, 1] }`、`{ read_random: [D0, M16], dwords: [D10] }` のように書きます。終了コードが 0 でない応答は `exception` になります（`expect: { exception: 0xC056 }`）。詳しくは [README.md](README.md) の「SLMP」にあります。例は `examples/slmp-builtin.yaml` と `examples/slmp-ascii-builtin.yaml` です。

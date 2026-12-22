@@ -12,6 +12,7 @@
 #include "../protocol/protocol.hpp"
 #include "../transport/serial.hpp"
 #include "../yaml_util.hpp"
+#include "link.hpp"
 #include "simulate.hpp"
 
 namespace sekimori::scenario {
@@ -39,6 +40,7 @@ struct ServerConfig {
   std::vector<InitialData> data;
   std::vector<FaultRule> faults;
   std::vector<SimRule> simulate;
+  std::vector<LinkRule> links;
 
   // The areas the server holds (from the protocol and its options).
   std::vector<protocol::AreaInfo> areas() const;
@@ -56,6 +58,7 @@ void check_fault_areas(const YAML::Node& node, const std::vector<FaultRule>& rul
 ServerConfig parse_server(const YAML::Node& node, const protocol::Protocol& default_protocol);
 std::vector<InitialData> parse_data(const YAML::Node& node);
 std::vector<SimRule> parse_simulate(const YAML::Node& node);
+std::vector<LinkRule> parse_links(const YAML::Node& node, const protocol::Protocol& protocol);
 
 // Puts `data` into memory. Returns an error ("" when all fit).
 std::string apply_data(protocol::Memory& memory, const std::vector<InitialData>& data);

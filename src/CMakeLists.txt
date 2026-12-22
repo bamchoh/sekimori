@@ -45,7 +45,9 @@ add_library(sekimori_core STATIC
   core/xgt/device.cpp
   core/xgt/protocol.cpp
   core/memlink/protocol.cpp
+  core/scenario/condition.cpp
   core/scenario/config.cpp
+  core/scenario/link.cpp
   core/scenario/scenario.cpp
   core/scenario/server_host.cpp
   core/scenario/simulate.cpp

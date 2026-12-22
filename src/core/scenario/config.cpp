@@ -178,7 +178,7 @@ std::vector<FaultRule> parse_faults(const YAML::Node& node, const protocol::Prot
 
 namespace {
 
-// Data and simulate rules must fit the areas the server has.
+// Data, simulate rules and links must fit the areas the server has.
 void check_server(const YAML::Node& node, const ServerConfig& sc) {
   auto areas = sc.areas();
   auto find = [&](const std::string& name) -> const protocol::AreaInfo* {
@@ -205,11 +205,29 @@ void check_server(const YAML::Node& node, const ServerConfig& sc) {
       if (!err.empty()) fail_text(node["data"], err);
     }
   }
+  auto check_if = [&](const char* key, const SimRule& r) {
+    if (!r.only_if) return;
+    const auto* a = find(r.only_if->area);
+    if (!a) fail(node[key], "unknown area \"{0}\" ({1})", r.only_if->area, names());
+    std::string err = check_condition(*r.only_if, *a);
+    if (!err.empty()) fail_text(node[key], err);
+  };
   for (const auto& r : sc.simulate) {
+    check_if("simulate", r);
     const auto* a = find(r.area);
     if (!a) fail(node["simulate"], "unknown area \"{0}\" ({1})", r.area, names());
     std::string err = check_sim_rule(r, *a);
     if (!err.empty()) fail_text(node["simulate"], err);
+  }
+  for (const auto& r : sc.links) {
+    check_if("links", r.change);
+    if (areas.empty()) fail(node["links"], "unknown area \"{0}\" ({1})", r.change.area, names());
+    const auto* from = link_has_source(r) ? find(r.from) : &areas.front();
+    if (!from) fail(node["links"], "unknown area \"{0}\" ({1})", r.from, names());
+    const auto* to = find(r.change.area);
+    if (!to) fail(node["links"], "unknown area \"{0}\" ({1})", r.change.area, names());
+    std::string err = check_link_rule(r, *from, *to);
+    if (!err.empty()) fail_text(node["links"], err);
   }
 }
 
@@ -224,7 +242,7 @@ ServerConfig parse_server(const YAML::Node& node, const protocol::Protocol& defa
     sc.options = sc.protocol->parse_server_options(YAML::Node());
     return sc;
   }
-  std::vector<std::string> keys{"protocol", "listen", "data", "faults", "simulate"};
+  std::vector<std::string> keys{"protocol", "listen", "data", "faults", "simulate", "links"};
   for (const auto& k : sc.protocol->server_keys()) keys.push_back(k);
   check_keys(node, keys);
   sc.options = sc.protocol->parse_server_options(node);
@@ -239,6 +257,7 @@ ServerConfig parse_server(const YAML::Node& node, const protocol::Protocol& defa
   sc.data = parse_data(node["data"]);
   sc.faults = parse_faults(node["faults"], *sc.protocol);
   sc.simulate = parse_simulate(node["simulate"]);
+  sc.links = parse_links(node["links"], *sc.protocol);
   check_server(node, sc);
   return sc;
 }
@@ -270,43 +289,146 @@ std::vector<InitialData> parse_data(const YAML::Node& data) {
   return out;
 }
 
+namespace {
+Condition parse_condition(const YAML::Node& n) {
+  if (!n.IsMap()) fail(n, "if must be a map: {0}", "{ address: 100, not: 100 }");
+  check_keys(n, {"area", "address", "bit", "equals", "not", "below", "above"});
+  Condition c;
+  if (n["area"]) c.area = text(n["area"], "area");
+  if (n["address"]) c.address = static_cast<std::uint32_t>(integer_in(n["address"], "address", 0, 4294967295LL));
+  if (n["bit"]) c.bit = static_cast<int>(integer_in(n["bit"], "bit", 0, 63));
+  const std::pair<const char*, Compare> kinds[] = {
+      {"equals", Compare::Equals}, {"not", Compare::Not}, {"below", Compare::Below}, {"above", Compare::Above}};
+  int found = 0;
+  for (const auto& [key, compare] : kinds) {
+    if (!n[key]) continue;
+    ++found;
+    c.compare = compare;
+    c.value = number_value(n[key]);
+  }
+  if (found != 1) fail(n, "if needs one of equals, not, below, above");
+  return c;
+}
+
+// What a simulate rule and a link share: which addresses change, and how.
+void parse_change(const YAML::Node& n, SimRule& r) {
+  if (n["area"]) r.area = text(n["area"], "area");
+  if (n["address"]) r.address = static_cast<std::uint32_t>(integer_in(n["address"], "address", 0, 4294967295LL));
+  if (n["count"]) r.count = static_cast<std::uint32_t>(integer_in(n["count"], "count", 1, 16777216));
+  if (n["step"]) {
+    r.step = number_value(n["step"]).get<double>();
+    if (!(r.step > 0)) fail(n["step"], "step must be more than 0");
+  }
+  if (n["min"]) r.min = number_value(n["min"]).get<double>();
+  if (n["max"]) r.max = number_value(n["max"]).get<double>();
+  if (n["wrap"]) {
+    try {
+      r.wrap = n["wrap"].as<bool>();
+    } catch (const std::exception&) {
+      fail(n["wrap"], "wrap must be true or false");
+    }
+  }
+  if (n["if"]) r.only_if = parse_condition(n["if"]);
+  if (const auto& v = n["values"]) {
+    for (const auto& x : number_list(v)) r.values.push_back(x.get<double>());
+  }
+}
+}  // namespace
+
 std::vector<SimRule> parse_simulate(const YAML::Node& node) {
   std::vector<SimRule> rules;
   if (!node || node.IsNull()) return rules;
   if (!node.IsSequence()) fail(node, "simulate must be a list");
   for (const auto& n : node) {
     if (!n.IsMap()) fail(n, "a simulate rule must be a map with an action");
-    check_keys(n, {"action", "area", "address", "count", "every_ms", "step", "min", "max", "wrap", "values"});
+    check_keys(n, {"action", "area", "address", "count", "every_ms", "step", "min", "max", "wrap", "values", "if"});
     if (!n["action"]) fail(n, "a simulate rule needs an action");
     SimRule r;
     auto action = parse_sim_action(text(n["action"], "action"));
     if (!action) fail(n["action"], "unknown action \"{0}\" (increment, decrement, toggle, random, sequence)", n["action"].Scalar());
     r.action = *action;
-    if (n["area"]) r.area = text(n["area"], "area");
-    if (n["address"]) r.address = static_cast<std::uint32_t>(integer_in(n["address"], "address", 0, 4294967295LL));
-    if (n["count"]) r.count = static_cast<std::uint32_t>(integer_in(n["count"], "count", 1, 16777216));
     if (n["every_ms"]) r.every_ms = static_cast<int>(integer_in(n["every_ms"], "every_ms", 10, 86400000));
-    auto number = [&](const char* key) {
-      auto j = number_value(n[key]);
-      return j.get<double>();
-    };
-    if (n["step"]) {
-      r.step = number("step");
-      if (!(r.step > 0)) fail(n["step"], "step must be more than 0");
+    parse_change(n, r);
+    if (r.action == SimAction::Sequence && r.values.empty()) fail(n, "sequence needs values");
+    rules.push_back(std::move(r));
+  }
+  return rules;
+}
+
+std::vector<LinkRule> parse_links(const YAML::Node& node, const protocol::Protocol& proto) {
+  std::vector<LinkRule> rules;
+  if (!node || node.IsNull()) return rules;
+  if (!node.IsSequence()) fail(node, "links must be a list");
+  for (const auto& n : node) {
+    if (!n.IsMap()) fail(n, "a link must be a map with an action");
+    check_keys(n, {"when", "from", "from_address", "from_bit", "from_value", "for_ms", "function", "action", "area", "address", "bit", "count", "value", "delay_ms", "step", "min", "max", "wrap", "values", "if"});
+    if (!n["action"]) fail(n, "a link needs an action");
+    LinkRule r;
+    const std::string action = text(n["action"], "action");
+    if (action == "set") {
+      r.action = LinkAction::Set;
+    } else if (action == "copy") {
+      r.action = LinkAction::Copy;
+    } else if (auto a = parse_sim_action(action)) {
+      r.action = LinkAction::Change;
+      r.change.action = *a;
+    } else {
+      fail(n["action"], "unknown action \"{0}\" (set, copy, increment, decrement, toggle, random, sequence)", action);
     }
-    if (n["min"]) r.min = number("min");
-    if (n["max"]) r.max = number("max");
-    if (n["wrap"]) {
-      try {
-        r.wrap = n["wrap"].as<bool>();
-      } catch (const std::exception&) {
-        fail(n["wrap"], "wrap must be true or false");
+    if (n["when"]) {
+      auto when = parse_link_when(text(n["when"], "when"));
+      if (!when) fail(n["when"], "unknown when \"{0}\" ({1})", n["when"].Scalar(), link_when_names());
+      r.when = *when;
+    }
+    if (n["from"]) r.from = text(n["from"], "from");
+    if (n["from_address"]) {
+      r.from_address = static_cast<std::uint32_t>(integer_in(n["from_address"], "from_address", 0, 4294967295LL));
+    }
+    if (n["from_bit"]) r.from_bit = static_cast<int>(integer_in(n["from_bit"], "from_bit", 0, 63));
+    if (r.from_bit && !link_takes_bit(r.when)) fail(n["from_bit"], "{0} is for {1}", "from_bit", "when: change, on, off, unchanged");
+    if (n["from_value"]) {
+      if (!link_takes_value(r.when)) fail(n["from_value"], "{0} is for {1}", "from_value", "when: equals, not, above, below");
+      r.from_value = number_value(n["from_value"]);
+    } else if (link_takes_value(r.when)) {
+      fail(n, "when: {0} needs {1}", n["when"].Scalar(), "from_value");
+    }
+    if (n["for_ms"]) {
+      if (!link_takes_for(r.when)) {
+        fail(n["for_ms"], "{0} is for {1}", "for_ms", "when: on, off, equals, not, above, below, unchanged");
+      }
+      r.for_ms = static_cast<int>(integer_in(n["for_ms"], "for_ms", 1, 86400000));
+    } else if (r.when == LinkWhen::Unchanged) {
+      fail(n, "when: {0} needs {1}", "unchanged", "for_ms");
+    }
+    if (n["function"]) {
+      if (r.when != LinkWhen::Request) fail(n["function"], "{0} is for {1}", "function", "when: request");
+      r.function = proto.parse_function(text(n["function"], "function"));
+      if (!r.function) fail(n["function"], "unknown function \"{0}\"", n["function"].Scalar());
+    }
+    r.any_request = r.when == LinkWhen::Request && !n["from"];
+    if (!link_has_source(r)) {
+      for (const char* key : {"from", "from_address"}) {
+        if (n[key]) fail(n[key], "{0} does not go with when: {1}, or needs from", key, n["when"].Scalar());
+      }
+      if (r.action == LinkAction::Copy) fail(n["action"], "copy needs a value to copy: give from");
+    }
+    if (n["bit"]) {
+      r.bit = static_cast<int>(integer_in(n["bit"], "bit", 0, 63));
+      if (r.action == LinkAction::Change && r.change.action != SimAction::Toggle) {
+        fail(n["bit"], "{0} is for {1}", "bit", "action: set, copy, toggle");
       }
     }
-    if (const auto& v = n["values"]) {
-      for (const auto& x : number_list(v)) r.values.push_back(x.get<double>());
+    if (n["delay_ms"]) r.delay_ms = static_cast<int>(integer_in(n["delay_ms"], "delay_ms", 0, 3600000));
+    parse_change(n, r.change);
+    if (n["value"]) {
+      if (r.action != LinkAction::Set) fail(n["value"], "{0} is for {1}", "value", "action: set");
+      r.value = number_value(n["value"]);
+    } else if (r.action == LinkAction::Set) {
+      fail(n, "set needs a value");
     }
-    if (r.action == SimAction::Sequence && r.values.empty()) fail(n, "sequence needs values");
+    if (r.action == LinkAction::Change && r.change.action == SimAction::Sequence && r.change.values.empty()) {
+      fail(n, "sequence needs values");
+    }
     rules.push_back(std::move(r));
   }
   return rules;

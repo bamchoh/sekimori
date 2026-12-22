@@ -117,3 +117,9 @@ export function areaLabel(area: AreaInfo): string {
 export function functionLabel(protocol: ProtocolInfo, fn: string): string {
   return withName(fn, protocol.function_titles?.[fn]);
 }
+
+// Whether an area holds words, so one bit of it can be picked. A tag's type is not known here: yes.
+export function hasBits(protocol: ProtocolInfo, area: string): boolean {
+  const type = protocol.areas.find((a) => a.name === area)?.type;
+  return type === undefined || !(isBitType(type) || type === "REAL" || type === "LREAL");
+}
