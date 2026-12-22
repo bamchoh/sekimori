@@ -7,6 +7,7 @@ add_executable(sekimori_tests
   test_api.cpp
   test_i18n.cpp
   test_simulate.cpp
+  test_link.cpp
   test_protocol.cpp
   test_protocol_sdk.cpp
   test_fins.cpp

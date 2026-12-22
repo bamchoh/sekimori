@@ -2,7 +2,7 @@
 // The built-in server, for any protocol.
 //
 // ServerInstance: one server on an io_context: the values (protocol::Memory), the protocol's
-// server, the fault rules, the simulate rules, and the listeners (the main endpoint plus the
+// server, the fault rules, the simulate rules, the links, and the listeners (the main endpoint plus the
 // protocol's extra ones). The scenario runner and ServerHost both use it.
 //
 // ServerHost: a ServerInstance on its own thread, for "Start as server": a device under test
@@ -27,7 +27,7 @@ namespace sekimori::scenario {
 
 class ServerInstance {
  public:
-  // memory: laid out as config.areas(), with the data already in it.
+  // memory: laid out as config.areas(), with the data already in it (the links act on changes from here on).
   ServerInstance(asio::io_context& io, const ServerConfig& config, std::shared_ptr<protocol::Memory> memory, LogSink log);
   ~ServerInstance();
   ServerInstance(const ServerInstance&) = delete;
@@ -59,6 +59,7 @@ class ServerInstance {
   std::shared_ptr<FaultInjector> faults_;
   std::shared_ptr<protocol::Server> server_;
   std::shared_ptr<Simulator> simulator_;
+  std::shared_ptr<Linker> linker_;
   std::vector<std::unique_ptr<transport::TcpListener>> tcp_;
   std::vector<std::unique_ptr<transport::UdpServer>> udp_;
   std::map<std::string, transport::UdpServer*> udp_roles_;  // for ServerSettings::open_peer

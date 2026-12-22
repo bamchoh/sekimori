@@ -44,8 +44,9 @@ struct SimRule {
 // values are read as signed (a register holding -10..10).
 double sim_min(const SimRule& r, protocol::ValueType type);
 double sim_max(const SimRule& r, protocol::ValueType type);
-// Checks a rule against the area it changes. Returns an error, or "".
-std::string check_sim_rule(const SimRule& r, const protocol::AreaInfo& area);
+// Checks a rule against the area it changes. Returns an error that starts with `key` (the YAML key
+// the rule is under), or "".
+std::string check_sim_rule(const SimRule& r, const protocol::AreaInfo& area, const std::string& key = "simulate");
 
 // Applies one tick of a rule to an area. `index` counts the ticks (Sequence uses it).
 // The caller holds memory.mutex().

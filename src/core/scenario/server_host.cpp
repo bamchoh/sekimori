@@ -13,6 +13,7 @@ ServerInstance::ServerInstance(asio::io_context& io, const ServerConfig& config,
                                LogSink log)
     : io_(io), config_(config), memory_(std::move(memory)), faults_(std::make_shared<FaultInjector>()) {
   faults_->set_rules(config.faults);
+  if (!config.links.empty()) linker_ = Linker::create(io_, memory_, config.links);
   options_ = config.options ? config.options : config.protocol->parse_server_options(YAML::Node());
   protocol::ServerSettings s;
   s.options = options_;
@@ -30,7 +31,9 @@ ServerInstance::ServerInstance(asio::io_context& io, const ServerConfig& config,
   server_->set_log(std::move(log));
 }
 
-ServerInstance::~ServerInstance() = default;
+ServerInstance::~ServerInstance() {
+  if (linker_) linker_->stop();
+}
 
 std::string ServerInstance::listen_on(const std::string& type, const std::string& host, std::uint16_t port,
                                       const std::string& role) {
@@ -87,6 +90,7 @@ void ServerInstance::stop() {
   for (auto& l : tcp_) l->stop();
   for (auto& l : udp_) l->stop();
   if (simulator_) simulator_->stop();
+  if (linker_) linker_->stop();
   server_->stop();
 }
 
@@ -127,6 +131,10 @@ std::string ServerHost::start(const ServerConfig& config) {
   if (!config.simulate.empty()) {
     instance_->start_simulate();
     e.text = tr("{0} simulate rules running", config.simulate.size());
+    log_.add(e);
+  }
+  if (!config.links.empty()) {
+    e.text = tr("{0} links running", config.links.size());
     log_.add(e);
   }
   thread_ = std::thread([io = io_.get()] {

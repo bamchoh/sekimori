@@ -94,13 +94,19 @@ double Memory::get_real(std::size_t area, std::size_t i) const {
   return static_cast<double>(raw);
 }
 
+void Memory::store(std::size_t area, std::size_t i, std::int64_t raw) {
+  const std::int64_t before = values_[area][i];
+  values_[area][i] = raw;
+  if (raw != before && on_change_) on_change_({area, i, before, raw});
+}
+
 void Memory::set(std::size_t area, std::size_t i, std::int64_t value) {
   ValueType t = areas_[area].type;
   if (is_real(t)) {
     set_real(area, i, static_cast<double>(value));
     return;
   }
-  values_[area][i] = normalize(t, value);
+  store(area, i, normalize(t, value));
 }
 
 void Memory::set_real(std::size_t area, std::size_t i, double value) {
@@ -113,7 +119,7 @@ void Memory::set_real(std::size_t area, std::size_t i, double value) {
     return;
   }
   if (t == ValueType::Real) value = static_cast<double>(static_cast<float>(value));
-  values_[area][i] = std::bit_cast<std::int64_t>(value);
+  store(area, i, std::bit_cast<std::int64_t>(value));
 }
 
 nlohmann::json Memory::get_json(std::size_t area, std::size_t i) const {
@@ -151,14 +157,14 @@ std::string Memory::set_json(std::size_t area, std::size_t i, const nlohmann::js
     std::uint64_t u = value.get<std::uint64_t>();
     if (bits == 64) ok = !is_signed(t) || u <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
     else ok = u < (std::uint64_t{1} << (is_signed(t) ? bits - 1 : bits));
-    if (ok) values_[area][i] = normalize(t, static_cast<std::int64_t>(u));
+    if (ok) store(area, i, normalize(t, static_cast<std::int64_t>(u)));
   } else {
     std::int64_t v = value.get<std::int64_t>();
     if (bits == 1) ok = v == 0 || v == 1;
     else if (bits == 64) ok = true;  // int64 fits LINT; a negative ULINT is its bit pattern
     else if (is_signed(t)) ok = v >= -(std::int64_t{1} << (bits - 1)) && v < (std::int64_t{1} << (bits - 1));
     else ok = v >= -(std::int64_t{1} << (bits - 1)) && v < (std::int64_t{1} << bits);
-    if (ok) values_[area][i] = normalize(t, v);
+    if (ok) store(area, i, normalize(t, v));
   }
   if (!ok) return tr("{0}: {1} does not fit {2}", a.name, value.dump(), value_type_name(t));
   return "";

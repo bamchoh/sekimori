@@ -19,3 +19,8 @@ simulate:
   - { action: toggle, area: coils, address: 0, every_ms: 500 }
   # a reading that wanders between 200 and 250
   - { action: random, area: input_registers, address: 0, min: 200, max: 250, every_ms: 200 }
+links:
+  # turning on coil 10 (00011) sets 40021 and counts up 40022; turning it off clears 40021
+  - { when: on, from: coils, from_address: 10, action: set, address: 20, value: 1 }
+  - { when: on, from: coils, from_address: 10, action: increment, address: 21 }
+  - { when: off, from: coils, from_address: 10, action: set, address: 20, value: 0 }

@@ -20,7 +20,8 @@ sekimori 自身がクライアントになって相手（組み込みサーバ�
 2. **試す相手（どちらが被試験機か）**
    - 被試験機が **サーバー（PLC など）** → シナリオを作る。`target` を実機に向け、`server:` は書かない。
    - 被試験機が **クライアント（HMI・上位システムなど）** → シナリオではなく **サーバーファイル**
-     （`examples/server-*.yaml` の形。`listen`・`data`・`faults`・`simulate`）を作る。
+     （`examples/server-*.yaml` の形。`listen`・`data`・`faults`・`simulate`・`links`）を作る。
+     「コイルが ON になったらレジスタを変える」のような連動は `links`（README の「Values that follow another value」）。
      被試験機をつないで、障害を入れたときの被試験機の振る舞いを人が確かめる。
    - sekimori・プロトコルの動きの確認、デモ、手順の練習 → `target: { type: builtin }` と `server:`。
 3. **確かめたいこと**: 読み書きするアドレス・タグ、期待する値、応答時間の上限、

@@ -77,6 +77,46 @@ export interface SimRule {
   values?: Scalar[];
 }
 
+// A value that follows another one: when the source changes, the action runs on area/address.
+export interface LinkRule extends Omit<SimRule, "every_ms"> {
+  when?: string;
+  from?: Area;
+  from_address?: Scalar;
+  from_bit?: Scalar;
+  from_value?: Scalar;
+  bit?: Scalar;
+  value?: Scalar;
+  delay_ms?: Scalar;
+}
+
+export const LINK_WHENS = ["change", "on", "off", "equals"] as const;
+export const LINK_ACTIONS = ["set", "copy", "increment", "decrement", "toggle", "random", "sequence"] as const;
+// The actions that can change one bit of a word.
+export const LINK_BIT_ACTIONS: readonly string[] = ["set", "copy", "toggle"];
+
+// Changes a link's action, dropping the keys the new one does not take.
+export function withLinkAction(r: LinkRule, action: string): LinkRule {
+  const counting = action === "increment" || action === "decrement";
+  const ranged = counting || action === "toggle" || action === "random";
+  return {
+    ...r,
+    action,
+    value: action === "set" ? (r.value ?? 1) : undefined,
+    values: action === "sequence" ? (r.values ?? [0, 1]) : undefined,
+    bit: LINK_BIT_ACTIONS.includes(action) ? r.bit : undefined,
+    step: counting ? r.step : undefined,
+    wrap: counting ? r.wrap : undefined,
+    min: ranged ? r.min : undefined,
+    max: ranged ? r.max : undefined,
+  };
+}
+
+// Changes when a link starts, dropping the keys the new choice does not take.
+export function withLinkWhen(r: LinkRule, when: string): LinkRule {
+  const equals = when === "equals";
+  return { ...r, when, from_value: equals ? (r.from_value ?? 1) : undefined, from_bit: equals ? undefined : r.from_bit };
+}
+
 export const SIM_ACTIONS = ["increment", "decrement", "toggle", "random", "sequence"] as const;
 
 export interface ServerConfig {
@@ -87,6 +127,7 @@ export interface ServerConfig {
   [key: string]: unknown; // the protocol's own keys (Modbus: unit; tag protocols: tags)
   faults?: Fault[];
   simulate?: SimRule[];
+  links?: LinkRule[];
 }
 
 export interface Scenario {
@@ -197,7 +238,7 @@ export function clean<T>(value: T): T {
 
 // Keys whose maps read better on one line, and lists whose items do.
 const FLOW_MAPS = new Set(["target", "listen", "request", "expect", "data_row"]);
-const FLOW_ITEMS = new Set(["faults", "simulate"]);
+const FLOW_ITEMS = new Set(["faults", "simulate", "links"]);
 
 export function toYaml(s: Scenario | ServerConfig): string {
   const doc = new YAML.Document(clean(s));
@@ -243,7 +284,7 @@ export const NEW_SERVER: ServerConfig = {
 // A server file has what the built-in server needs and nothing of a scenario.
 export function isServerFile(v: object): boolean {
   const o = v as Record<string, unknown>;
-  return o.steps === undefined && o.target === undefined && (o.listen !== undefined || o.faults !== undefined || o.data !== undefined || o.simulate !== undefined);
+  return o.steps === undefined && o.target === undefined && (o.listen !== undefined || o.faults !== undefined || o.data !== undefined || o.simulate !== undefined || o.links !== undefined);
 }
 
 export class YamlError extends Error {}
