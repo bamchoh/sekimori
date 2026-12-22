@@ -63,8 +63,11 @@ inline constexpr std::uint8_t path_segment = 0x04;
 inline constexpr std::uint8_t path_unknown = 0x05;
 inline constexpr std::uint8_t partial = 0x06;
 inline constexpr std::uint8_t not_supported = 0x08;
+inline constexpr std::uint8_t attribute_list = 0x0A;  // an attribute of the list failed
 inline constexpr std::uint8_t not_enough_data = 0x13;
+inline constexpr std::uint8_t attribute_not_supported = 0x14;
 inline constexpr std::uint8_t too_much_data = 0x15;
+inline constexpr std::uint8_t attribute_list_short = 0x1C;  // fewer attributes than it says
 inline constexpr std::uint8_t embedded_failure = 0x1E;
 inline constexpr std::uint8_t general = 0xFF;  // Logix: with an extended status
 inline constexpr std::uint16_t ext_range = 0x2105;  // past the end of the tag
@@ -135,14 +138,15 @@ std::optional<MrReply> parse_mr_reply(const Bytes& bytes);
 
 // What the message router of the built-in server does with one request. Forward Open / Close
 // are the caller's (they change the session); everything else is answered here.
+// max_reply: the reply's data bytes that fit in a packet (after the 4-byte reply header).
 MrReply process(protocol::Memory& memory, const Controller& controller, const MrRequest& request, std::size_t max_reply);
 
 // The service and the tag, for fault rules: a Multiple Service Packet or an Unconnected Send gives
 // its first embedded request's tag.
 FaultRequest fault_request(const protocol::Memory& memory, const Controller& controller, const MrRequest& request);
 
-// List Identity's item (CPF type 0x0C).
-Bytes identity_item(const Identity& id, std::uint16_t port);
+// List Identity's item (CPF type 0x0C). ip: the server's address as the client reaches it (0: unknown).
+Bytes identity_item(const Identity& id, std::uint16_t port, std::uint32_t ip = 0);
 
 // A tag's value bytes, and back. JSON numbers as Memory holds them.
 void put_value(Bytes& out, const protocol::Memory& m, std::size_t area, std::size_t i);

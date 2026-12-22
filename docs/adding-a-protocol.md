@@ -172,7 +172,8 @@ The template has each of these done; this is what to change in it.
 Some protocols use more than one channel. `extra_listeners(server_options)` returns the channels
 the server listens on besides the main endpoint (same host), each with a `role`. Your server's
 `attach` gets that role. A client opens them with `settings.open_channel(spec, callback)`: to the
-target's host, or to the built-in server when the target is `builtin`.
+target's host, or to the built-in server when the target is `builtin`. A listener's port 0 is the main
+endpoint's port, and `optional: true` lets the server start when the port is taken.
 
 A server that must send first on an extra UDP listener (before the peer has sent anything)
 calls `settings.open_peer(role, host, port, error)`: it gets a channel from that listener to the
@@ -186,6 +187,7 @@ whose bytes come every few milliseconds can keep them out of the log (`ServerBas
 | EtherNet/IP | sekimori |
 |---|---|
 | explicit messaging, TCP 44818 | the main channel; `default_port()` 44818 |
+| List Identity over UDP, on the same port | `extra_listeners()` → `{ role: "discovery", type: "udp", port: 0, optional: true }` |
 | RegisterSession, Forward Open | the client's handshake (`protocol::RequestClient`); the server answers them on the main channel |
 | implicit I/O, UDP 2222 (adapter side, `src/core/enip/io.*`) | `extra_listeners()` → `{ role: "io", type: "udp", port: 2222 }` when the server file declares `assemblies:`; the server sends first with `settings.open_peer("io", host, port)`, and turns off the byte log of that role (`ServerBase::log_traffic`) |
 | tags (`Speed`, `Counts[3]`) and their CIP types | `address_style()` Tags; `areas()` from `tags:` |

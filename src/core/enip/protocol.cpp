@@ -18,8 +18,8 @@ namespace {
 
 const Bytes kConnectionManager = {0x20, 0x06, 0x24, 0x01};
 const std::string kIoRole = "io";  // the UDP listener for I/O data
+const std::string kDiscoveryRole = "discovery";  // the UDP listener for List Identity broadcasts
 constexpr std::size_t kUnconnectedReply = 504;
-constexpr std::size_t kConnectedReply = 4000;
 
 // Scenario keys: `slot` (send through the backplane to this slot, in an Unconnected Send; or, when
 // connected, in the Forward Open's path) and `connected` (Forward Open, then connected messages).
@@ -47,6 +47,7 @@ struct Step : protocol::Request {
 struct Connection {
   std::uint32_t t_o = 0;  // the id the server sends with
   std::uint16_t serial = 0;
+  std::size_t max_reply = kUnconnectedReply;  // reply data that fits in the T->O size
 };
 
 // Encapsulation packets say their length (24-byte header + length field).
@@ -104,6 +105,10 @@ class Server : public protocol::ServerBase<SessionState> {
       if (adapter_) adapter_->receive(data, s->peer);
       return;
     }
+    if (s->role == kDiscoveryRole) {
+      on_discovery(s, data);
+      return;
+    }
     for (auto& packet : frames(s, s->cutter, data)) on_packet(s, parse_encap(packet));
   }
 
@@ -122,6 +127,28 @@ class Server : public protocol::ServerBase<SessionState> {
     reply(s, std::move(out), rule);
   }
 
+  // A datagram on the encapsulation port: only what needs no session (List Identity, List Services,
+  // List Interfaces), as RSLinx and other tools broadcast it to find controllers.
+  void on_discovery(const SessionPtr& s, const Bytes& data) {
+    if (data.size() < encap_header || data.size() != encap_header + get_le16(data, 2)) return;
+    Encap req = parse_encap(data);
+    if (req.command == encap::list_identity || req.command == encap::list_services || req.command == encap::list_interfaces) {
+      on_packet(s, req);
+    }
+  }
+
+  // The address of this computer that peers at `host` use, or 0.
+  std::uint32_t local_address(const std::string& host) {
+    std::error_code ec;
+    auto address = asio::ip::make_address_v4(host, ec);
+    if (ec) return 0;
+    asio::ip::udp::socket probe(io());
+    probe.connect({address, 9}, ec);  // sends nothing: it only picks the route
+    if (ec) return 0;
+    auto local = probe.local_endpoint(ec);
+    return ec || !local.address().is_v4() ? 0 : local.address().to_v4().to_uint();
+  }
+
   void on_packet(const SessionPtr& s, const Encap& req) {
     const auto& peer = s->peer;
     Encap r;
@@ -132,7 +159,7 @@ class Server : public protocol::ServerBase<SessionState> {
       case encap::nop:
         return;
       case encap::list_identity:
-        r.data = identity_item(controller_->identity, 44818);
+        r.data = identity_item(controller_->identity, 44818, local_address(host_of(peer)));
         reply_encap(s, r);
         return;
       case encap::list_services: {
@@ -223,7 +250,7 @@ class Server : public protocol::ServerBase<SessionState> {
       } else if (path && path->class_id == 0x04u && path->tag.empty()) {
         out = adapter_ ? adapter_->assembly_service(*mr, *path) : MrReply{static_cast<std::uint8_t>(mr->service | 0x80), status::path_unknown, {}, {}};
       } else {
-        out = process(memory(), *controller_, *mr, connected ? kConnectedReply : kUnconnectedReply);
+        out = process(memory(), *controller_, *mr, connected ? conn.max_reply : kUnconnectedReply);
       }
       rule = select_fault(s, fault_request(memory(), *controller_, *mr));
     }
@@ -282,7 +309,9 @@ class Server : public protocol::ServerBase<SessionState> {
     std::uint32_t o_t = next_connection_++;
     std::uint32_t t_o = fo->t_o_id;
     std::uint16_t serial = fo->serial;
-    s->connections[o_t] = Connection{t_o, serial};
+    // The T->O size counts the sequence count (2) and the reply header (4).
+    std::size_t max_reply = fo->t_o.size > 6 ? fo->t_o.size - 6 : kUnconnectedReply;
+    s->connections[o_t] = Connection{t_o, serial, max_reply};
     put_le32(r.data, o_t);
     put_le32(r.data, t_o);
     r.data.insert(r.data.end(), d.begin() + 10, d.begin() + 18);  // serial, vendor, originator serial
@@ -810,8 +839,9 @@ class EnipProtocol : public protocol::Protocol {
 
   std::vector<protocol::ChannelSpec> extra_listeners(const protocol::Options& o) const override {
     const auto* c = dynamic_cast<const ServerConfig*>(&o);
-    if (!c || !c->io->enabled()) return {};
-    return {{kIoRole, "udp", c->io->port}};
+    std::vector<protocol::ChannelSpec> out{{kDiscoveryRole, "udp", 0, true}};
+    if (c && c->io->enabled()) out.push_back({kIoRole, "udp", c->io->port});
+    return out;
   }
 
   // Names for people, shown beside the YAML names.

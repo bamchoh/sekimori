@@ -64,6 +64,7 @@ class ServerInstance {
   std::vector<std::unique_ptr<transport::UdpServer>> udp_;
   std::map<std::string, transport::UdpServer*> udp_roles_;  // for ServerSettings::open_peer
   std::vector<std::string> listening_;  // for listen_text
+  LogSink log_;
 };
 
 class ServerHost {

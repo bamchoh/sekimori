@@ -15,15 +15,31 @@ using protocol::ValueType;
 
 std::uint32_t round_up(std::uint32_t v, std::uint32_t a) { return (v + a - 1) / a * a; }
 
+char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+
+constexpr std::uint32_t kFnvStart = 2166136261u;
+template <class Range>
+std::uint32_t fnv1a(std::uint32_t h, const Range& data) {
+  for (auto b : data) h = (h ^ static_cast<std::uint8_t>(b)) * 16777619u;
+  return h;
+}
+
 // FNV-1a folded to 16 bits: a stable structure handle (Logix uses a CRC of the definition).
 std::uint16_t handle_of(const Bytes& data) {
-  std::uint32_t h = 2166136261u;
-  for (auto b : data) h = (h ^ b) * 16777619u;
+  std::uint32_t h = fnv1a(kFnvStart, data);
   auto v = static_cast<std::uint16_t>((h >> 16) ^ (h & 0xFFFF));
   return v == kStringHandle || v == 0 ? static_cast<std::uint16_t>(v + 1) : v;
 }
 
 }  // namespace
+
+bool same_name(const std::string& a, const std::string& b) {
+  return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return lower(x) == lower(y); });
+}
+
+std::string program_of(const std::string& tag) {
+  return same_name(tag.substr(0, 8), "Program:") ? tag.substr(0, tag.find('.')) : "";
+}
 
 std::optional<TypeText> parse_type_text(const std::string& text) {
   TypeText t;
@@ -45,12 +61,8 @@ std::optional<TypeText> parse_type_text(const std::string& text) {
 }
 
 int Controller::find_udt(const std::string& name) const {
-  std::string up = name;
-  std::transform(up.begin(), up.end(), up.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
   for (std::size_t i = 0; i < udts.size(); ++i) {
-    std::string n = udts[i].name;
-    std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-    if (n == up) return static_cast<int>(i);
+    if (same_name(udts[i].name, name)) return static_cast<int>(i);
   }
   return -1;
 }
@@ -90,7 +102,7 @@ void Controller::layout(Udt& u) {
       size = sub.size;
     } else {
       size = static_cast<std::uint32_t>(type_size(m.atomic));
-      a = size;
+      a = m.dim > 0 ? std::max<std::uint32_t>(size, 4) : size;  // an array begins on a 32-bit boundary
     }
     offset = round_up(offset, a);
     m.offset = offset;
@@ -108,14 +120,15 @@ void Controller::layout(Udt& u) {
   u.align = align;
   u.size = round_up(std::max<std::uint32_t>(offset, 1), align);
 
-  // The template: member info (bit or array size, type, offset), then "Name;n..." and the member names.
+  // The template: member info (bit or array size, type, offset; bit 13 of the type: an array), then "Name;n..." and the member names.
   Bytes d;
   for (const auto& m : u.members) {
     put_le16(d, m.bit >= 0 ? static_cast<std::uint32_t>(m.bit) : m.dim);
+    const std::uint32_t array = m.dim > 0 ? 0x2000u : 0u;
     if (m.udt >= 0) {
-      put_le16(d, 0x8000u | udts[static_cast<std::size_t>(m.udt)].instance);
+      put_le16(d, 0x8000u | array | udts[static_cast<std::size_t>(m.udt)].instance);
     } else {
-      put_le16(d, type_code(m.atomic));
+      put_le16(d, array | type_code(m.atomic));
     }
     put_le32(d, m.offset);
   }
@@ -167,7 +180,7 @@ std::string Controller::add_udt(const std::string& name, const std::vector<Membe
     if (!tt) return tr("member \"{0}\" of \"{1}\": \"{2}\" is not a type (REAL, \"DINT[4]\", STRING, a type above)", md.name, name, md.type);
     if (md.name.empty() || md.name.find_first_of(".[] \t") != std::string::npos) return tr("\"{0}\" is not a member name", md.name);
     for (const auto& m : u.members) {
-      if (m.name == md.name) return tr("member \"{0}\" of \"{1}\" is there twice", md.name, name);
+      if (same_name(m.name, md.name)) return tr("member \"{0}\" of \"{1}\" is there twice", md.name, name);
     }
     Member m;
     m.name = md.name;
@@ -191,7 +204,7 @@ std::string Controller::add_tag(const std::string& name, const std::string& type
   if (udts.empty()) add_udt("", {});
   if (name.empty() || name.find_first_of("[] \t") != std::string::npos) return tr("\"{0}\" is not a tag name (Speed, Counts[3], Program:Main.Count)", name);
   for (const auto& t : tags) {
-    if (t.name == name) return tr("tag \"{0}\" is declared twice", name);
+    if (same_name(t.name, name)) return tr("tag \"{0}\" is declared twice", name);
   }
   auto tt = parse_type_text(type);
   if (!tt || tt->dim > 65536) return tr("\"{0}\" is not a tag type (REAL, \"DINT[10]\", \"BOOL[32]\", STRING, a type of types:)", type);
@@ -236,14 +249,14 @@ std::optional<Controller::Target> Controller::resolve(const std::vector<Segment>
   const Tag* tag = nullptr;
   std::vector<std::uint32_t> index;
   std::string first = path[0].name;
-  if (first.rfind("Program:", 0) == 0 && first.find('.') == std::string::npos && path.size() > 1 && path[0].index.empty()) {
+  if (!program_of(first).empty() && first.find('.') == std::string::npos && path.size() > 1 && path[0].index.empty()) {
     if (path[1].name.rfind('@', 0) == 0) {
       tag = tag_by_instance(static_cast<std::uint32_t>(std::stoul(path[1].name.substr(1))));
-      if (tag && tag->name.rfind(first + ".", 0) != 0) tag = nullptr;
+      if (tag && !same_name(program_of(tag->name), first)) tag = nullptr;
     } else {
       std::string name = first + "." + path[1].name;
       for (const auto& t : tags) {
-        if (t.name == name) tag = &t;
+        if (same_name(t.name, name)) tag = &t;
       }
     }
     index = path[1].index;
@@ -253,7 +266,7 @@ std::optional<Controller::Target> Controller::resolve(const std::vector<Segment>
       tag = tag_by_instance(static_cast<std::uint32_t>(std::stoul(first.substr(1))));
     } else {
       for (const auto& t : tags) {
-        if (t.name == first) tag = &t;
+        if (same_name(t.name, first)) tag = &t;
       }
     }
     index = path[0].index;
@@ -297,7 +310,7 @@ std::optional<Controller::Target> Controller::resolve(const std::vector<Segment>
     const auto& u = udts[static_cast<std::size_t>(t.udt)];
     const Member* m = nullptr;
     for (const auto& mm : u.members) {
-      if (!mm.hidden && mm.name == path[at].name) m = &mm;
+      if (!mm.hidden && same_name(mm.name, path[at].name)) m = &mm;
     }
     if (!m) return std::nullopt;
     std::vector<Target::Bind> leaves;
@@ -448,5 +461,18 @@ std::uint32_t Controller::symbol_size(const Tag& t) const {
 }
 
 std::uint32_t Controller::symbol_dim(const Tag& t) const { return t.dim; }
+
+std::uint32_t Controller::definition_id() const {
+  std::uint32_t h = kFnvStart;
+  for (const auto& u : udts) h = fnv1a(h, u.template_data);
+  for (const auto& t : tags) {
+    Bytes d(t.name.begin(), t.name.end());
+    d.push_back(0);
+    put_le16(d, symbol_type(t));
+    put_le32(d, t.dim);
+    h = fnv1a(h, d);
+  }
+  return h;
+}
 
 }  // namespace sekimori::enip

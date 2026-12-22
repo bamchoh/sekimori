@@ -27,6 +27,7 @@ with LogixDriver(host) as plc:
     check("tag list", sorted(t for t in tags if not t.startswith("Program:")), ["Big", "Counts", "Flags", "Message", "Pump", "Running", "Speed"])
     check("program tags", sorted(t for t in tags if t.startswith("Program:")), ["Program:Main.Step"])
     check("write and read a program tag", (plc.write(("Program:Main.Step", 7)).error, plc.read("Program:Main.Step").value), (None, 7))
+    check("a tag is not an alias", tags["Speed"]["alias"], False)
     check("read REAL", plc.read("Speed").value, 1.5)
     check("read array elements", plc.read("Counts{3}").value[1:], [2, 3])
     check("write and read REAL", (plc.write(("Speed", -2.5)).error, plc.read("Speed").value), (None, -2.5))

@@ -79,10 +79,11 @@ MrReply tag_service(protocol::Memory& m, const Controller& c, const MrRequest& r
       if (count > t.available) return fail(req.service, status::general, {status::ext_range});
       std::size_t offset = fragmented ? get_le32(d, 2) : 0;
       std::size_t total = count * size;
-      if (offset > total) return fail(req.service, status::too_much_data);
-      std::size_t room = max_reply > type.size() ? max_reply - type.size() : 0;
+      if (offset > total) return fail(req.service, status::general, {status::ext_range});
+      if (max_reply < type.size()) return fail(req.service, status::partial);
+      // What does not fit is left out with status 0x06; the client goes on with Read Tag Fragmented.
+      std::size_t room = max_reply - type.size();
       if (t.udt < 0) room = room / size * size;  // atomic values are not split
-      if (!fragmented && total > room) return fail(req.service, status::too_much_data);
       Bytes all;
       all.reserve(total);
       std::size_t first = offset / size, last = std::min(count, (offset + room + size - 1) / size);
@@ -149,64 +150,116 @@ MrReply tag_service(protocol::Memory& m, const Controller& c, const MrRequest& r
   }
 }
 
-// The symbol list of one scope. Controller scope (program empty) lists the tags without "Program:"
-// and one entry for each program ("Program:Main", as Logix does); a program's scope lists its tags
+// Get_Attribute_List (0x03): value(id, out) appends an attribute's value, or returns false when the
+// object does not have it (that attribute's status is then 0x14 and the general status 0x0A).
+template <class Value>
+MrReply attribute_list(const MrRequest& req, Value value) {
+  const Bytes& d = req.data;
+  if (d.size() < 2) return fail(req.service, status::not_enough_data);
+  std::size_t n = get_le16(d, 0);
+  if (d.size() < 2 + 2 * n) return fail(req.service, status::attribute_list_short);
+  MrReply r;
+  r.service = static_cast<std::uint8_t>(req.service | 0x80);
+  put_le16(r.data, static_cast<std::uint32_t>(n));
+  for (std::size_t k = 0; k < n; ++k) {
+    std::uint32_t id = get_le16(d, 2 + 2 * k);
+    Bytes v;
+    bool ok = value(id, v);
+    put_le16(r.data, id);
+    put_le16(r.data, ok ? 0 : status::attribute_not_supported);
+    if (ok) r.data.insert(r.data.end(), v.begin(), v.end());
+    else r.general = status::attribute_list;
+  }
+  return r;
+}
+
+// Get_Attribute_Single (0x0E), with value as for attribute_list.
+template <class Value>
+MrReply attribute_single(const MrRequest& req, std::optional<std::uint32_t> id, Value value) {
+  MrReply r;
+  r.service = static_cast<std::uint8_t>(req.service | 0x80);
+  if (!id || !value(*id, r.data)) return fail(req.service, status::attribute_not_supported);
+  return r;
+}
+
+// An entry of the symbol list: a tag, or a program (tag null).
+struct Symbol {
+  std::uint32_t instance;
+  std::string name;
+  const Tag* tag;
+};
+
+bool symbol_attribute(const Controller& c, const Symbol& s, std::uint32_t id, Bytes& out) {
+  switch (id) {
+    case 1:
+      put_le16(out, static_cast<std::uint32_t>(s.name.size()));
+      out.insert(out.end(), s.name.begin(), s.name.end());
+      return true;
+    case 2: put_le16(out, s.tag ? c.symbol_type(*s.tag) : 0x1068); return true;  // a program: 0x1068 as in Logix
+    case 3: case 5: put_le32(out, 0); return true;  // addresses in the controller: not kept
+    // Not documented; clients (pycomm3) take a tag without bit 26 for an alias.
+    case 6: put_le32(out, s.tag ? 1u << 26 : 0); return true;
+    case 7: put_le16(out, s.tag ? c.symbol_size(*s.tag) : 0); return true;
+    case 8:
+      put_le32(out, s.tag ? c.symbol_dim(*s.tag) : 0);
+      put_le32(out, 0);
+      put_le32(out, 0);
+      return true;
+    case 10: out.push_back(0); return true;  // external access: read / write
+    default: return false;
+  }
+}
+
+// The symbols of one scope. Controller scope (program empty) has the tags without "Program:"
+// and one entry for each program ("Program:Main", as Logix does); a program's scope has its tags
 // ("Program:Main.Step" as "Step"). Tags keep their index + 1 as the instance; programs come after.
-MrReply symbol_list(const Controller& c, const MrRequest& req, const std::string& program, std::uint32_t start,
-                    std::size_t max_reply) {
+std::vector<Symbol> symbols_of(const Controller& c, const std::string& program) {
+  std::vector<Symbol> symbols;
+  std::vector<std::string> programs;
+  for (std::size_t i = 0; i < c.tags.size(); ++i) {
+    const std::string& name = c.tags[i].name;
+    const std::string prog = program_of(name);
+    const auto instance = static_cast<std::uint32_t>(i + 1);
+    if (!program.empty()) {
+      if (same_name(prog, program) && name.size() > prog.size() + 1) symbols.push_back({instance, name.substr(prog.size() + 1), &c.tags[i]});
+    } else if (prog.empty()) {
+      symbols.push_back({instance, name, &c.tags[i]});
+    } else if (std::none_of(programs.begin(), programs.end(), [&](const std::string& p) { return same_name(p, prog); })) {
+      programs.push_back(prog);
+    }
+  }
+  for (std::size_t k = 0; k < programs.size(); ++k)
+    symbols.push_back({static_cast<std::uint32_t>(c.tags.size() + 1 + k), programs[k], nullptr});
+  return symbols;
+}
+
+// The symbol object (class 0x6B): Get Instance Attribute List from instance `inst` on, in as many
+// replies as it takes (status 0x06: go on from the last instance + 1), and the attributes of one symbol.
+MrReply symbol_service(const Controller& c, const MrRequest& req, const std::string& program, const Path& path,
+                       std::size_t max_reply) {
+  const std::uint32_t inst = path.instance.value_or(0);
+  const auto symbols = symbols_of(c, program);
+  if (!program.empty() && symbols.empty()) return fail(req.service, status::path_unknown);
+  if (req.service == service::get_attribute_list || req.service == service::get_attribute_single) {
+    if (inst == 0) return fail(req.service, status::not_supported);  // the class's own attributes
+    auto s = std::find_if(symbols.begin(), symbols.end(), [&](const Symbol& x) { return x.instance == inst; });
+    if (s == symbols.end()) return fail(req.service, status::path_unknown);
+    auto value = [&](std::uint32_t id, Bytes& out) { return symbol_attribute(c, *s, id, out); };
+    return req.service == service::get_attribute_list ? attribute_list(req, value) : attribute_single(req, path.attribute, value);
+  }
+  if (req.service != service::get_instance_attribute_list) return fail(req.service, status::not_supported);
   const Bytes& d = req.data;
   if (d.size() < 2) return fail(req.service, status::not_enough_data);
   std::size_t n = get_le16(d, 0);
   if (d.size() != 2 + 2 * n) return fail(req.service, n * 2 + 2 > d.size() ? status::not_enough_data : status::too_much_data);
-  struct Symbol {
-    std::uint32_t instance;
-    std::string name;
-    const Tag* tag;  // null for a program
-  };
-  std::vector<Symbol> symbols;
-  std::vector<std::string> programs;
-  const std::string prefix = program.empty() ? std::string() : program + ".";
-  for (std::size_t i = 0; i < c.tags.size(); ++i) {
-    const std::string& name = c.tags[i].name;
-    bool scoped = name.rfind("Program:", 0) == 0;
-    if (program.empty()) {
-      if (!scoped) {
-        symbols.push_back({static_cast<std::uint32_t>(i + 1), name, &c.tags[i]});
-      } else {
-        std::string prog = name.substr(0, name.find('.'));
-        if (std::find(programs.begin(), programs.end(), prog) == programs.end()) programs.push_back(prog);
-      }
-    } else if (name.size() > prefix.size() && name.rfind(prefix, 0) == 0) {
-      symbols.push_back({static_cast<std::uint32_t>(i + 1), name.substr(prefix.size()), &c.tags[i]});
-    }
-  }
-  if (!program.empty() && symbols.empty()) return fail(req.service, status::path_unknown);
-  for (std::size_t k = 0; k < programs.size(); ++k)
-    symbols.push_back({static_cast<std::uint32_t>(c.tags.size() + 1 + k), programs[k], nullptr});
-
   MrReply r;
   r.service = static_cast<std::uint8_t>(req.service | 0x80);
   for (const auto& s : symbols) {
-    if (s.instance < start) continue;
+    if (s.instance < inst) continue;
     Bytes entry;
     put_le32(entry, s.instance);
     for (std::size_t k = 0; k < n; ++k) {
-      std::uint32_t attr = get_le16(d, 2 + 2 * k);
-      switch (attr) {
-        case 1:
-          put_le16(entry, static_cast<std::uint32_t>(s.name.size()));
-          entry.insert(entry.end(), s.name.begin(), s.name.end());
-          break;
-        case 2: put_le16(entry, s.tag ? c.symbol_type(*s.tag) : 0x1068); break;  // a program: 0x1068 as in Logix
-        case 7: put_le16(entry, s.tag ? c.symbol_size(*s.tag) : 0); break;
-        case 8:
-          put_le32(entry, s.tag ? c.symbol_dim(*s.tag) : 0);
-          put_le32(entry, 0);
-          put_le32(entry, 0);
-          break;
-        case 10: entry.push_back(0); break;  // external access: read / write
-        default: put_le32(entry, 0); break;     // 3 (address), 5, 6: not kept
-      }
+      if (!symbol_attribute(c, s, get_le16(d, 2 + 2 * k), entry)) put_le32(entry, 0);
     }
     if (r.data.size() + entry.size() > max_reply) {
       r.general = status::partial;
@@ -215,6 +268,19 @@ MrReply symbol_list(const Controller& c, const MrRequest& req, const std::string
     r.data.insert(r.data.end(), entry.begin(), entry.end());
   }
   return r;
+}
+
+// Class 0xAC, instance 1: HMIs poll attributes 1, 2, 3, 4 and 10 and read the tag list again when
+// one of them changes. 1 is the number of online edits, 2 is always 1, 3, 4 and 10 are times of the
+// download and the project file. The last three are made from the definitions here, so a server
+// started with other tags or structures looks like a new download.
+bool change_attribute(const Controller& c, std::uint32_t id, Bytes& out) {
+  switch (id) {
+    case 1: put_le16(out, 0); return true;
+    case 2: put_le16(out, 1); return true;
+    case 3: case 4: case 10: put_le32(out, c.definition_id()); return true;
+    default: return false;
+  }
 }
 
 // The template object (class 0x6C), instance = a structure's template instance:
@@ -231,26 +297,19 @@ MrReply template_service(const Controller& c, const MrRequest& req, std::uint32_
   r.service = static_cast<std::uint8_t>(req.service | 0x80);
   const std::size_t padded = (u->template_data.size() + 3) / 4 * 4;
   if (req.service == service::get_attribute_list) {
-    if (d.size() < 2) return fail(req.service, status::not_enough_data);
-    std::size_t n = get_le16(d, 0);
-    if (d.size() < 2 + 2 * n) return fail(req.service, status::not_enough_data);
-    put_le16(r.data, static_cast<std::uint32_t>(n));
-    for (std::size_t k = 0; k < n; ++k) {
-      std::uint32_t a = get_le16(d, 2 + 2 * k);
-      put_le16(r.data, a);
-      switch (a) {
-        case 1: put_le16(r.data, 0); put_le16(r.data, u->handle); break;
-        case 2: put_le16(r.data, 0); put_le16(r.data, static_cast<std::uint32_t>(u->members.size())); break;
+    return attribute_list(req, [&](std::uint32_t id, Bytes& out) {
+      switch (id) {
+        case 1: put_le16(out, u->handle); return true;
+        case 2: put_le16(out, static_cast<std::uint32_t>(u->members.size())); return true;
         // Attribute 3 is not documented; controllers answer two bytes (pylogix reads past it as a UINT).
-        case 3: put_le16(r.data, 0); put_le16(r.data, 0); break;
+        case 3: put_le16(out, 0); return true;
         // The definition size in 32-bit words: the template (padded to 4 bytes) + 20. Clients read
         // words * 4 - 23 rounded up to 4 (libplctag, pylogix) or words * 4 - 21 (pycomm3) bytes.
-        case 4: put_le16(r.data, 0); put_le32(r.data, static_cast<std::uint32_t>(padded / 4 + 5)); break;
-        case 5: put_le16(r.data, 0); put_le32(r.data, u->size); break;
-        default: put_le16(r.data, 0x14); break;  // attribute not supported
+        case 4: put_le32(out, static_cast<std::uint32_t>(padded / 4 + 5)); return true;
+        case 5: put_le32(out, u->size); return true;
+        default: return false;
       }
-    }
-    return r;
+    });
   }
   if (req.service == service::read_tag) {
     if (d.size() < 6) return fail(req.service, status::not_enough_data);
@@ -282,8 +341,11 @@ std::string status_text(std::uint8_t general, const std::vector<std::uint16_t>& 
     case 0x05: name = tr("path destination unknown"); break;
     case 0x06: name = tr("partial transfer"); break;
     case 0x08: name = tr("service not supported"); break;
+    case 0x0A: name = tr("attribute list error"); break;
     case 0x13: name = tr("not enough data"); break;
+    case 0x14: name = tr("attribute not supported"); break;
     case 0x15: name = tr("too much data"); break;
+    case 0x1C: name = tr("attribute list too short"); break;
     case 0x1E: name = tr("embedded service error"); break;
     default: name = tr("general status"); break;
   }
@@ -601,7 +663,7 @@ MrReply process(protocol::Memory& m, const Controller& c, const MrRequest& req, 
   if (!path) return fail(req.service, status::path_segment);
   // A program scope ("Program:Main") before a class segment
   std::string program;
-  if (path->class_id && path->segments.size() >= 1 && path->segments[0].name.rfind("Program:", 0) == 0 &&
+  if (path->class_id && path->segments.size() >= 1 && !program_of(path->segments[0].name).empty() &&
       path->segments[0].name.find('.') == std::string::npos && path->segments[0].index.empty()) {
     program = path->segments[0].name;
   }
@@ -624,19 +686,24 @@ MrReply process(protocol::Memory& m, const Controller& c, const MrRequest& req, 
       r.data = all;
       return r;
     }
-    if (req.service == service::get_attribute_single && path->attribute) {
+    auto value = [&](std::uint32_t a, Bytes& out) {
       // attributes 1..7: vendor, device type, product code, revision, status, serial, name
       static const std::size_t at[] = {0, 2, 4, 6, 8, 10, 14};
-      static const std::size_t len[] = {2, 2, 2, 2, 2, 4, 0};
-      std::uint32_t a = *path->attribute;
-      if (a < 1 || a > 7) return fail(req.service, 0x14);  // attribute not supported
-      std::size_t n = a == 7 ? all.size() - 14 : len[a - 1];
-      r.data.assign(all.begin() + static_cast<long>(at[a - 1]), all.begin() + static_cast<long>(at[a - 1] + n));
-      return r;
-    }
+      if (a < 1 || a > 7) return false;
+      out.insert(out.end(), all.begin() + static_cast<long>(at[a - 1]), a == 7 ? all.end() : all.begin() + static_cast<long>(at[a]));
+      return true;
+    };
+    if (req.service == service::get_attribute_list) return attribute_list(req, value);
+    if (req.service == service::get_attribute_single && path->attribute) return attribute_single(req, path->attribute, value);
     return fail(req.service, status::not_supported);
   }
-  if (cls == 0x6B && req.service == service::get_instance_attribute_list) return symbol_list(c, req, program, inst, max_reply);
+  if (cls == 0x6B) return symbol_service(c, req, program, *path, max_reply);
+  if (cls == 0xAC && inst == 1) {
+    auto value = [&](std::uint32_t a, Bytes& out) { return change_attribute(c, a, out); };
+    if (req.service == service::get_attribute_list) return attribute_list(req, value);
+    if (req.service == service::get_attribute_single) return attribute_single(req, path->attribute, value);
+    return fail(req.service, status::not_supported);
+  }
   if (cls == 0x6C) return template_service(c, req, inst, max_reply);
   if (cls == 0x64 && inst == 1 && req.service == service::get_attributes_all) {  // the program name (Logix)
     MrReply r;
@@ -652,12 +719,16 @@ MrReply process(protocol::Memory& m, const Controller& c, const MrRequest& req, 
     if (n == 0 || d.size() < 2 + 2 * n) return fail(req.service, status::not_enough_data);
     std::vector<Bytes> replies;
     bool failed = false;
+    // The replies share one packet: each gets what the ones before it left, less the headers to come.
+    const std::size_t headers = 2 + 6 * n;  // the count; an offset and a reply header each
+    std::size_t left = max_reply > headers ? max_reply - headers : 0;
     for (std::size_t i = 0; i < n; ++i) {
       std::size_t from = get_le16(d, 2 + 2 * i);
       std::size_t to = i + 1 < n ? get_le16(d, 2 + 2 * (i + 1)) : d.size();
       if (from > to || to > d.size()) return fail(req.service, status::not_enough_data);
       auto inner = parse_mr_request(Bytes(d.begin() + static_cast<long>(from), d.begin() + static_cast<long>(to)));
-      MrReply ir = inner ? process(m, c, *inner, max_reply) : fail(0, status::path_segment);
+      MrReply ir = inner ? process(m, c, *inner, left) : fail(0, status::path_segment);
+      left -= std::min(left, 2 * ir.extended.size() + ir.data.size());
       failed = failed || (ir.general != 0 && ir.general != status::partial);
       replies.push_back(build_mr_reply(ir));
     }
@@ -682,7 +753,7 @@ MrReply process(protocol::Memory& m, const Controller& c, const MrRequest& req, 
     if (!inner) return fail(req.service, status::path_segment);
     return process(m, c, *inner, max_reply);  // the route path is not followed: this is the target
   }
-  return fail(req.service, cls == 0x01 || cls == 0x02 || cls == 0x06 || cls == 0x6B ? status::not_supported : status::path_unknown);
+  return fail(req.service, cls == 0x01 || cls == 0x02 || cls == 0x06 ? status::not_supported : status::path_unknown);
 }
 
 FaultRequest fault_request(const protocol::Memory& m, const Controller& c, const MrRequest& req) {
@@ -727,14 +798,15 @@ FaultRequest fault_request(const protocol::Memory& m, const Controller& c, const
   return q;
 }
 
-Bytes identity_item(const Identity& id, std::uint16_t port) {
+Bytes identity_item(const Identity& id, std::uint16_t port, std::uint32_t ip) {
   Bytes d;
   put_le16(d, 1);  // encapsulation protocol version
-  d.push_back(0x00);  // socket address, big-endian: AF_INET, port, 0.0.0.0, zero
+  d.push_back(0x00);  // socket address, big-endian: AF_INET, port, address, zero
   d.push_back(0x02);
   d.push_back(static_cast<std::uint8_t>(port >> 8));
   d.push_back(static_cast<std::uint8_t>(port));
-  d.resize(d.size() + 12, 0);
+  for (int shift = 24; shift >= 0; shift -= 8) d.push_back(static_cast<std::uint8_t>(ip >> shift));
+  d.resize(d.size() + 8, 0);
   Bytes attrs = identity_attributes(id);
   d.insert(d.end(), attrs.begin(), attrs.end());
   d.push_back(0x03);  // state: operational
