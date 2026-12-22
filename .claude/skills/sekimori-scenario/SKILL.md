@@ -21,7 +21,7 @@ sekimori 自身がクライアントになって相手（組み込みサーバ�
    - 被試験機が **サーバー（PLC など）** → シナリオを作る。`target` を実機に向け、`server:` は書かない。
    - 被試験機が **クライアント（HMI・上位システムなど）** → シナリオではなく **サーバーファイル**
      （`examples/server-*.yaml` の形。`listen`・`data`・`faults`・`simulate`・`links`）を作る。
-     「コイルが ON になったらレジスタを変える」のような連動は `links`（README の「Values that follow another value」）。
+     値を勝手に変える・ほかの値に連動させるのは `simulate` と `links`（手順 4 の「値を動かす」）。
      被試験機をつないで、障害を入れたときの被試験機の振る舞いを人が確かめる。
    - sekimori・プロトコルの動きの確認、デモ、手順の練習 → `target: { type: builtin }` と `server:`。
 3. **確かめたいこと**: 読み書きするアドレス・タグ、期待する値、応答時間の上限、
@@ -59,8 +59,8 @@ sekimori-cli protocols slmp       # 1 つだけ
 | `name` | `protocol:` に書く名前 |
 | `transports`, `default_port` | `target` / `listen` の `type` とポート |
 | `client_keys` / `server_keys` | シナリオ / `server:` の最上位に書けるプロトコル固有のキー（`unit`、`node`、`frame` ...） |
-| `areas` | `server.data`、障害の `area`、`simulate` に書くエリア名・型・大きさ（最後のアドレス = `size - 1`） |
-| `functions` | 障害の `function:` に書く名前（Modbus は `request.function` にも） |
+| `areas` | `server.data`、障害の `area`、`simulate`・`links`・`if` に書くエリア名・型・大きさ（最後のアドレス = `size - 1`） |
+| `functions` | 障害と `links`（`when: request`）の `function:` に書く名前（Modbus は `request.function` にも） |
 | `fault_actions` | このプロトコルで使える障害の `action`。ここにない action は書かない |
 
 要求（`request:`）の書き方はプロトコルごとに違う。README の該当節を読む:
@@ -71,9 +71,11 @@ Select-String '^#{2,4} ' README.md            # PowerShell なら
 ```
 
 - 共通の書き方: README の「Scenarios」「How the client ends a request」「Faults」「Values that change by themselves」
+  （`simulate`・`if`）「Values that follow another value」（`links`）
 - プロトコルの節: Keys / Areas / Requests / サーバーが返すエラーコード / 状態の決まり方 / Faults の意味
 - 雛形: `examples/<protocol>-builtin.yaml`（正常系と異常系がそろった実例）、
-  ネットワーク越しは `examples/modbus-tcp-network.yaml`、サーバーファイルは `examples/server-<protocol>.yaml`
+  ネットワーク越しは `examples/modbus-tcp-network.yaml`、サーバーファイルは `examples/server-<protocol>.yaml`、
+  値の連動は `examples/links-builtin.yaml`
 
 ## 3. ケースを選ぶ
 
@@ -152,6 +154,65 @@ steps:
 - 値は 10 進でも `0x1234` でもよい。ビットは 0 / 1
 - 異常系のあとには、回復を確かめるステップを置く（タイムアウトや切断のあとも次の要求が通る）
 - コメントは英語でも日本語でもよい（利用者に合わせる）。リポジトリの `examples/` に置くなら英語
+
+### 値を動かす（`simulate`・`links`・`if`）
+
+組み込みサーバー（シナリオの `server:` とサーバーファイル）の値を、PLC のプログラムのように動かす。
+実機相手のシナリオでは使えない。利用者の言葉から選ぶ:
+
+| やりたいこと | 書くもの |
+|---|---|
+| 一定の間隔で数える・点滅する・ばらつく | `simulate`（`increment`・`decrement`・`toggle`・`random`・`sequence`） |
+| 自分が N になるまで数える | `simulate` に `max: N, wrap: false` |
+| ほかの値が N になるまで数える・動かす | `simulate` に `if: { address: ..., not: N }` |
+| コイルやレジスタが変わったら、別の値を変える | `links`。きっかけは `when`、することは `action` |
+| 条件がそろっているときだけ連動する | `links` に `if` |
+| 指令ビットが自分で戻る・遅れて完了が立つ | `links` に `delay_ms` |
+
+`links` のきっかけ（`when`。省くと `change`）:
+
+| 確かめたい場面 | `when` |
+|---|---|
+| ON / OFF になった、値が変わった | `on`・`off`・`change` |
+| 値が N になった・N でなくなった・N を超えた・下回った | `equals`・`not`・`above`・`below`（`from_value: N`。`on` / `off` も書ける） |
+| 増えた・減った（カウンターの監視） | `increase`・`decrease` |
+| 同じ値でも書かれた | `write` |
+| その状態が T ミリ秒続いた（長押し） | `on`・`equals` などに `for_ms: T` |
+| 変化が T ミリ秒止まった（ハートビート切れ） | `unchanged` と `for_ms: T` |
+| クライアントが読んだ・書いた（読んだらクリア） | `request`（`function:` で絞れる） |
+| つながった・切れた・サーバーが始まった | `connect`・`disconnect`・`start` |
+
+`action` は `set`（`value`）・`copy` と、`simulate` と同じ 5 つ（1 回分だけ動く）。
+
+```yaml
+server:
+  data:
+    holding_registers: { 110: [0, 0] }
+  simulate:
+    # レジスタ 110 が 100 になるまで 111 を数える
+    - { action: increment, address: 111, every_ms: 20, if: { address: 110, not: 100 } }
+  links:
+    # 運転許可（コイル 1）が ON のときだけ、起動（コイル 0）で運転中（レジスタ 100）を 1 にする
+    - { when: on, from: coils, from_address: 0, action: set, address: 100, value: 1, if: { area: coils, address: 1, equals: on } }
+    # 起動の回数
+    - { when: on, from: coils, from_address: 0, action: increment, address: 101 }
+    # 起動の 100 ms 後に、コイル 0 が自分で OFF に戻る
+    - { when: on, from: coils, from_address: 0, action: set, area: coils, address: 0, value: 0, delay_ms: 100 }
+```
+
+- `from` の既定は `coils`、`area`（`if` の中も）の既定は `holding_registers`。Modbus 以外では、
+  `protocols` の `areas` にある名前を**必ず書く**（タグのプロトコルはタグ名）
+- ワードの中のビットは `from_bit`・`bit`（`if` の中も `bit`）。0 がいちばん下
+- 遅れのない連動は、書き込みと同時に終わる。クライアントは応答のあとすぐ、変わった値を読める。
+  `delay_ms`・`for_ms`・`simulate` の結果を見る前には、余裕を持たせた `wait_ms` を挟む
+- `when: request` は応答を作ったあとに動く。読み出しの応答は変わる前の値で、次の読み出しから変わる
+- `data:` の初期値では動かない（始まったときに動かすなら `when: start`）
+- 同じ値を書いても「変化」ではない（それを拾うのは `write`）。同じきっかけを 2 回試すときは、間で元に戻す
+- `if` は、きっかけが起きた時点で見る（`delay_ms` のあとではない）
+- シナリオで確かめるときは、変わることに加えて、**変わらないこと**（`if` が成り立たない・`for_ms` より
+  短い・OFF に戻しても回数が増えない）のステップも入れる
+- `simulate` で動き続ける値は、ちょうどの値を期待しない。`if` や `wrap: false` で止めてから読むか、
+  `values` を書かずに `status` だけを見る
 
 ## 5. 実行して直す
 
